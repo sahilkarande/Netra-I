@@ -78,7 +78,7 @@
               <th scope="col">Student</th>
               <th scope="col">Score</th>
               <th scope="col" class="is-num">Tab switches</th>
-              <th scope="col">Proctoring</th>
+              <th scope="col">Integrity</th>
               <th scope="col" class="is-actions"><span class="nx-visually-hidden">Actions</span></th>
             </tr>
           </thead>
@@ -105,16 +105,17 @@
                 {%- set t = se.tab_switch_count or 0 -%}
                 {%- if t > (exam.max_tab_switches or 5) %}<span class="nx-text-warning">{{ t }}</span>{% else %}<span class="nx-table__muted">{{ t }}</span>{% endif -%}
               </td>
-              <td data-label="Proctoring">
-                {% set v = se.total_violations or 0 %}
-                {% if v or se.id in flagged_ids %}
-                <button type="button" class="nx-link-btn" data-review-open="{{ se.id }}" data-name="{{ name }}">
-                  {{ (v ~ ' flag' ~ ('s' if v != 1 else '')) if v else 'Review' }}
+              <td data-label="Integrity">
+                {% set ig = integrity[se.id] %}
+                {% if ig.reasons or se.id in flagged_ids %}
+                <button type="button" class="nx-link-btn nx-integrity" data-review-open="{{ se.id }}" data-name="{{ name }}">
+                  {{ ui.integrity_badge(ig) }}<span class="nx-visually-hidden"> — open review</span>
                 </button>
                 <span class="nx-table__secondary">
-                  {%- if se.is_invalidated %}Invalidated{% elif se.faculty_review_note %}Accepted{% elif se.id in flagged_ids %}<span class="nx-text-warning">Needs review{% if not v %} · tab switches{% endif %}</span>{% else %}Below threshold{% endif -%}
+                  {%- if se.is_invalidated %}Invalidated{% elif se.faculty_review_note %}Accepted{% elif se.id in flagged_ids %}<span class="nx-text-warning">Needs review</span>{% endif -%}
+                  {%- if ig.summary %}{% if se.is_invalidated or se.faculty_review_note or se.id in flagged_ids %} · {% endif %}{{ ig.summary }}{% endif -%}
                 </span>
-                {% else %}<span class="nx-table__muted">No flags</span>{% endif %}
+                {% else %}{{ ui.integrity_badge(ig) }}<span class="nx-table__secondary">No flags</span>{% endif %}
               </td>
               <td class="is-actions">
                 <div class="nx-row-actions">
@@ -168,6 +169,26 @@
   </div>
 
   <div class="nx-stack">
+    <section class="nx-panel nx-enter" style="--i: 7" aria-labelledby="integrity-title">
+      <div class="nx-panel__head">
+        <div>
+          <h2 class="nx-panel__title" id="integrity-title">Integrity</h2>
+          <span class="nx-panel__sub">How much each attempt's flags call it into question. A guide for review, never a verdict.</span>
+        </div>
+      </div>
+      <ul class="nx-integrity-bands">
+        {% for key, label, tone, note in [('high', 'High', 'success', '80–100 · nothing worth a second look'),
+                                          ('medium', 'Medium', 'warning', '50–79 · worth a look'),
+                                          ('low', 'Low', 'danger', 'below 50 · review before trusting the result')] %}
+        <li>
+          {{ ui.badge(label, tone) }}
+          <span class="nx-help">{{ note }}</span>
+          <b class="nx-num">{{ integrity_bands[key] }}</b>
+        </li>
+        {% endfor %}
+      </ul>
+    </section>
+
     <section class="nx-panel nx-enter" style="--i: 7" aria-labelledby="dist-title">
       <div class="nx-panel__head">
         <div>
@@ -213,6 +234,10 @@
     <p class="nx-help" id="reviewLoading">Loading…</p>
     <div id="reviewBody" hidden>
       <div class="nx-review-summary" id="reviewSummary"></div>
+      <div id="reviewWhy" hidden>
+        <h3 class="nx-eyebrow nx-mt-4">Why this integrity score</h3>
+        <ul class="nx-integrity-why" id="reviewReasons"></ul>
+      </div>
       <div class="nx-review-decision">
         <div class="nx-field" id="noteField">
           <label class="nx-label" for="reviewNote">Note <span class="nx-label__aside">required to invalidate</span></label>

@@ -612,9 +612,12 @@ def view_exam(exam_id):
     status = exam_status(exam, in_progress)
     allowed_ids = {sid for sid in (exam.allowed_students or '').split(',') if sid.strip()}
 
+    from backend.services import integrity as integrity_service
+
     return render_template('faculty/view_exam.html',
                            exam=exam,
                            attempts=attempts,
+                           integrity=integrity_service.assess_many(attempts, exam),
                            in_progress=in_progress,
                            status=status,
                            status_label=STATUS_LABELS[status],
@@ -633,7 +636,8 @@ def exam_analytics(exam_id):
         return redirect(url_for('faculty.faculty_dashboard'))
     finalize_overdue_attempts(exam_ids=[exam.id])
 
-    from backend.services.dashboard_service import band_counts, FLAG_THRESHOLD
+    from backend.services.dashboard_service import band_counts
+    from backend.services import integrity as integrity_service
 
     student_exams = StudentExam.query.filter_by(exam_id=exam_id).all()
     finished = [se for se in student_exams
@@ -645,16 +649,22 @@ def exam_analytics(exam_id):
     timed = [se.time_taken_minutes for se in scored if se.time_taken_minutes is not None]
     avg_time = (sum(timed) / len(timed)) if timed else None
 
-    def flagged(se):
-        return ((se.total_violations or 0) >= FLAG_THRESHOLD
-                or (se.tab_switch_count or 0) > (exam.max_tab_switches or 5))
-    flagged_exams = [se for se in student_exams if flagged(se)]
+    # Flagged = integrity Medium or Low (services/integrity.py)
+    integrity = integrity_service.assess_many(student_exams, exam)
+    flagged_exams = [se for se in student_exams if integrity[se.id].needs_review]
     needs_review = [se for se in flagged_exams if not se.faculty_review_note and not se.is_invalidated]
+    review_set = set(needs_review)
 
-    # Most actionable first: flagged and unreviewed, then by score
-    rows = sorted(student_exams, key=lambda se: (
-        0 if se in needs_review else 1,
-        -(se.percentage or 0)))
+    # Most actionable first: flagged and unreviewed, lowest integrity first,
+    # then by score
+    def _order(se):
+        score = integrity[se.id].score
+        return (0 if se in review_set else 1,
+                score if score is not None else 101,
+                -(se.percentage or 0))
+    rows = sorted(student_exams, key=_order)
+    integrity_bands = {b: sum(1 for i in integrity.values() if i.band == b)
+                       for b in ('high', 'medium', 'low')}
 
     # Per-question accuracy over submitted attempts, in paper order
     answered = {}
@@ -688,6 +698,8 @@ def exam_analytics(exam_id):
                            avg_score=avg_score,
                            avg_time=avg_time,
                            flagged_ids={se.id for se in flagged_exams},
+                           integrity=integrity,
+                           integrity_bands=integrity_bands,
                            needs_review_ids={se.id for se in needs_review},
                            score_bands=band_counts(se.percentage for se in scored),
                            question_stats=question_stats,
@@ -1746,8 +1758,10 @@ def proctor_status(student_exam_id):
                   .order_by(ExamViolation.timestamp.desc())
                   .limit(100).all())
 
+    from backend.services import integrity as integrity_service
     return jsonify({
         "success": True,
+        "integrity": integrity_service.assess(se).as_dict(),
         "total_violations": se.total_violations or 0,
         "proctoring_status": se.proctoring_status or 'active',
         "calibration_completed": bool(se.calibration_completed),

@@ -104,6 +104,12 @@
 
     var summary = document.getElementById('reviewSummary');
     summary.textContent = '';
+    var ig = data.integrity || {};
+    var igBox = el('div', 'nx-review-summary__item');
+    igBox.appendChild(el('span', 'nx-review-summary__label', 'Integrity'));
+    if (ig.score === null || ig.score === undefined) igBox.appendChild(el('b', null, 'N/A'));
+    else igBox.appendChild(badge((ig.label || '') + ' ' + ig.score, ig.tone || 'neutral'));
+    summary.appendChild(igBox);
     [['Flags', String(data.total_violations || 0)],
      ['Proctoring', String(data.proctoring_status || 'active')],
      ['Calibration', data.calibration_completed ? 'Done' : 'Not done']].forEach(function (pair) {
@@ -119,6 +125,16 @@
     else decision.appendChild(badge('Not reviewed', 'warning'));
     if (data.faculty_review_note) decision.appendChild(el('span', 'nx-help', data.faculty_review_note));
     summary.appendChild(decision);
+
+    var reasons = document.getElementById('reviewReasons');
+    reasons.textContent = '';
+    (ig.reasons || []).forEach(function (r) {
+      var li = el('li');
+      li.appendChild(el('span', null, (r.key === 'auto_ended' ? '' : r.count + ' × ') + r.label));
+      li.appendChild(el('b', 'nx-num', '−' + r.points));
+      reasons.appendChild(li);
+    });
+    document.getElementById('reviewWhy').hidden = !(ig.reasons && ig.reasons.length);
 
     var list = document.getElementById('reviewTimeline');
     list.textContent = '';

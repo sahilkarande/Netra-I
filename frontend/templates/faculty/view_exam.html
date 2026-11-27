@@ -96,7 +96,7 @@
               <th scope="col">Student</th>
               <th scope="col">Status</th>
               <th scope="col">Score</th>
-              <th scope="col" class="is-num">Flags</th>
+              <th scope="col">Integrity</th>
               <th scope="col" class="is-num">Time</th>
               <th scope="col" class="is-actions"><span class="nx-visually-hidden">Actions</span></th>
             </tr>
@@ -117,11 +117,11 @@
                 <span class="nx-table__secondary nx-num">{{ '%g'|format(se.score or 0) }} / {{ '%g'|format(se.total_points or 0) }}</span>
                 {% else %}<span class="nx-table__muted">—</span>{% endif %}
               </td>
-              <td class="is-num" data-label="Flags">
+              <td data-label="Integrity">
+                {%- set ig = integrity[se.id] -%}
+                {{ ui.integrity_badge(ig) }}
                 {%- set v = se.total_violations or 0 -%}
-                {%- if v >= ((exam.max_violations or 6) / 2) %}<span class="nx-text-danger">{{ v }}</span>
-                {%- elif v %}<span class="nx-text-warning">{{ v }}</span>
-                {%- else %}<span class="nx-table__muted">0</span>{% endif -%}
+                <span class="nx-table__secondary">{{ v }} flag{{ 's' if v != 1 }}{% if se.tab_switch_count %} · {{ se.tab_switch_count }} tab switch{{ 'es' if se.tab_switch_count != 1 }}{% endif %}</span>
               </td>
               <td class="is-num" data-label="Time">
                 {%- if se.status in finished_states %}{{ (se.time_taken_minutes ~ ' min') if se.time_taken_minutes is not none else '—' }}

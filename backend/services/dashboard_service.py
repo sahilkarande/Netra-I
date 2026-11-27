@@ -14,9 +14,7 @@ from sqlalchemy import func
 
 from backend.database import db
 from backend.models import Question, StudentExam
-
-# Same threshold the analytics page uses to call an attempt "flagged".
-FLAG_THRESHOLD = 3
+from backend.services import integrity
 
 SCORE_BANDS = [(0, 20), (21, 40), (41, 60), (61, 80), (81, 100)]
 
@@ -57,18 +55,24 @@ def _per_exam_counts(exam_ids: List[int]) -> Dict[int, dict]:
         func.sum(db.case((StudentExam.status == 'started', 1), else_=0)),
         func.sum(db.case((submitted, 1), else_=0)),
         func.avg(db.case((submitted, StudentExam.percentage))),
-        func.sum(db.case((db.and_(
-            StudentExam.total_violations >= FLAG_THRESHOLD,
-            db.or_(StudentExam.is_invalidated == False, StudentExam.is_invalidated.is_(None)),  # noqa: E712
-            StudentExam.reviewed_at.is_(None),
-        ), 1), else_=0)),
     ).filter(StudentExam.exam_id.in_(exam_ids)).group_by(StudentExam.exam_id)
 
-    for exam_id, attempts, in_progress, done, avg, flagged in rows:
+    for exam_id, attempts, in_progress, done, avg in rows:
         counts[exam_id].update(attempts=attempts, in_progress=int(in_progress or 0),
                                submitted=int(done or 0),
-                               avg=round(avg, 1) if avg is not None else None,
-                               flagged=int(flagged or 0))
+                               avg=round(avg, 1) if avg is not None else None)
+
+    # Flagged = integrity Medium or Low and nobody has reviewed it yet; the
+    # same rule the analytics page uses (services/integrity.py)
+    unreviewed = StudentExam.query.filter(
+        StudentExam.exam_id.in_(exam_ids),
+        db.or_(StudentExam.is_invalidated == False, StudentExam.is_invalidated.is_(None)),  # noqa: E712
+        StudentExam.reviewed_at.is_(None),
+    ).all()
+    exam_of = {a.id: a.exam_id for a in unreviewed}
+    for attempt_id, result in integrity.assess_many(unreviewed).items():
+        if result.needs_review:
+            counts[exam_of[attempt_id]]['flagged'] += 1
 
     for exam_id, n in (db.session.query(Question.exam_id, func.count(Question.id))
                        .filter(Question.exam_id.in_(exam_ids)).group_by(Question.exam_id)):

@@ -25,6 +25,14 @@
 <span class="nx-badge nx-badge--{{ tone }}{% if live %} nx-badge--live{% endif %}{% if plain %} nx-badge--plain{% endif %}">{{ label }}</span>
 {%- endmacro %}
 
+{# Integrity rating (services/integrity.py): "High 92" as a coloured badge.
+   i is an Integrity object; None or N/A renders a muted dash. #}
+{% macro integrity_badge(i) -%}
+{%- if i and i.score is not none -%}
+<span class="nx-badge nx-badge--{{ i.tone }}" title="Integrity {{ i.score }}/100{% if i.summary %}: {{ i.summary }}{% endif %}">{{ i.label }} <span class="nx-num">{{ i.score }}</span></span>
+{%- else -%}<span class="nx-table__muted" title="Not applicable">—</span>{%- endif -%}
+{%- endmacro %}
+
 {# Number tile. value is shown as given; unit renders smaller after it. #}
 {% macro stat(label, value, icon=None, unit=None, note=None, meter=None, meter_tone='accent', i=0) -%}
 <div class="nx-stat nx-enter" style="--i: {{ i }}">
