@@ -1049,7 +1049,9 @@ def _stash_credentials(rows):
     session, and deleted on download.
     """
     import secrets as _secrets
-    token = _secrets.token_urlsafe(16)
+    # Hex only: secure_filename() strips a leading or trailing "_" or "-",
+    # which made about 1 in 32 sheets impossible to download
+    token = _secrets.token_hex(16)
     with open(os.path.join(_credentials_dir(), f'{token}.csv'), 'wb') as f:
         f.write(account_service.credentials_csv(rows))
     try:
