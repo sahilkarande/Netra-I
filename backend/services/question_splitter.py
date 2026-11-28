@@ -39,8 +39,34 @@ MAX_SETS = 26
 MAX_QUESTIONS = 5000           # generous upper bound; guards against junk uploads
 
 # Canonical field names written out, matching what upload_questions() reads back.
-OUT_FIELDS = ['section', 'question', 'option_a', 'option_b', 'option_c', 'option_d',
+OUT_FIELDS = ['section', 'type', 'question', 'option_a', 'option_b', 'option_c', 'option_d',
               'correct_answer', 'points']
+
+# Question types in a file's "type" column, and the words accepted for each
+TYPE_WORDS = {
+    'mcq': 'mcq', 'multiple choice': 'mcq', 'choice': 'mcq', 'objective': 'mcq',
+    'short': 'short', 'short answer': 'short', 'one word': 'short', 'fill': 'short', 'fill in the blank': 'short',
+    'long': 'long', 'long answer': 'long', 'essay': 'long', 'written': 'long', 'descriptive': 'long', 'subjective': 'long',
+}
+TEXT_ANSWER_MAX = 200     # one accepted short answer
+
+
+def _type(row: dict) -> Optional[str]:
+    """'mcq' (default), 'short' or 'long'; None when the value is not recognised."""
+    value = _first(row, 'type', 'question_type', 'kind')
+    if not value:
+        return 'mcq'
+    return TYPE_WORDS.get(' '.join(value.lower().replace('_', ' ').replace('-', ' ').split()))
+
+
+def _accepted(value) -> List[str]:
+    """'Paris | paris city' -> ['Paris', 'paris city']."""
+    out = []
+    for part in str(value or '').split('|'):
+        part = ' '.join(part.split())[:TEXT_ANSWER_MAX]
+        if part and part not in out:
+            out.append(part)
+    return out[:20]
 
 SECTION_MAX = 80
 
@@ -119,6 +145,21 @@ def parse_questions(filename: str, raw: bytes) -> Tuple[bool, str, List[dict]]:
             skipped += 1
             continue
 
+        kind = _type(row) or 'mcq'
+        if kind != 'mcq':
+            try:
+                points = float(_first(row, 'points', 'score', 'marks') or 1.0)
+            except (TypeError, ValueError):
+                points = 1.0
+            raw = _first(row, 'answer', 'correct_answer', 'correct', 'Answer') if kind == 'short' else None
+            questions.append({'question': text, 'type': kind, 'option_a': '', 'option_b': '',
+                              'option_c': '', 'option_d': '',
+                              'correct_answer': ' | '.join(_accepted(raw)), 'points': points,
+                              'section': _section(row)})
+            if len(questions) >= MAX_QUESTIONS:
+                break
+            continue
+
         a = _first(row, 'a', 'option_a', 'option1', 'Option A', 'optiona')
         b = _first(row, 'b', 'option_b', 'option2', 'Option B', 'optionb')
         c = _first(row, 'c', 'option_c', 'option3', 'Option C', 'optionc')
@@ -147,6 +188,7 @@ def parse_questions(filename: str, raw: bytes) -> Tuple[bool, str, List[dict]]:
             'correct_answer': answer,
             'points': points,
             'section': _section(row),
+            'type': 'mcq',
         })
 
         if len(questions) >= MAX_QUESTIONS:
@@ -215,6 +257,37 @@ def validate_questions(filename: str, raw: bytes) -> Tuple[List[dict], List[str]
                 errors.append(f'Row {n}: question text is missing.')
             continue                       # fully blank rows are ignored
 
+        kind = _type(row)
+        if kind is None:
+            errors.append(f'Row {n}: type "{str(_first(row, "type", "question_type", "kind"))[:20]}" '
+                          'is not mcq, short or long.')
+            continue
+
+        raw_points = _first(row, 'points', 'score', 'marks')
+        try:
+            points = float(raw_points) if raw_points is not None else 1.0
+        except (TypeError, ValueError):
+            errors.append(f'Row {n}: points "{str(raw_points)[:10]}" is not a number.')
+            continue
+        if not 0 < points <= 1000:
+            errors.append(f'Row {n}: points must be greater than 0.')
+            continue
+
+        if kind != 'mcq':
+            # Written: no options. Short answers may list accepted answers
+            # (A | B); without them, and for long answers, a person marks it.
+            accepted = _accepted(_first(row, 'answer', 'correct_answer', 'correct', 'Answer')) \
+                if kind == 'short' else []
+            questions.append({
+                'question': text, 'type': kind,
+                'option_a': '', 'option_b': '', 'option_c': None, 'option_d': None,
+                'correct_answer': '', 'accepted': accepted,
+                'points': points, 'section': _section(row),
+            })
+            if len(questions) >= MAX_QUESTIONS:
+                break
+            continue
+
         options = {
             'A': _first(row, 'a', 'option_a', 'option1', 'Option A', 'optiona'),
             'B': _first(row, 'b', 'option_b', 'option2', 'Option B', 'optionb'),
@@ -236,18 +309,9 @@ def validate_questions(filename: str, raw: bytes) -> Tuple[List[dict], List[str]
             errors.append(f'Row {n}: correct answer is {answer}, but option {answer} is empty.')
             continue
 
-        raw_points = _first(row, 'points', 'score', 'marks')
-        try:
-            points = float(raw_points) if raw_points is not None else 1.0
-        except (TypeError, ValueError):
-            errors.append(f'Row {n}: points "{str(raw_points)[:10]}" is not a number.')
-            continue
-        if not 0 < points <= 1000:
-            errors.append(f'Row {n}: points must be greater than 0.')
-            continue
-
         questions.append({
             'question': text,
+            'type': 'mcq',
             'option_a': options['A'],
             'option_b': options['B'],
             'option_c': options['C'] or None,

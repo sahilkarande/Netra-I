@@ -84,16 +84,28 @@
   <ol class="nx-review">
     {% for item in review %}
     {% set q = item.question %}
-    <li class="nx-review__item nx-review__item--{{ item.status }}" data-status="{{ item.status }}">
+    <li class="nx-review__item nx-review__item--{{ item.status }}" data-status="{{ 'incorrect' if item.status == 'partial' else item.status }}">
       <div class="nx-review__head">
         <span class="nx-review__num nx-num">Q{{ '%02d'|format(loop.index) }}{% if q.section %}<span class="nx-review__sec">{{ q.section }}</span>{% endif %}</span>
         <div class="nx-review__text nx-prose">{{ q.question_text|qtext }}</div>
         {% if q.scoring == 'free' %}{{ ui.badge('Marks given to everyone', 'success') }}
         {% elif item.status == 'dropped' %}{{ ui.badge('Not counted', 'neutral') }}
+        {% elif item.status == 'pending' %}{{ ui.badge('Awaiting marking', 'warning') }}
+        {% elif item.status == 'partial' %}{{ ui.badge('Part marks', 'warning') }}
         {% elif item.status == 'correct' %}{{ ui.badge('Correct', 'success') }}
         {% elif item.status == 'incorrect' %}{{ ui.badge('Incorrect', 'danger') }}
         {% else %}{{ ui.badge('Not answered', 'neutral') }}{% endif %}
       </div>
+      {% if q.is_written %}
+      <div class="nx-review__written">{{ item.text or ('Not answered' if not is_staff else 'No answer') }}</div>
+      {% if q.kind == 'short' and q.get_accepted() and item.status not in ('pending',) %}
+      <p class="nx-review__feedback">Accepted: {% for a in q.get_accepted() %}<code>{{ a }}</code>{{ ', ' if not loop.last }}{% endfor %}</p>
+      {% endif %}
+      {% if item.status not in ('pending', 'dropped') %}
+      <p class="nx-review__feedback nx-num">{{ '%g'|format(item.earned) }} of {{ '%g'|format(q.points or 1) }} point{{ 's' if (q.points or 1) != 1 }}</p>
+      {% endif %}
+      {% if item.feedback %}<p class="nx-review__feedback"><b>Feedback:</b> {{ item.feedback }}</p>{% endif %}
+      {% endif %}
       <ul class="nx-review__options">
         {% for letter, text in item.options %}
         {% set is_correct = letter == item.correct %}

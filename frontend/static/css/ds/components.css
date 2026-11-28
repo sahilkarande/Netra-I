@@ -728,6 +728,7 @@ a.nx-table__primary:hover { color: var(--accent); }
    question list, dialog, student picker, set generator. */
 .nx-title-row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-3); }
 .nx-text-danger { color: var(--danger); font-weight: 500; }
+.nx-text-success { color: var(--success); }
 .nx-row-actions { display: inline-flex; align-items: center; justify-content: flex-end; gap: 2px; }
 .nx-btn-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .nx-stack--tight { gap: var(--space-3); }
@@ -1135,3 +1136,33 @@ th[aria-sort="descending"] > .nx-sort:not(.nx-sort--mini)::after { content: " �
 /* Section name beside a question number (result review, analytics) */
 .nx-review__sec { display: block; margin-top: 2px; max-width: 12ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 var(--text-2xs)/1.2 var(--font-body); color: var(--accent); }
 .nx-qstats__text .nx-review__sec { display: inline-block; max-width: 20ch; margin: 0 var(--space-2) 0 0; vertical-align: baseline; }
+
+/* ── Marking written answers ─────────────────────────────────── */
+.nx-mark-layout { display: grid; grid-template-columns: minmax(220px, 300px) minmax(0, 1fr); gap: var(--space-4); align-items: start; }
+.nx-mark-nav { position: sticky; top: var(--space-4); padding: var(--space-2); }
+.nx-mark-nav ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.nx-mark-nav a { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--space-2); padding: var(--space-2); border-radius: var(--radius-md); color: var(--text); text-decoration: none; font-size: var(--text-sm); }
+.nx-mark-nav a:hover { background: var(--bg-hover); }
+.nx-mark-nav a[aria-current="page"] { background: var(--accent-subtle); }
+.nx-mark-nav__text { display: grid; gap: 2px; min-width: 0; }
+.nx-mark-nav__text small { color: var(--text-subtle); font-size: var(--text-xs); }
+.nx-mark-question { margin-bottom: var(--space-2); }
+.nx-mark-list { list-style: none; margin: var(--space-3) 0 0; padding: 0; display: grid; gap: var(--space-3); }
+.nx-mark-item { display: grid; gap: var(--space-2); padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); }
+.nx-mark-item.is-pending { border-color: var(--warning); }
+.nx-mark-item__who { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.nx-mark-item__answer { white-space: pre-wrap; overflow-wrap: anywhere; padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); background: var(--bg-subtle); font-size: var(--text-sm); line-height: 1.55; max-height: 320px; overflow-y: auto; }
+.nx-mark-item__fields { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.nx-mark-points { display: inline-flex; align-items: center; gap: var(--space-1); font-size: var(--text-sm); }
+.nx-mark-points input { width: 5.5rem; }
+.nx-mark-feedback { flex: 1 1 220px; }
+.nx-mark-feedback input { width: 100%; }
+.nx-mark-actions { margin-top: var(--space-4); justify-content: flex-end; }
+@media (max-width: 900px) {
+  .nx-mark-layout { grid-template-columns: 1fr; }
+  .nx-mark-nav { position: static; }
+}
+
+/* Written answers on the result page */
+.nx-review__written { white-space: pre-wrap; overflow-wrap: anywhere; padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); background: var(--bg-subtle); font-size: var(--text-sm); line-height: 1.55; }
+.nx-review__feedback { margin: 0; font-size: var(--text-sm); color: var(--text-muted); }

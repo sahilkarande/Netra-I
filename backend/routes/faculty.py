@@ -280,17 +280,36 @@ def faculty_set_results_visibility():
         exam.results_published_at = datetime.utcnow() if visible else None
         exam.results_published_by = current_user.id if visible else None
 
+    def _unmarked(exam):
+        """Written answers still to mark; such an exam is not published."""
+        if not visible or not any(q.is_written for q in exam.questions):
+            return 0
+        return _to_mark(StudentExam.query.filter(
+            StudentExam.exam_id == exam.id,
+            db.or_(StudentExam.completed == True, StudentExam.status.in_(FINISHED)),  # noqa: E712
+        ).all())
+
+    held = 0
     if exam_id:
         exam = Exam.query.get(exam_id)
         if not exam or not _faculty_can_access_exam(exam):
             return jsonify({"success": False, "message": "Exam not found"}), 404
+        waiting = _unmarked(exam)
+        if waiting:
+            return jsonify({"success": False,
+                            "message": f"{waiting} written answer{'s' if waiting != 1 else ''} still need "
+                                       "marking. Mark them first, then publish."}), 409
         _apply(exam)
         updated = 1
     else:
         exams = _get_faculty_exams()
+        updated = 0
         for e in exams:
+            if _unmarked(e):
+                held += 1
+                continue
             _apply(e)
-        updated = len(exams)
+            updated += 1
         current_user.default_results_published = visible
 
     db.session.commit()
@@ -306,7 +325,7 @@ def faculty_set_results_visibility():
             if updated == 0 and not exam_id else
             (f"Results published for {updated} exam(s)" if visible
              else f"Results hidden for {updated} exam(s)")
-        )
+        ) + (f". {held} exam(s) with unmarked written answers were left unpublished." if held else '')
     })
     return jsonify(state)
 
@@ -558,6 +577,8 @@ def upload_questions(exam_id):
                     option_d=q['option_d'],
                     correct_answer=q['correct_answer'],
                     section=q.get('section'),
+                    question_type=q.get('type') or 'mcq',
+                    accepted_answers=json.dumps(q['accepted']) if q.get('accepted') else None,
                     points=q['points'],
                     order_number=next_order + i,
                 ))
@@ -729,8 +750,15 @@ def exam_analytics(exam_id):
                            question_stats=question_stats,
                            reported=reported,
                            section_stats=section_stats,
+                           has_written=any(q.is_written for q in exam.questions),
+                           to_mark=_to_mark(finished),
                            open_reports=sum(r['open'] for r in reported),
                            hardest=hardest)
+
+
+def _to_mark(attempts):
+    from backend.services.exam_service import awaiting_marking
+    return sum(awaiting_marking([se.id for se in attempts]).values())
 
 
 def _question_reports(exam, question_stats):
@@ -757,6 +785,146 @@ def _question_reports(exam, question_stats):
             item['reasons'] = sorted(item['reasons'].items(), key=lambda kv: -kv[1])
             out.append(item)
     out.sort(key=lambda i: (-i['open'], -i['total']))
+    return out
+
+
+# ── Marking written answers ────────────────────────────────────────────────
+
+FINISHED = ('submitted', 'completed', 'force_ended')
+
+
+@faculty_bp.route('/faculty/exam/<int:exam_id>/marking', methods=['GET', 'POST'])
+@login_required
+@staff_required
+def mark_answers(exam_id):
+    """Mark written answers, one question at a time.
+
+    Each answer gets points (0 to the question's points) and optional
+    feedback. Leaving the points empty takes a person's mark away again, so a
+    short answer goes back to being marked automatically. Every attempt
+    touched is re-marked straight away.
+    """
+    from backend.services.exam_service import (answer_matches, awaiting_marking,
+                                               calculate_student_score, group_by_section,
+                                               paper_order)
+
+    exam = Exam.query.get_or_404(exam_id)
+    if not _faculty_can_access_exam(exam):
+        flash('Unauthorized access', 'error')
+        return redirect(url_for('faculty.faculty_dashboard'))
+    finalize_overdue_attempts(exam_ids=[exam.id])
+
+    questions = [q for q in group_by_section(paper_order(exam.questions)) if q.is_written]
+    numbers = {q.id: i for i, q in enumerate(group_by_section(paper_order(exam.questions)), start=1)}
+    if not questions:
+        flash('This exam has no written questions to mark.', 'info')
+        return redirect(url_for('faculty.exam_analytics', exam_id=exam.id))
+
+    finished = StudentExam.query.filter(
+        StudentExam.exam_id == exam.id,
+        db.or_(StudentExam.completed == True, StudentExam.status.in_(FINISHED)),  # noqa: E712
+    ).all()
+    finished_ids = [se.id for se in finished]
+
+    try:
+        current = int(request.values.get('question') or 0)
+    except ValueError:
+        current = 0
+    question = next((q for q in questions if q.id == current), None)
+
+    if request.method == 'POST':
+        if question is None:
+            return redirect(url_for('faculty.mark_answers', exam_id=exam.id))
+        answers = {a.id: a for a in StudentAnswer.query.filter(
+            StudentAnswer.question_id == question.id,
+            StudentAnswer.student_exam_id.in_(finished_ids)).all()} if finished_ids else {}
+        changed, bad = set(), 0
+        now = datetime.utcnow()
+        top = float(question.points or 1)
+        for answer_id, a in answers.items():
+            if f'mark-{answer_id}' not in request.form:
+                continue
+            raw = (request.form.get(f'mark-{answer_id}') or '').strip()
+            feedback = (request.form.get(f'fb-{answer_id}') or '').strip()[:1000] or None
+            if raw == '':
+                if a.marked_at is not None or a.feedback != feedback:
+                    a.marked_at = a.marked_by = None
+                    a.feedback = feedback
+                    changed.add(a.student_exam_id)
+                continue
+            try:
+                value = float(raw)
+            except ValueError:
+                bad += 1
+                continue
+            if not 0 <= value <= top:
+                bad += 1
+                continue
+            if a.marked_at is None or a.points_earned != value or a.feedback != feedback:
+                a.points_earned = value
+                a.is_correct = value >= top
+                a.feedback = feedback
+                a.marked_by = current_user.id
+                a.marked_at = now
+                changed.add(a.student_exam_id)
+        db.session.commit()
+        for se_id in changed:
+            calculate_student_score(se_id, finalize=False)
+        if bad:
+            flash(f'{bad} mark{"s were" if bad != 1 else " was"} not saved: use a number from 0 to {top:g}.', 'error')
+        if changed:
+            current_app.logger.info('%s marked %d answer(s) to question %s of exam %s',
+                                    current_user.username, len(changed), question.id, exam.id)
+            note = ' Published results have changed.' if exam.results_published else ''
+            flash(f'Saved. {len(changed)} attempt{"s" if len(changed) != 1 else ""} re-marked.{note}', 'success')
+        # Straight on to the next question that still has answers to mark
+        pending_by_q = _pending_by_question(questions, finished_ids)
+        nxt = request.form.get('next') and next((q for q in questions if pending_by_q.get(q.id)), None)
+        target = nxt.id if nxt else question.id
+        return redirect(url_for('faculty.mark_answers', exam_id=exam.id, question=target))
+
+    pending_by_q = _pending_by_question(questions, finished_ids)
+    if question is None:
+        question = next((q for q in questions if pending_by_q.get(q.id)), questions[0])
+
+    students = {se.id: se for se in finished}
+    rows = []
+    if finished_ids:
+        for a in (StudentAnswer.query.filter(StudentAnswer.question_id == question.id,
+                                             StudentAnswer.student_exam_id.in_(finished_ids)).all()):
+            text = (a.answer_text or '').strip()
+            if not text and a.marked_at is None:
+                continue                     # not answered: nothing to mark
+            se = students[a.student_exam_id]
+            auto = None
+            if question.kind == 'short' and question.get_accepted():
+                auto = answer_matches(text, question.get_accepted())
+            rows.append({'answer': a, 'attempt': se, 'student': se.student, 'text': text, 'auto': auto,
+                         'pending': a.marked_at is None and question.marked_by_hand})
+    # Unmarked first, then by name
+    rows.sort(key=lambda r: (not r['pending'], ((r['student'].full_name or r['student'].username) if r['student'] else '').lower()))
+    unanswered = len(finished_ids) - len(rows)
+
+    return render_template('faculty/marking.html', exam=exam, questions=questions, question=question,
+                           numbers=numbers, rows=rows, unanswered=unanswered,
+                           pending_by_q=pending_by_q,
+                           total_pending=sum(awaiting_marking(finished_ids).values()))
+
+
+def _pending_by_question(questions, attempt_ids):
+    """{question id: answers a person still has to mark}."""
+    if not attempt_ids:
+        return {}
+    hand = {q.id for q in questions if q.marked_by_hand and (q.scoring or 'normal') == 'normal'}
+    if not hand:
+        return {}
+    out = {}
+    for qid, text in (db.session.query(StudentAnswer.question_id, StudentAnswer.answer_text)
+                      .filter(StudentAnswer.question_id.in_(hand),
+                              StudentAnswer.student_exam_id.in_(attempt_ids),
+                              StudentAnswer.marked_at.is_(None))):
+        if (text or '').strip():
+            out[qid] = out.get(qid, 0) + 1
     return out
 
 
@@ -846,6 +1014,17 @@ def faculty_publish_results(exam_id):
         PROCTOR_INSTANCES.pop(se_id, None)
         _heartbeat_registry.pop(se_id, None)
         _last_frame_processed.pop(se_id, None)
+
+    # Written answers still waiting for a person would publish as 0
+    finished = StudentExam.query.filter(
+        StudentExam.exam_id == exam.id,
+        db.or_(StudentExam.completed == True, StudentExam.status.in_(FINISHED)),  # noqa: E712
+    ).all()
+    waiting = _to_mark(finished)
+    if waiting:
+        return jsonify({"success": False,
+                        "error": f"{waiting} written answer{'s' if waiting != 1 else ''} still need marking. "
+                                 "Mark them first, then publish."}), 409
 
     exam.results_published = True
     exam.results_published_at = datetime.utcnow()
@@ -1537,6 +1716,8 @@ def batch_create_exams():
                             option_d=q['option_d'],
                             correct_answer=q['correct_answer'],
                             section=q.get('section'),
+                            question_type=q.get('type') or 'mcq',
+                            accepted_answers=json.dumps(q['accepted']) if q.get('accepted') else None,
                             points=q['points'],
                             order_number=order,
                         ))

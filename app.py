@@ -54,6 +54,14 @@ LATE_COLUMNS = {
     'question': {
         'scoring': "VARCHAR(10) DEFAULT 'normal'",
         'section': 'VARCHAR(80)',
+        'question_type': "VARCHAR(10) DEFAULT 'mcq'",
+        'accepted_answers': 'TEXT',
+    },
+    'student_answer': {
+        'answer_text': 'TEXT',
+        'marked_by': 'INTEGER',
+        'marked_at': 'DATETIME',
+        'feedback': 'VARCHAR(1000)',
     },
     'users': {
         'password_changed': 'BOOLEAN DEFAULT 0',

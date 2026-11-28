@@ -283,6 +283,35 @@ class Question(db.Model):
     # or 'dropped' (left out of the total). See exam_service.rescore_exam.
     scoring = db.Column(db.String(10), default='normal')
 
+    # 'mcq' (options A-D), 'short' (one line) or 'long' (paragraph).
+    # Written questions store '' in option_a/option_b/correct_answer.
+    question_type = db.Column(db.String(10), default='mcq')
+    # Short answers: JSON list of accepted answers. Empty = marked by hand.
+    accepted_answers = db.Column(db.Text)
+
+    TYPES = ('mcq', 'short', 'long')
+    TEXT_LIMIT = {'short': 200, 'long': 5000}
+
+    @property
+    def kind(self):
+        return self.question_type if self.question_type in self.TYPES else 'mcq'
+
+    @property
+    def is_written(self):
+        return self.kind != 'mcq'
+
+    def get_accepted(self):
+        try:
+            data = json.loads(self.accepted_answers or '[]')
+        except (TypeError, ValueError):
+            return []
+        return [str(x) for x in data if str(x).strip()] if isinstance(data, list) else []
+
+    @property
+    def marked_by_hand(self):
+        """Long answers always; short answers when no accepted answer is given."""
+        return self.kind == 'long' or (self.kind == 'short' and not self.get_accepted())
+
     answers = db.relationship('StudentAnswer', backref='question', lazy=True, cascade='all, delete-orphan')
     reports = db.relationship('QuestionReport', backref='question', lazy=True, cascade='all, delete')
 
@@ -403,6 +432,12 @@ class StudentAnswer(db.Model):
     is_correct = db.Column(db.Boolean, default=False)
     points_earned = db.Column(db.Float, default=0.0)
     answered_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    # Written questions
+    answer_text = db.Column(db.Text)
+    marked_by = db.Column(db.Integer, db.ForeignKey('users.id'))   # set when a person gave the mark
+    marked_at = db.Column(db.DateTime)
+    feedback = db.Column(db.String(1000))
 
     def __repr__(self):
         return f"<StudentAnswer {self.id}>"

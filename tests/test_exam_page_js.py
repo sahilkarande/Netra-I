@@ -19,6 +19,8 @@ def test_exam_page_inline_scripts_parse(app, seed, as_user, features):
         with app.app_context():
             db.session.get(Exam, seed['exam']).allow_calculator = True
             db.session.get(Question, seed['q1']).section = 'Part "A" </script>'
+            db.session.add(Question(exam_id=seed['exam'], question_text='Explain `x`', option_a='', option_b='',
+                                    correct_answer='', question_type='long', points=3))
             db.session.commit()
     c = as_user('stud2')
     c.post(f"/start-exam/{seed['exam']}")
@@ -30,7 +32,7 @@ def test_exam_page_inline_scripts_parse(app, seed, as_user, features):
                                              'reason': 'typo'})
     html = c.get(f"/exam/{seed['exam']}/take").get_data(as_text=True)
     if features:
-        assert 'id="secJump"' in html and 'id="calc-panel"' in html
+        assert 'id="secJump"' in html and 'id="calc-panel"' in html and 'wa-long' in html
     scripts = re.findall(r'<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>', html, re.S)
     assert scripts
     for i, js in enumerate(scripts):

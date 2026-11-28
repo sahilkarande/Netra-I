@@ -10,6 +10,7 @@
 {% call ui.page_header(exam.title,
       'Analytics · created ' ~ (exam.created_at|localtime('%d %b %Y') if exam.created_at else '—') ~ ((' by ' ~ (exam.creator.full_name or exam.creator.username)) if exam.creator else '')) %}
   {{ ui.button('Exam page', href=url_for('faculty.view_exam', exam_id=exam.id), icon='arrow-left') }}
+  {% if has_written %}{{ ui.button('Mark answers' ~ ((' (' ~ to_mark ~ ')') if to_mark else ''), href=url_for('faculty.mark_answers', exam_id=exam.id), icon='pencil-square') }}{% endif %}
   {% if exam.results_published %}
   {{ ui.badge('Results published', 'success') }}
   {% else %}
@@ -28,6 +29,17 @@
     <span class="nx-attention__detail">Check the evidence and accept or invalidate each one{{ ' before publishing' if not exam.results_published }}. Images are deleted {{ evidence_retention_days() }} days after results are published.</span>
   </span>
   <span class="nx-attention__go">Review<i class="bi bi-arrow-down" aria-hidden="true"></i></span>
+</a>
+{% endif %}
+
+{% if to_mark %}
+<a class="nx-attention__item nx-tone-warning nx-enter" href="{{ url_for('faculty.mark_answers', exam_id=exam.id) }}">
+  <span class="nx-attention__icon"><i class="bi bi-pencil-square" aria-hidden="true"></i></span>
+  <span class="nx-attention__text">
+    <span class="nx-attention__title">{{ to_mark }} written answer{{ 's' if to_mark != 1 }} to mark</span>
+    <span class="nx-attention__detail">Scores below count them as 0 until they are marked. Results can be published once everything is marked.</span>
+  </span>
+  <span class="nx-attention__go">Mark<i class="bi bi-arrow-right" aria-hidden="true"></i></span>
 </a>
 {% endif %}
 
@@ -170,6 +182,9 @@
             </span>
           </div>
           <div class="nx-report__text nx-prose">{{ q.question_text|qtext }}</div>
+          {% if q.is_written %}
+          <p class="nx-help">{{ 'Short answer' if q.kind == 'short' else 'Long answer' }}{% if q.get_accepted() %} · accepted: {{ q.get_accepted()|join(', ') }}{% endif %} · <a href="{{ url_for('faculty.mark_answers', exam_id=exam.id, question=q.id) }}">mark answers</a></p>
+          {% endif %}
           <ol class="nx-report__options">
             {% for key in ['A', 'B', 'C', 'D'] %}{% set text = q['option_' ~ key|lower] %}{% if text %}
             <li class="{{ 'is-key' if key == q.correct_answer }}"><b>{{ key }}</b> {{ text }}{% if key == q.correct_answer %} <span class="nx-visually-hidden">(correct answer)</span><i class="bi bi-check2" aria-hidden="true"></i>{% endif %}</li>
@@ -185,6 +200,7 @@
           </ul>
           {% endif %}
           <div class="nx-report__actions">
+            {% if not q.is_written %}
             <form method="POST" action="{{ url_for('faculty.fix_question', exam_id=exam.id, question_id=q.id) }}" class="nx-inline-form nx-report__key">
               <input type="hidden" name="action" value="answer">
               <label class="nx-visually-hidden" for="key{{ q.id }}">Correct answer</label>
@@ -193,6 +209,7 @@
               </select>
               <button type="submit" class="nx-btn nx-btn--secondary nx-btn--sm" data-nx-confirm="Change the key and re-mark?">Set answer</button>
             </form>
+            {% endif %}
             {% for action, label, confirm in [('free', 'Give everyone the mark', 'Give everyone the mark?'),
                                               ('drop', 'Drop question', 'Drop it from the score?'),
                                               ('restore', 'Count normally', 'Count it normally again?'),

@@ -200,7 +200,8 @@ def take_exam(exam_id):
     questions = group_by_section(questions, reference)
     sections = _section_layout(questions)
 
-    existing_answers = {ans.question_id: ans.selected_answer for ans in student_exam.answers}
+    existing_answers = {ans.question_id: (ans.answer_text if ans.answer_text is not None else ans.selected_answer)
+                        for ans in student_exam.answers}
 
     # Calculate remaining time in minutes
     elapsed_time = (datetime.utcnow() - student_exam.started_at).total_seconds() / 60.0
@@ -228,7 +229,8 @@ def _apply_answers(student_exam, answers_dict):
     previously saved answer — without that, an answer the student removed would
     still be marked.
     """
-    valid_ids = {qid for (qid,) in db.session.query(Question.id).filter_by(exam_id=student_exam.exam_id)}
+    kinds = {qid: (kind or 'mcq') for qid, kind in
+             db.session.query(Question.id, Question.question_type).filter_by(exam_id=student_exam.exam_id)}
     existing = {a.question_id: a for a in StudentAnswer.query.filter_by(student_exam_id=student_exam.id)}
 
     for q_id_str, selected_answer in answers_dict.items():
@@ -236,9 +238,15 @@ def _apply_answers(student_exam, answers_dict):
             q_id = int(q_id_str)
         except (ValueError, TypeError):
             continue
-        if q_id not in valid_ids:
+        if q_id not in kinds:
             continue
-        value = str(selected_answer).strip().upper()[:10] if selected_answer not in (None, '') else None
+        kind = kinds[q_id]
+        if kind in Question.TEXT_LIMIT:
+            # Written answer: kept as typed (ends trimmed), within the limit
+            text = str(selected_answer).strip()[:Question.TEXT_LIMIT[kind]] if selected_answer is not None else ''
+            value = text or None
+        else:
+            value = str(selected_answer).strip().upper()[:10] if selected_answer not in (None, '') else None
 
         answer = existing.get(q_id)
         if answer is None:
@@ -247,7 +255,11 @@ def _apply_answers(student_exam, answers_dict):
             answer = StudentAnswer(student_exam_id=student_exam.id, question_id=q_id)
             db.session.add(answer)
             existing[q_id] = answer
-        answer.selected_answer = value
+        if kind in Question.TEXT_LIMIT:
+            answer.answer_text = value
+            answer.selected_answer = None
+        else:
+            answer.selected_answer = value
         answer.answered_at = datetime.utcnow()
 
 

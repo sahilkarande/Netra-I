@@ -103,7 +103,9 @@ def student_exam_result(student_exam_id):
         return redirect(url_for('student.student_dashboard'))
 
     review = _answer_review(student_exam)
-    counts = {k: sum(1 for r in review if r['status'] == k) for k in ('correct', 'incorrect', 'skipped')}
+    counts = {k: sum(1 for r in review if r['status'] == k)
+              for k in ('correct', 'incorrect', 'skipped', 'partial', 'pending')}
+    counts['incorrect'] += counts['partial']
 
     return render_template('student/result.html',
                            student_exam=student_exam,
@@ -136,17 +138,29 @@ def _answer_review(student_exam):
         if chosen == '0':               # placeholder scoring writes for a skipped question
             chosen = ''
         scoring = q.scoring or 'normal'
+        text = (a.answer_text or '').strip() if a else ''
         if scoring == 'dropped':
             status = 'dropped'
         elif scoring == 'free':
             status = 'correct'
+        elif q.is_written:
+            earned = (a.points_earned or 0) if a else 0
+            if not text:
+                status = 'skipped'
+            elif a.marked_at is None and q.marked_by_hand:
+                status = 'pending'
+            elif a.is_correct:
+                status = 'correct'
+            else:
+                status = 'partial' if earned > 0 else 'incorrect'
         else:
             status = 'skipped' if not chosen else ('correct' if a.is_correct else 'incorrect')
         options = [(letter, text) for letter, text in
                    (('A', q.option_a), ('B', q.option_b), ('C', q.option_c), ('D', q.option_d)) if text]
         review.append({'question': q, 'chosen': chosen, 'status': status, 'options': options,
                        'correct': (q.correct_answer or '').strip().upper(),
-                       'earned': (a.points_earned or 0) if a else 0})
+                       'earned': (a.points_earned or 0) if a else 0,
+                       'text': text, 'feedback': a.feedback if a else None})
     return review
 
 

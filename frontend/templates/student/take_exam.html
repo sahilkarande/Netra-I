@@ -358,7 +358,7 @@ MAIN EXAM UI (2-col: left nav + main)
         </div>
         {% macro nav_btn(q, i) -%}
           <div
-            class="q-nav-btn{% if i == 0 %} qn-cur{% endif %}{% if q.id in existing_answers %} qn-ans{% endif %}"
+            class="q-nav-btn{% if i == 0 %} qn-cur{% endif %}{% if existing_answers.get(q.id) %} qn-ans{% endif %}"
             id="qnb{{ i }}" onclick="goQ({{ i }})">{{ i + 1 }}</div>
         {%- endmacro %}
         {% if sections %}
@@ -433,13 +433,33 @@ MAIN EXAM UI (2-col: left nav + main)
               <div class="qnum-badge">Q{{ '%02d'|format(loop.index) }}</div>
             <div class="q-text" id="qtxt{{ loop.index0 }}" data-raw="{{ q.question_text|e }}"></div>
             </div>
+            {% if q.is_written %}
+            {# Written answer: typed only (paste is blocked during the exam) #}
+            {% set limit = q.TEXT_LIMIT[q.kind] %}
+            <div class="written-answer" data-qid="{{ q.id }}" data-idx="{{ loop.index0 }}">
+              <label class="nx-visually-hidden" for="wa{{ loop.index0 }}">Your answer to question {{ loop.index }}</label>
+              {% if q.kind == 'short' %}
+              <input type="text" class="wa-input" id="wa{{ loop.index0 }}" data-written="{{ loop.index0 }}" maxlength="{{ limit }}"
+                autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Type your answer"
+                value="{{ existing_answers.get(q.id) or '' }}">
+              {% else %}
+              <textarea class="wa-input wa-long" id="wa{{ loop.index0 }}" data-written="{{ loop.index0 }}" maxlength="{{ limit }}"
+                rows="8" autocomplete="off" spellcheck="false" placeholder="Type your answer">{{ existing_answers.get(q.id) or '' }}</textarea>
+              {% endif %}
+              <div class="wa-meta">
+                <span>{{ 'Short answer' if q.kind == 'short' else 'Written answer, marked by your teacher' }}</span>
+                <span class="nx-num" id="waCount{{ loop.index0 }}">0 / {{ limit }}</span>
+              </div>
+            </div>
+            {% else %}
             {# Options rendered by JS after client-side shuffle #}
             <div class="opts-list" id="opts{{ loop.index0 }}" data-qid="{{ q.id }}" data-idx="{{ loop.index0 }}"
               data-oa="{{ q.option_a|e }}" data-ob="{{ q.option_b|e }}"
               data-oc="{{ q.option_c|e if q.option_c else '' }}" data-od="{{ q.option_d|e if q.option_d else '' }}"
               data-omap="{{ (option_mapping.get(q.id|string) or [])|join(',') }}"
-              data-sel="{{ existing_answers.get(q.id, '') }}">
+              data-sel="{{ existing_answers.get(q.id) or '' }}">
             </div>
+            {% endif %}
           </div>
 
           <div class="nav-btns-row">
@@ -831,7 +851,8 @@ DRAGGABLE FLOATING CAMERA WIDGET
       el.innerHTML = formatText(el.dataset.raw);
     });
 
-    document.querySelectorAll('.opts-list').forEach((el, idx) => {
+    document.querySelectorAll('.opts-list').forEach(el => {
+      const idx = parseInt(el.dataset.idx, 10);
       const qid = parseInt(el.dataset.qid);
       const oa = el.dataset.oa || '';
       const ob = el.dataset.ob || '';
@@ -885,6 +906,36 @@ DRAGGABLE FLOATING CAMERA WIDGET
         div.innerHTML = `<div class="opt-letter">${dispLetter}</div><div class="opt-text">${formatText(text)}</div>`;
         el.appendChild(div);
       });
+    });
+  }
+
+  /* ══════════════════════════════════
+     WRITTEN ANSWERS
+     Typed text is the answer; an empty box means not answered.
+  ══════════════════════════════════ */
+  function writtenChanged(el) {
+    const idx = parseInt(el.dataset.written, 10);
+    const qid = getQid(idx);
+    const text = el.value;
+    if (text.trim()) { S.answers[qid] = text; S.cleared.delete(qid); }
+    else if (S.answers[qid] !== undefined) { delete S.answers[qid]; S.cleared.add(qid); }
+    const c = g(`waCount${idx}`);
+    if (c) c.textContent = `${text.length} / ${el.maxLength}`;
+    const nc = g(`qnb${idx}`);
+    if (nc && !nc.classList.contains('qn-cur')) nc.classList.toggle('qn-ans', !!text.trim());
+    writeJournal();
+    syncStats();
+    triggerSave();
+  }
+  function buildWritten() {
+    document.querySelectorAll('[data-written]').forEach(el => {
+      const idx = parseInt(el.dataset.written, 10);
+      const qid = getQid(idx);
+      /* the local journal may be newer than what the server sent */
+      if (typeof S.answers[qid] === 'string' && S.answers[qid] !== el.value) el.value = S.answers[qid];
+      const c = g(`waCount${idx}`);
+      if (c) c.textContent = `${el.value.length} / ${el.maxLength}`;
+      el.addEventListener('input', () => writtenChanged(el));
     });
   }
 
@@ -1258,6 +1309,7 @@ DRAGGABLE FLOATING CAMERA WIDGET
     g('cam-widget').style.display = showCam ? 'block' : 'none';
 
     buildAllOptions();
+    buildWritten();
     document.querySelectorAll('.question-slide').forEach((_, i) => renderMark(i));
     showQ(0);
     startTimer();
@@ -1346,6 +1398,8 @@ DRAGGABLE FLOATING CAMERA WIDGET
     S.cleared.add(qid);
     writeJournal();
     document.querySelectorAll(`#opts${idx} .opt-row`).forEach(r => r.classList.remove('opt-selected'));
+    const wa = g(`wa${idx}`);
+    if (wa) { wa.value = ''; const c = g(`waCount${idx}`); if (c) c.textContent = `0 / ${wa.maxLength}`; }
     const nc = g(`qnb${idx}`);
     if (nc) nc.classList.remove('qn-ans');
     syncStats();
@@ -1744,11 +1798,14 @@ DRAGGABLE FLOATING CAMERA WIDGET
     });
     document.addEventListener('mousedown', e => {
       /* Prevent drag-to-select on question text & options */
+      if (e.target.closest('input, textarea, select')) return;   /* typing answers must still work */
       if (e.target.closest('.q-text, .opt-text, .q-main-card, .qh-row')) e.preventDefault();
     });
 
     /* ── KEYBOARD — block dev tools / print / inspect ── */
     document.addEventListener('keydown', e => {
+      /* Select-all inside the student's own answer box is harmless */
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a' && e.target.closest('input, textarea')) return;
       const blocked =
         (e.ctrlKey && ['a', 'c', 'v', 'x', 'u', 's', 'p'].includes(e.key.toLowerCase())) ||
         (e.metaKey && ['a', 'c', 'v', 'x', 'u', 's', 'p'].includes(e.key.toLowerCase())) ||

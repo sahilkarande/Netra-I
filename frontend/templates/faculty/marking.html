@@ -1,0 +1,106 @@
+{% extends "layouts/app.html" %}
+{% import 'components/ui.html' as ui %}
+
+{% block title %}Marking · {{ exam.title }}{% endblock %}
+{% block topbar_title %}<b>Marking</b> · {{ exam.title }}{% endblock %}
+
+{% block content %}
+{% call ui.page_header('Mark written answers',
+      exam.title ~ ' · ' ~ (total_pending ~ ' answer' ~ ('s' if total_pending != 1 else '') ~ ' waiting' if total_pending else 'everything is marked')) %}
+  {{ ui.button('Analytics', href=url_for('faculty.exam_analytics', exam_id=exam.id), icon='arrow-left') }}
+{% endcall %}
+
+<div class="nx-mark-layout">
+  <nav class="nx-panel nx-mark-nav nx-enter" style="--i: 1" aria-label="Written questions">
+    <ol>
+      {% for q in questions %}
+      {% set waiting = pending_by_q.get(q.id, 0) %}
+      <li>
+        <a href="{{ url_for('faculty.mark_answers', exam_id=exam.id, question=q.id) }}"{% if q.id == question.id %} aria-current="page"{% endif %}>
+          <span class="nx-review__num nx-num">Q{{ '%02d'|format(numbers[q.id]) }}</span>
+          <span class="nx-mark-nav__text">{{ q.question_text|replace('\\n', ' ')|replace('`', '')|truncate(60) }}
+            <small>{{ 'Short answer' if q.kind == 'short' else 'Long answer' }}{% if q.kind == 'short' and not q.marked_by_hand %} · marked automatically{% endif %}</small>
+          </span>
+          {% if waiting %}{{ ui.badge(waiting, 'warning') }}{% else %}<i class="bi bi-check2 nx-text-success" aria-label="All marked"></i>{% endif %}
+        </a>
+      </li>
+      {% endfor %}
+    </ol>
+  </nav>
+
+  <section class="nx-panel nx-enter" style="--i: 2" aria-labelledby="q-title">
+    <div class="nx-panel__head">
+      <div>
+        <h2 class="nx-panel__title" id="q-title">Q{{ '%02d'|format(numbers[question.id]) }}{% if question.section %} · {{ question.section }}{% endif %}</h2>
+        <span class="nx-panel__sub">{{ 'Short answer' if question.kind == 'short' else 'Long answer' }} · {{ '%g'|format(question.points or 1) }} point{{ 's' if (question.points or 1) != 1 }}
+          · {{ rows|length }} answered{% if unanswered %} · {{ unanswered }} left it blank{% endif %}</span>
+      </div>
+    </div>
+    <div class="nx-mark-question nx-prose">{{ question.question_text|qtext }}</div>
+    {% if question.kind == 'short' %}
+    <p class="nx-help">
+      {% if question.get_accepted() %}Accepted answers: {% for a in question.get_accepted() %}<code>{{ a }}</code>{{ ', ' if not loop.last }}{% endfor %}.
+        Matching ignores case, spacing and a final full stop; numbers compare as numbers. Give a mark to overrule it, or clear the mark to go back to automatic.
+      {% else %}No accepted answers were given, so each answer is marked by hand.{% endif %}
+    </p>
+    {% endif %}
+
+    {% if rows %}
+    <form method="POST" class="nx-mark-form">
+      <input type="hidden" name="question" value="{{ question.id }}">
+      <ol class="nx-mark-list">
+        {% for r in rows %}
+        {% set a = r.answer %}
+        {% set name = (r.student.full_name or r.student.username) if r.student else 'Removed student' %}
+        <li class="nx-mark-item{% if r.pending %} is-pending{% endif %}">
+          <div class="nx-mark-item__who">
+            <b>{{ name }}</b>
+            <span class="nx-help nx-num">{{ (r.student.prn_number if r.student else None) or '' }}</span>
+            {% if r.pending %}{{ ui.badge('To mark', 'warning') }}
+            {% elif a.marked_at %}{{ ui.badge('Marked', 'success') }}
+            {% elif r.auto is not none %}{{ ui.badge('Auto: ' ~ ('match' if r.auto else 'no match'), 'success' if r.auto else 'neutral') }}{% endif %}
+          </div>
+          <div class="nx-mark-item__answer">{{ r.text or '(answer removed)' }}</div>
+          <div class="nx-mark-item__fields">
+            <label class="nx-mark-points">
+              <span>Points</span>
+              <input type="number" class="nx-input nx-input--sm" name="mark-{{ a.id }}" min="0" max="{{ question.points or 1 }}" step="0.25"
+                     value="{{ ('%g'|format(a.points_earned or 0)) if a.marked_at else '' }}"
+                     placeholder="{{ ('auto ' ~ ('%g'|format(question.points or 1) if r.auto else '0')) if r.auto is not none else '—' }}"
+                     aria-label="Points for {{ name }}, out of {{ '%g'|format(question.points or 1) }}">
+              <span class="nx-help">/ {{ '%g'|format(question.points or 1) }}</span>
+            </label>
+            <button type="button" class="nx-btn nx-btn--ghost nx-btn--sm" data-set-mark="0">0</button>
+            <button type="button" class="nx-btn nx-btn--ghost nx-btn--sm" data-set-mark="{{ question.points or 1 }}">Full</button>
+            <label class="nx-mark-feedback">
+              <span class="nx-visually-hidden">Feedback for {{ name }}</span>
+              <input type="text" class="nx-input nx-input--sm" name="fb-{{ a.id }}" maxlength="1000" value="{{ a.feedback or '' }}" placeholder="Feedback (optional, the student sees it)">
+            </label>
+          </div>
+        </li>
+        {% endfor %}
+      </ol>
+      <div class="nx-btn-row nx-mark-actions">
+        <button type="submit" class="nx-btn nx-btn--secondary"><i class="bi bi-check2" aria-hidden="true"></i><span>Save</span></button>
+        <button type="submit" class="nx-btn nx-btn--primary" name="next" value="1"><i class="bi bi-arrow-right" aria-hidden="true"></i><span>Save and go to the next unmarked</span></button>
+      </div>
+    </form>
+    {% else %}
+    {% call ui.empty_state('No answers yet', 'Answers appear here once students submit the exam.', icon='pencil') %}{% endcall %}
+    {% endif %}
+  </section>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+  /* "0" and "Full" fill the points box next to them */
+  document.querySelectorAll('[data-set-mark]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var box = b.closest('.nx-mark-item__fields').querySelector('input[type=number]');
+      box.value = b.getAttribute('data-set-mark');
+      box.focus();
+    });
+  });
+</script>
+{% endblock %}

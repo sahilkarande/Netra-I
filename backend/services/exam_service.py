@@ -60,6 +60,10 @@ def calculate_student_score(student_exam_id, finalize=True):
                 earned_points += points
                 continue
 
+            if question.is_written:
+                earned_points += _mark_written(question, student_answer, points)
+                continue
+
             if student_answer and student_answer.selected_answer:
                 is_correct = (student_answer.selected_answer.upper() == question.correct_answer.upper())
                 
@@ -110,6 +114,67 @@ def calculate_student_score(student_exam_id, finalize=True):
         log.exception('Score calculation failed')
         db.session.rollback()
         return None
+
+def normalise_text_answer(value):
+    """Compare short answers fairly: case, spacing and a trailing full stop
+    do not matter; numbers compare as numbers ("2.50" == "2.5")."""
+    text = ' '.join(str(value or '').split()).lower().rstrip('.')
+    try:
+        number = float(text.replace(',', ''))
+    except ValueError:
+        return text
+    return repr(round(number, 9))
+
+
+def answer_matches(value, accepted):
+    got = normalise_text_answer(value)
+    return bool(got) and any(got == normalise_text_answer(a) for a in accepted)
+
+
+def _mark_written(question, answer, points):
+    """Mark one written answer; returns the points it earns.
+
+    A mark a person gave (marked_at set) always stands. Otherwise short
+    answers with accepted answers are marked automatically; anything else
+    waits for a person and earns nothing yet.
+    """
+    if answer is None or not (answer.answer_text or '').strip():
+        if answer is not None and answer.marked_at is None:
+            answer.is_correct = False
+            answer.points_earned = 0
+        return 0
+    if answer.marked_at is not None:
+        earned = max(0.0, min(float(answer.points_earned or 0), points))
+        answer.points_earned = earned
+        answer.is_correct = earned >= points
+        return earned
+    if question.marked_by_hand:
+        answer.is_correct = False
+        answer.points_earned = 0
+        return 0
+    ok = answer_matches(answer.answer_text, question.get_accepted())
+    answer.is_correct = ok
+    answer.points_earned = points if ok else 0
+    return answer.points_earned
+
+
+def awaiting_marking(attempt_ids):
+    """{attempt id: answers waiting for a person to mark} for these attempts."""
+    if not attempt_ids:
+        return {}
+    rows = (db.session.query(StudentAnswer.student_exam_id, StudentAnswer.answer_text, Question)
+            .join(Question, StudentAnswer.question_id == Question.id)
+            .filter(StudentAnswer.student_exam_id.in_(list(attempt_ids)),
+                    StudentAnswer.marked_at.is_(None),
+                    Question.question_type.in_(('short', 'long')),
+                    db.or_(Question.scoring.is_(None), Question.scoring == 'normal'))
+            .all())
+    out = {}
+    for se_id, text, q in rows:
+        if (text or '').strip() and q.marked_by_hand:
+            out[se_id] = out.get(se_id, 0) + 1
+    return out
+
 
 FINISHED_STATES = ('submitted', 'completed', 'force_ended')
 
