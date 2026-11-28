@@ -277,6 +277,7 @@ class Question(db.Model):
     correct_answer = db.Column(db.String(1), nullable=False)
     points = db.Column(db.Float, default=1.0)
     order_number = db.Column(db.Integer)
+    section = db.Column(db.String(80))          # e.g. "Networking"; None = no sections
     enhanced = db.Column(db.Boolean, default=False)
     # How it counts after a fix: 'normal', 'free' (everyone gets the points)
     # or 'dropped' (left out of the total). See exam_service.rescore_exam.

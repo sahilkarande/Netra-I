@@ -224,7 +224,7 @@
         {% for q in question_stats %}
         <li class="nx-qstats__row">
           <span class="nx-review__num nx-num">Q{{ '%02d'|format(q.number) }}</span>
-          <span class="nx-qstats__text nx-prose">{{ q.question.question_text|qtext }}</span>
+          <span class="nx-qstats__text nx-prose">{% if q.question.section %}<span class="nx-review__sec">{{ q.question.section }}</span>{% endif %}{{ q.question.question_text|qtext }}</span>
           {% if q.accuracy is not none %}
           <span class="nx-trend__track" role="img" aria-label="{{ '%.0f'|format(q.accuracy) }}% correct">
             <span class="nx-trend__fill nx-trend__fill--{{ 'pass' if q.accuracy >= 60 else ('warn' if q.accuracy >= 35 else 'fail') }}" style="--w: {{ q.accuracy }}%"></span>
@@ -263,6 +263,26 @@
         {% endfor %}
       </ul>
     </section>
+
+    {% if section_stats %}
+    <section class="nx-panel nx-enter" style="--i: 7" aria-labelledby="sections-title">
+      <div class="nx-panel__head">
+        <div>
+          <h2 class="nx-panel__title" id="sections-title">By section</h2>
+          <span class="nx-panel__sub">Average share of the marks, submitted attempts</span>
+        </div>
+      </div>
+      <ol class="nx-trend">
+        {% for s in section_stats %}
+        <li class="nx-trend__row">
+          <span class="nx-trend__label">{{ s.name }} <span class="nx-help nx-num">· {{ s.questions }} q</span></span>
+          <span class="nx-trend__track"><span class="nx-trend__fill nx-trend__fill--{{ 'pass' if s.pct >= 60 else ('warn' if s.pct >= 35 else 'fail') }}" style="--w: {{ s.pct }}%"></span></span>
+          <span class="nx-trend__value nx-num">{{ '%.0f'|format(s.pct) }}%</span>
+        </li>
+        {% endfor %}
+      </ol>
+    </section>
+    {% endif %}
 
     <section class="nx-panel nx-enter" style="--i: 7" aria-labelledby="dist-title">
       <div class="nx-panel__head">

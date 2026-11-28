@@ -356,13 +356,33 @@ MAIN EXAM UI (2-col: left nav + main)
           <button type="button" data-qfilter="todo" aria-pressed="false">Not answered</button>
           <button type="button" data-qfilter="marked" aria-pressed="false">Marked</button>
         </div>
-        <div class="q-nav-grid" id="qNavGrid">
-          {% for q in questions %}
+        {% macro nav_btn(q, i) -%}
           <div
-            class="q-nav-btn{% if loop.index0 == 0 %} qn-cur{% endif %}{% if q.id in existing_answers %} qn-ans{% endif %}"
-            id="qnb{{ loop.index0 }}" onclick="goQ({{ loop.index0 }})">{{ loop.index }}</div>
+            class="q-nav-btn{% if i == 0 %} qn-cur{% endif %}{% if q.id in existing_answers %} qn-ans{% endif %}"
+            id="qnb{{ i }}" onclick="goQ({{ i }})">{{ i + 1 }}</div>
+        {%- endmacro %}
+        {% if sections %}
+        <label class="q-sec-jump">
+          <span class="nx-visually-hidden">Go to section</span>
+          <select id="secJump" aria-label="Go to section">
+            {% for sec in sections %}<option value="{{ sec.start }}">{{ loop.index }}. {{ sec.name }} ({{ sec.count }})</option>{% endfor %}
+          </select>
+        </label>
+        <div id="qNavGrid" class="q-nav-sections">
+          {% for sec in sections %}
+          <div class="q-nav-sec" data-sec="{{ loop.index0 }}">
+            <div class="q-nav-sec-name"><span>{{ sec.name }}</span><span class="q-nav-sec-count" id="secCount{{ loop.index0 }}">0/{{ sec.count }}</span></div>
+            <div class="q-nav-grid">
+              {% for q in questions[sec.start:sec.start + sec.count] %}{{ nav_btn(q, sec.start + loop.index0) }}{% endfor %}
+            </div>
+          </div>
           {% endfor %}
         </div>
+        {% else %}
+        <div class="q-nav-grid" id="qNavGrid">
+          {% for q in questions %}{{ nav_btn(q, loop.index0) }}{% endfor %}
+        </div>
+        {% endif %}
         <p class="q-nav-none" id="qNavNone" hidden>None</p>
 
         <div class="panel-label">Proctoring</div>
@@ -390,6 +410,7 @@ MAIN EXAM UI (2-col: left nav + main)
 
           <div class="qh-row">
             <div class="cam-bar-group">
+              {% if q.section %}<span class="q-sec-tag" title="Section">{{ q.section }}</span>{% endif %}
               <span class="q-label-tag">Question</span>
               <span class="q-pos-txt">{{ loop.index }} of {{ questions|length }}</span>
             </div>
@@ -608,6 +629,15 @@ DRAGGABLE FLOATING CAMERA WIDGET
       </div>
       <div class="sm-stat"><span class="sn" id="ssRev">0</span><span class="sl">For Review</span></div>
     </div>
+    {% if sections %}
+    <table class="sm-sections">
+      <caption class="nx-visually-hidden">Answered per section</caption>
+      <thead><tr><th scope="col">Section</th><th scope="col">Answered</th><th scope="col">Marked</th></tr></thead>
+      <tbody>
+        {% for sec in sections %}<tr><th scope="row">{{ sec.name }}</th><td class="nx-num" id="smSecAns{{ loop.index0 }}">0/{{ sec.count }}</td><td class="nx-num" id="smSecRev{{ loop.index0 }}">0</td></tr>{% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
     <div class="sm-jump" id="smJump" hidden>
       <div class="sm-jump-row" id="smJumpTodo"><span class="sm-jump-label">Not answered</span><span class="sm-jump-list"></span></div>
       <div class="sm-jump-row" id="smJumpMarked"><span class="sm-jump-label">Marked for review</span><span class="sm-jump-list"></span></div>
@@ -719,6 +749,13 @@ DRAGGABLE FLOATING CAMERA WIDGET
     logs: 0,
     _saveT: null, _timerT: null, _pollT: null, _frameT: null, _autoT: null,
   };
+
+  /* sections as shown to this student: [{name, start, count}] */
+  const SECTIONS = {{ (sections or [])|tojson }};
+  function sectionOf(idx) {
+    for (let i = SECTIONS.length - 1; i >= 0; i--) if (idx >= SECTIONS[i].start) return i;
+    return -1;
+  }
 
   /* questions this attempt has reported: {qid: reason} */
   S.reported = {{ (reported or {})|tojson }};
@@ -1269,7 +1306,10 @@ DRAGGABLE FLOATING CAMERA WIDGET
 
     const pct = Math.round((idx + 1) / total * 100);
     g('progFill').style.width = pct + '%';
-    g('progLabel').textContent = `Q ${idx + 1} / ${total}`;
+    const si = sectionOf(idx);
+    g('progLabel').textContent = si >= 0 ? `Q ${idx + 1} / ${total} · ${SECTIONS[si].name}` : `Q ${idx + 1} / ${total}`;
+    const sj = g('secJump');
+    if (sj && si >= 0) sj.value = String(SECTIONS[si].start);
 
     /* Scroll left panel nav button into view */
     if (nb) nb.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
@@ -1399,6 +1439,9 @@ DRAGGABLE FLOATING CAMERA WIDGET
       el.hidden = !ok;
       if (ok) shown++;
     });
+    document.querySelectorAll('.q-nav-sec').forEach(sec => {
+      sec.hidden = !sec.querySelector('.q-nav-btn:not([hidden])');
+    });
     const none = g('qNavNone');
     if (none) none.hidden = shown > 0;
   }
@@ -1427,8 +1470,20 @@ DRAGGABLE FLOATING CAMERA WIDGET
     g('ssAns').textContent = ans;
     g('ssSkip').textContent = left;
     g('ssRev').textContent = rev;
+    SECTIONS.forEach((sec, si) => {
+      let a = 0, m = 0;
+      for (let i = sec.start; i < sec.start + sec.count; i++) {
+        const qid = getQid(i);
+        if (S.answers[qid] !== undefined) a++;
+        if (S.marked.has(qid)) m++;
+      }
+      const c = g(`secCount${si}`); if (c) c.textContent = `${a}/${sec.count}`;
+      const sa = g(`smSecAns${si}`); if (sa) sa.textContent = `${a}/${sec.count}`;
+      const sr = g(`smSecRev${si}`); if (sr) sr.textContent = String(m);
+    });
     applyQFilter();
   }
+  if (g('secJump')) g('secJump').addEventListener('change', e => goQ(parseInt(e.target.value, 10)));
 
   function renderJumpList() {
     const todo = [], marked = [];

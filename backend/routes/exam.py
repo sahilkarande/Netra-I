@@ -174,7 +174,9 @@ def take_exam(exam_id):
         return render_template('student/exam_elsewhere.html', exam=exam,
                                wait_seconds=attempt_device.DEVICE_STALE_SECONDS), 409
 
-    questions = Question.query.filter_by(exam_id=exam_id).all()
+    from backend.services.exam_service import group_by_section, paper_order
+    questions = paper_order(Question.query.filter_by(exam_id=exam_id).all())
+    reference = list(questions)
 
     # ── Per-student shuffle ──────────────────────────────────────────────
     # Decided and stored server-side so every student gets a different paper and
@@ -194,6 +196,10 @@ def take_exam(exam_id):
 
         option_mapping = student_exam.get_option_mapping() or {}
 
+    # Sections stay together and in order (shuffling is within a section)
+    questions = group_by_section(questions, reference)
+    sections = _section_layout(questions)
+
     existing_answers = {ans.question_id: ans.selected_answer for ans in student_exam.answers}
 
     # Calculate remaining time in minutes
@@ -206,6 +212,7 @@ def take_exam(exam_id):
                            questions=questions,
                            existing_answers=existing_answers,
                            marked_ids=student_exam.get_marked(),
+                           sections=sections,
                            reported={r.question_id: r.reason for r in student_exam.question_reports},
                            report_reasons=_report_reasons(),
                            option_mapping=option_mapping,
@@ -242,6 +249,19 @@ def _apply_answers(student_exam, answers_dict):
             existing[q_id] = answer
         answer.selected_answer = value
         answer.answered_at = datetime.utcnow()
+
+
+def _section_layout(questions):
+    """[{name, start, count}] over the paper as shown; [] without sections."""
+    if not any(q.section for q in questions):
+        return []
+    layout = []
+    for i, q in enumerate(questions):
+        name = q.section or 'Other questions'
+        if not layout or layout[-1]['name'] != name:
+            layout.append({'name': name, 'start': i, 'count': 0})
+        layout[-1]['count'] += 1
+    return layout
 
 
 def _report_reasons():

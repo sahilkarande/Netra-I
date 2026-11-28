@@ -128,11 +128,45 @@ def rescore_exam(exam_id):
     return len(attempts)
 
 
+# ── Sections ────────────────────────────────────────────────────────────────
+# A question's `section` groups the paper into parts. Sections appear in the
+# order of their first question (by order_number, then id); questions without
+# a section are a part of their own. Shuffling happens within each section,
+# so a student always meets the sections in the same order.
+
+def paper_order(questions):
+    """Questions in paper order: by (order_number, id)."""
+    return sorted(questions, key=lambda q: (q.order_number if q.order_number is not None else 10 ** 9, q.id))
+
+
+def section_names(questions):
+    """Distinct sections in paper order; [] when the exam has no sections."""
+    names = []
+    for q in paper_order(questions):
+        name = q.section or None
+        if name not in names:
+            names.append(name)
+    return names if any(names) else []
+
+
+def group_by_section(questions, reference=None):
+    """Stable-sort `questions` so each section's questions sit together, in
+    section order taken from `reference` (default: the questions themselves)."""
+    names = section_names(reference if reference is not None else questions)
+    if not names:
+        return list(questions)
+    rank = {name: i for i, name in enumerate(names)}
+    return sorted(questions, key=lambda q: rank.get(q.section or None, len(rank)))
+
+
 def assign_shuffle(student_exam):
-    """Create a persistent shuffled question & option order for a new StudentExam."""
+    """Create a persistent shuffled question & option order for a new StudentExam.
+    Questions are shuffled within their section; sections keep their order."""
     exam = student_exam.exam
     questions = Question.query.filter_by(exam_id=exam.id).all()
+    reference = list(questions)
     random.shuffle(questions)
+    questions = group_by_section(questions, reference)
     q_order = [q.id for q in questions]
     option_mapping = {}
 

@@ -557,6 +557,7 @@ def upload_questions(exam_id):
                     option_c=q['option_c'],
                     option_d=q['option_d'],
                     correct_answer=q['correct_answer'],
+                    section=q.get('section'),
                     points=q['points'],
                     order_number=next_order + i,
                 ))
@@ -669,12 +670,15 @@ def exam_analytics(exam_id):
     # Per-question accuracy over submitted attempts, in paper order
     answered = {}
     finished_ids = {se.id for se in scored}
+    earned_by_q = {}
     for a in StudentAnswer.query.filter(StudentAnswer.student_exam_id.in_(finished_ids)).all() if finished_ids else []:
         stat = answered.setdefault(a.question_id, {'total': 0, 'correct': 0})
         stat['total'] += 1
         stat['correct'] += 1 if a.is_correct else 0
+        earned_by_q[a.question_id] = earned_by_q.get(a.question_id, 0) + (a.points_earned or 0)
     question_stats = []
-    for i, q in enumerate(sorted(exam.questions, key=lambda q: q.id), start=1):
+    from backend.services.exam_service import group_by_section, paper_order
+    for i, q in enumerate(group_by_section(paper_order(exam.questions)), start=1):
         stat = answered.get(q.id, {'total': 0, 'correct': 0})
         question_stats.append({
             'number': i,
@@ -689,6 +693,23 @@ def exam_analytics(exam_id):
                      key=lambda q: q['accuracy'])[:5]
 
     reported = _question_reports(exam, question_stats)
+
+    # Average share of the marks per section, over scored attempts
+    section_stats = []
+    if any(q.section for q in exam.questions) and scored:
+        by_name = {}
+        for stat in question_stats:
+            q = stat['question']
+            if (q.scoring or 'normal') == 'dropped':
+                continue
+            name = q.section or 'Other questions'
+            s = by_name.setdefault(name, {'name': name, 'questions': 0, 'earned': 0.0, 'possible': 0.0})
+            s['questions'] += 1
+            s['possible'] += (q.points or 1) * len(scored)
+            s['earned'] += earned_by_q.get(q.id, 0)
+        for s in by_name.values():
+            s['pct'] = s['earned'] / s['possible'] * 100 if s['possible'] else None
+            section_stats.append(s)
 
     return render_template('faculty/analytics.html',
                            exam=exam,
@@ -707,6 +728,7 @@ def exam_analytics(exam_id):
                            score_bands=band_counts(se.percentage for se in scored),
                            question_stats=question_stats,
                            reported=reported,
+                           section_stats=section_stats,
                            open_reports=sum(r['open'] for r in reported),
                            hardest=hardest)
 
@@ -1514,6 +1536,7 @@ def batch_create_exams():
                             option_c=q['option_c'],
                             option_d=q['option_d'],
                             correct_answer=q['correct_answer'],
+                            section=q.get('section'),
                             points=q['points'],
                             order_number=order,
                         ))

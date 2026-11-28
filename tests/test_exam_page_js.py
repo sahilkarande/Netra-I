@@ -11,10 +11,26 @@ NODE = shutil.which('node')
 
 
 @pytest.mark.skipif(not NODE, reason='node is not installed')
-def test_exam_page_inline_scripts_parse(app, seed, as_user):
+@pytest.mark.parametrize('features', [False, True])
+def test_exam_page_inline_scripts_parse(app, seed, as_user, features):
+    if features:   # sections, calculator and a reported question all switched on
+        from backend.database import db
+        from backend.models import Exam, Question
+        with app.app_context():
+            db.session.get(Exam, seed['exam']).allow_calculator = True
+            db.session.get(Question, seed['q1']).section = 'Part "A" </script>'
+            db.session.commit()
     c = as_user('stud2')
     c.post(f"/start-exam/{seed['exam']}")
+    if features:
+        se = c.get(f"/exam/{seed['exam']}/take").get_data(as_text=True)
+        import re as _re
+        se_id = int(_re.search(r'seId: (\d+)', se).group(1))
+        c.post('/api/report-question', json={'student_exam_id': se_id, 'question_id': seed['q2'],
+                                             'reason': 'typo'})
     html = c.get(f"/exam/{seed['exam']}/take").get_data(as_text=True)
+    if features:
+        assert 'id="secJump"' in html and 'id="calc-panel"' in html
     scripts = re.findall(r'<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>', html, re.S)
     assert scripts
     for i, js in enumerate(scripts):

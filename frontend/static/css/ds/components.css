@@ -1131,3 +1131,7 @@ th[aria-sort="descending"] > .nx-sort:not(.nx-sort--mini)::after { content: " â†
 .nx-report__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .nx-report__key { gap: var(--space-1); align-items: center; }
 .nx-input--sm { height: 30px; width: auto; padding: 0 var(--space-2); font-size: var(--text-sm); }
+
+/* Section name beside a question number (result review, analytics) */
+.nx-review__sec { display: block; margin-top: 2px; max-width: 12ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 var(--text-2xs)/1.2 var(--font-body); color: var(--accent); }
+.nx-qstats__text .nx-review__sec { display: inline-block; max-width: 20ch; margin: 0 var(--space-2) 0 0; vertical-align: baseline; }

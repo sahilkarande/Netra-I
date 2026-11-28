@@ -39,8 +39,16 @@ MAX_SETS = 26
 MAX_QUESTIONS = 5000           # generous upper bound; guards against junk uploads
 
 # Canonical field names written out, matching what upload_questions() reads back.
-OUT_FIELDS = ['question', 'option_a', 'option_b', 'option_c', 'option_d',
+OUT_FIELDS = ['section', 'question', 'option_a', 'option_b', 'option_c', 'option_d',
               'correct_answer', 'points']
+
+SECTION_MAX = 80
+
+
+def _section(row: dict) -> Optional[str]:
+    """Optional section name ("section", "topic" or "part" column)."""
+    value = _first(row, 'section', 'topic', 'part')
+    return ' '.join(value.split())[:SECTION_MAX] if value else None
 
 
 def set_label_for(index: int) -> str:
@@ -138,6 +146,7 @@ def parse_questions(filename: str, raw: bytes) -> Tuple[bool, str, List[dict]]:
             'option_d': d or '',
             'correct_answer': answer,
             'points': points,
+            'section': _section(row),
         })
 
         if len(questions) >= MAX_QUESTIONS:
@@ -245,6 +254,7 @@ def validate_questions(filename: str, raw: bytes) -> Tuple[List[dict], List[str]
             'option_d': options['D'] or None,
             'correct_answer': answer,
             'points': points,
+            'section': _section(row),
         })
         if len(questions) >= MAX_QUESTIONS:
             break

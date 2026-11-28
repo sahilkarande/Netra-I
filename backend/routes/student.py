@@ -108,6 +108,7 @@ def student_exam_result(student_exam_id):
     return render_template('student/result.html',
                            student_exam=student_exam,
                            exam=exam,
+                           section_scores=_section_scores(review),
                            review=review,
                            counts=counts)
 
@@ -117,11 +118,14 @@ def _answer_review(student_exam):
     their answer. Questions they skipped have no answer row, so they are
     listed from the exam's questions rather than from the answers."""
     from backend.models import Question
-    questions = Question.query.filter_by(exam_id=student_exam.exam_id).order_by(Question.id).all()
+    from backend.services.exam_service import group_by_section, paper_order
+    questions = paper_order(Question.query.filter_by(exam_id=student_exam.exam_id).all())
+    reference = list(questions)
     order = student_exam.get_question_order() or []
     if order:
         position = {qid: i for i, qid in enumerate(order)}
         questions.sort(key=lambda q: position.get(q.id, len(order)))
+    questions = group_by_section(questions, reference)
     answers = {a.question_id: a for a in
                StudentAnswer.query.filter_by(student_exam_id=student_exam.id)}
 
@@ -141,8 +145,29 @@ def _answer_review(student_exam):
         options = [(letter, text) for letter, text in
                    (('A', q.option_a), ('B', q.option_b), ('C', q.option_c), ('D', q.option_d)) if text]
         review.append({'question': q, 'chosen': chosen, 'status': status, 'options': options,
-                       'correct': (q.correct_answer or '').strip().upper()})
+                       'correct': (q.correct_answer or '').strip().upper(),
+                       'earned': (a.points_earned or 0) if a else 0})
     return review
+
+
+def _section_scores(review):
+    """Per-section totals for the result page; [] when the exam has no sections."""
+    if not any(item['question'].section for item in review):
+        return []
+    out = {}
+    for item in review:
+        q = item['question']
+        name = q.section or 'Other questions'
+        s = out.setdefault(name, {'name': name, 'questions': 0, 'correct': 0, 'earned': 0.0, 'possible': 0.0})
+        s['questions'] += 1
+        if item['status'] == 'dropped':
+            continue
+        s['possible'] += q.points or 1
+        s['earned'] += item['earned']
+        s['correct'] += 1 if item['status'] == 'correct' else 0
+    for s in out.values():
+        s['pct'] = (s['earned'] / s['possible'] * 100) if s['possible'] else None
+    return list(out.values())
 
 
 @student_bp.route('/student/<int:student_id>/profile')

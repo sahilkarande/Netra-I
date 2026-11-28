@@ -53,6 +53,7 @@ LATE_COLUMNS = {
     },
     'question': {
         'scoring': "VARCHAR(10) DEFAULT 'normal'",
+        'section': 'VARCHAR(80)',
     },
     'users': {
         'password_changed': 'BOOLEAN DEFAULT 0',
