@@ -346,6 +346,11 @@ MAIN EXAM UI (2-col: left nav + main)
         </div>
 
         <div class="panel-label panel-label--q">Questions</div>
+        <div class="q-nav-filter" role="group" aria-label="Show questions">
+          <button type="button" data-qfilter="all" aria-pressed="true">All</button>
+          <button type="button" data-qfilter="todo" aria-pressed="false">Not answered</button>
+          <button type="button" data-qfilter="marked" aria-pressed="false">Marked</button>
+        </div>
         <div class="q-nav-grid" id="qNavGrid">
           {% for q in questions %}
           <div
@@ -353,6 +358,7 @@ MAIN EXAM UI (2-col: left nav + main)
             id="qnb{{ loop.index0 }}" onclick="goQ({{ loop.index0 }})">{{ loop.index }}</div>
           {% endfor %}
         </div>
+        <p class="q-nav-none" id="qNavNone" hidden>None</p>
 
         <div class="panel-label">Proctoring</div>
         <div class="proctor-info-box">
@@ -509,6 +515,10 @@ DRAGGABLE FLOATING CAMERA WIDGET
       </div>
       <div class="sm-stat"><span class="sn" id="ssRev">0</span><span class="sl">For Review</span></div>
     </div>
+    <div class="sm-jump" id="smJump" hidden>
+      <div class="sm-jump-row" id="smJumpTodo"><span class="sm-jump-label">Not answered</span><span class="sm-jump-list"></span></div>
+      <div class="sm-jump-row" id="smJumpMarked"><span class="sm-jump-label">Marked for review</span><span class="sm-jump-list"></span></div>
+    </div>
     <div class="sm-foot">
       <button class="btn-sm-cancel" onclick="closeSubmit()">Cancel</button>
       <button class="btn-sm-confirm" onclick="doSubmit()">
@@ -615,6 +625,9 @@ DRAGGABLE FLOATING CAMERA WIDGET
     _saveT: null, _timerT: null, _pollT: null, _frameT: null, _autoT: null,
   };
 
+  /* seed marks saved on the server (question ids) */
+  {{ (marked_ids or [])|tojson }}.forEach(qid => S.marked.add(qid));
+
   /* seed existing answers */
   {% for qid, ans in existing_answers.items() %}
   {% if ans %}S.answers[{{ qid }}] = {{ ans|tojson }};{% endif %}
@@ -635,7 +648,7 @@ DRAGGABLE FLOATING CAMERA WIDGET
   function writeJournal() {
     try {
       localStorage.setItem(JOURNAL_KEY, JSON.stringify({
-        answers: S.answers, cleared: Array.from(S.cleared), ts: Date.now()
+        answers: S.answers, cleared: Array.from(S.cleared), marked: Array.from(S.marked), ts: Date.now()
       }));
     } catch (_) { /* storage blocked — the server copy still applies */ }
   }
@@ -646,6 +659,7 @@ DRAGGABLE FLOATING CAMERA WIDGET
     if (!j || typeof j.answers !== 'object') return false;
     (j.cleared || []).forEach(qid => { delete S.answers[qid]; S.cleared.add(Number(qid)); });
     Object.entries(j.answers).forEach(([qid, key]) => { if (key) S.answers[qid] = key; });
+    if (Array.isArray(j.marked)) { S.marked.clear(); j.marked.forEach(q => S.marked.add(Number(q))); }
     return true;
   }
 
@@ -1109,6 +1123,7 @@ DRAGGABLE FLOATING CAMERA WIDGET
     g('cam-widget').style.display = showCam ? 'block' : 'none';
 
     buildAllOptions();
+    document.querySelectorAll('.question-slide').forEach((_, i) => renderMark(i));
     showQ(0);
     startTimer();
     S._autoT = setInterval(pushAnswers, 20000);
@@ -1149,7 +1164,7 @@ DRAGGABLE FLOATING CAMERA WIDGET
       el.classList.remove('qn-cur');
       const qid = getQid(i);
       el.classList.toggle('qn-ans', S.answers[qid] !== undefined);
-      el.classList.toggle('qn-rev', S.marked.has(i));
+      el.classList.toggle('qn-rev', S.marked.has(qid));
     });
     const nb = g(`qnb${idx}`);
     if (nb) { nb.classList.remove('qn-ans'); nb.classList.add('qn-cur'); }
@@ -1199,23 +1214,49 @@ DRAGGABLE FLOATING CAMERA WIDGET
     triggerSave();
   }
 
-  function toggleMark(idx) {
-    if (S.marked.has(idx)) {
-      S.marked.delete(idx);
-      const b = g(`markBtn${idx}`);
-      if (b) { b.classList.remove('is-marked'); b.innerHTML = '<i class="bi bi-bookmark"></i> Mark for Review'; }
-      const nc = g(`qnb${idx}`);
-      if (nc) nc.classList.remove('qn-rev');
-    } else {
-      S.marked.add(idx);
-      const b = g(`markBtn${idx}`);
-      if (b) { b.classList.add('is-marked'); b.innerHTML = '<i class="bi bi-bookmark-fill"></i> Marked'; }
-      const nc = g(`qnb${idx}`);
-      if (nc) nc.classList.add('qn-rev');
-      addLog(`Q${idx + 1} marked for review`, 'lo');
+  function renderMark(idx) {
+    const on = S.marked.has(getQid(idx));
+    const b = g(`markBtn${idx}`);
+    if (b) {
+      b.classList.toggle('is-marked', on);
+      b.setAttribute('aria-pressed', String(on));
+      b.innerHTML = on ? '<i class="bi bi-bookmark-fill"></i> Marked' : '<i class="bi bi-bookmark"></i> Mark for Review';
     }
-    syncStats();
+    const nc = g(`qnb${idx}`);
+    if (nc) nc.classList.toggle('qn-rev', on);
   }
+
+  function toggleMark(idx) {
+    const qid = getQid(idx);
+    if (qid === null) return;
+    if (S.marked.has(qid)) S.marked.delete(qid);
+    else { S.marked.add(qid); addLog(`Q${idx + 1} marked for review`, 'lo'); }
+    renderMark(idx);
+    writeJournal();
+    syncStats();
+    triggerSave();
+  }
+
+  /* ── Question filter: All / Not answered / Marked ── */
+  S.qfilter = 'all';
+  function applyQFilter() {
+    let shown = 0;
+    document.querySelectorAll('.q-nav-btn').forEach((el, i) => {
+      const qid = getQid(i);
+      const ok = S.qfilter === 'all'
+        || (S.qfilter === 'todo' && S.answers[qid] === undefined)
+        || (S.qfilter === 'marked' && S.marked.has(qid));
+      el.hidden = !ok;
+      if (ok) shown++;
+    });
+    const none = g('qNavNone');
+    if (none) none.hidden = shown > 0;
+  }
+  document.querySelectorAll('[data-qfilter]').forEach(b => b.addEventListener('click', () => {
+    S.qfilter = b.dataset.qfilter;
+    document.querySelectorAll('[data-qfilter]').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+    applyQFilter();
+  }));
 
   function getQid(idx) {
     const s = g(`qs${idx}`);
@@ -1236,6 +1277,34 @@ DRAGGABLE FLOATING CAMERA WIDGET
     g('ssAns').textContent = ans;
     g('ssSkip').textContent = left;
     g('ssRev').textContent = rev;
+    applyQFilter();
+  }
+
+  function renderJumpList() {
+    const todo = [], marked = [];
+    document.querySelectorAll('.question-slide').forEach((el, i) => {
+      const qid = parseInt(el.dataset.qid);
+      if (S.answers[qid] === undefined) todo.push(i);
+      if (S.marked.has(qid)) marked.push(i);
+    });
+    const fill = (rowId, list) => {
+      const row = g(rowId);
+      row.hidden = list.length === 0;
+      const box = row.querySelector('.sm-jump-list');
+      box.textContent = '';
+      list.forEach(i => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'sm-jump-btn';
+        b.textContent = String(i + 1);
+        b.setAttribute('aria-label', `Go to question ${i + 1}`);
+        b.addEventListener('click', () => { closeSubmit(); goQ(i); });
+        box.appendChild(b);
+      });
+    };
+    fill('smJumpTodo', todo);
+    fill('smJumpMarked', marked);
+    g('smJump').hidden = !todo.length && !marked.length;
   }
 
   /* ══════════════════════════════════
@@ -1275,7 +1344,7 @@ DRAGGABLE FLOATING CAMERA WIDGET
     try {
       r = await fetch(CFG.urls.save, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ student_exam_id: CFG.seId, answers: answersPayload() })
+        body: JSON.stringify({ student_exam_id: CFG.seId, answers: answersPayload(), marked: Array.from(S.marked) })
       });
     } catch (_) { r = null; }
 
@@ -1588,7 +1657,7 @@ DRAGGABLE FLOATING CAMERA WIDGET
   /* ══════════════════════════════════
      SUBMIT FLOW
   ══════════════════════════════════ */
-  function openSubmit() { syncStats(); g('modal-submit').style.display = 'flex'; }
+  function openSubmit() { syncStats(); renderJumpList(); g('modal-submit').style.display = 'flex'; }
   function closeSubmit() { g('modal-submit').style.display = 'none'; }
 
   async function doSubmit() {

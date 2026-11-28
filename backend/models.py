@@ -331,6 +331,9 @@ class StudentExam(db.Model):
     device_token = db.Column(db.String(64))            # held in the claiming browser's session
     device_switches = db.Column(db.Integer, default=0) # times it moved after the holder went quiet
 
+    # Questions the student marked to revisit (JSON list of question ids)
+    marked_questions = db.Column(db.Text)
+
     # Relationships
     answers = db.relationship('StudentAnswer', backref='student_exam', lazy=True, cascade='all, delete-orphan')
     activity_logs = db.relationship('ActivityLog', backref='student_exam', lazy=True, cascade='all, delete-orphan')
@@ -358,6 +361,13 @@ class StudentExam(db.Model):
         try:
             return json.loads(self.question_order or "[]")
         except json.JSONDecodeError:
+            return []
+
+    def get_marked(self):
+        try:
+            data = json.loads(self.marked_questions or "[]")
+            return [int(x) for x in data if str(x).isdigit()]
+        except (json.JSONDecodeError, TypeError, ValueError):
             return []
 
     def get_option_mapping(self):

@@ -48,6 +48,7 @@ LATE_COLUMNS = {
     'student_exam': {
         'device_token': 'VARCHAR(64)',
         'device_switches': 'INTEGER DEFAULT 0',
+        'marked_questions': 'TEXT',
     },
     'users': {
         'password_changed': 'BOOLEAN DEFAULT 0',

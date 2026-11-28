@@ -452,3 +452,28 @@ def test_p2_14_openvino_telemetry_is_disabled():
     assert sys.modules.get('openvino_telemetry') is None
     from openvino.tools.ovc import telemetry_utils
     assert telemetry_utils.tm.__name__.endswith('telemetry_stub')
+
+
+# ── Step 2a: mark for review survives a refresh ────────────────────────────
+
+def test_marks_saved_and_returned_on_refresh(app, running):
+    c = running['a']
+    r = c.post('/api/save-answer', json={'student_exam_id': running['se'], 'answers': {},
+                                         'marked': [running['q2'], running['q2'], 999999, 'x']})
+    assert r.status_code == 200
+    with app.app_context():
+        assert StudentExam.query.get(running['se']).get_marked() == [running['q2']]
+    html = c.get(f"/exam/{running['exam']}/take").get_data(as_text=True)
+    assert f"[{running['q2']}].forEach(qid => S.marked.add(qid))" in html
+    assert 'data-qfilter="marked"' in html and 'id="smJump"' in html
+
+    # Marks-only save with no answers key, then unmark
+    assert c.post('/api/save-answer', json={'student_exam_id': running['se'], 'marked': []}).status_code == 200
+    with app.app_context():
+        assert StudentExam.query.get(running['se']).get_marked() == []
+
+
+def test_marks_need_the_owner(app, running, as_user):
+    other = as_user('stud1')
+    r = other.post('/api/save-answer', json={'student_exam_id': running['se'], 'marked': [running['q1']]})
+    assert r.status_code == 403

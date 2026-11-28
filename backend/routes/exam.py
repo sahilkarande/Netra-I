@@ -205,6 +205,7 @@ def take_exam(exam_id):
                            student_exam=student_exam,
                            questions=questions,
                            existing_answers=existing_answers,
+                           marked_ids=student_exam.get_marked(),
                            option_mapping=option_mapping,
                            needs_key=False,
                            proctor_settings=exam.get_proctor_settings(),
@@ -241,6 +242,20 @@ def _apply_answers(student_exam, answers_dict):
         answer.answered_at = datetime.utcnow()
 
 
+def _apply_marked(student_exam, marked):
+    """Store the questions marked for review: this paper's ids only, no repeats."""
+    valid_ids = {qid for (qid,) in db.session.query(Question.id).filter_by(exam_id=student_exam.exam_id)}
+    keep = []
+    for raw in marked[:1000]:
+        try:
+            qid = int(raw)
+        except (TypeError, ValueError):
+            continue
+        if qid in valid_ids and qid not in keep:
+            keep.append(qid)
+    student_exam.marked_questions = json.dumps(keep)
+
+
 @exam_bp.route('/api/save-answer', methods=['POST'])
 @login_required
 def save_answer():
@@ -271,10 +286,15 @@ def save_answer():
     if not answers_dict and data.get('question_id'):
         answers_dict = {str(data.get('question_id')): data.get('selected_answer')}
 
+    marked = data.get('marked')
+    if answers_dict is None and isinstance(marked, list):
+        answers_dict = {}                      # a marks-only save is fine
     if not isinstance(answers_dict, dict):
         return jsonify({"error": "No valid answers payload provided"}), 400
 
     _apply_answers(student_exam, answers_dict)
+    if isinstance(marked, list):
+        _apply_marked(student_exam, marked)
 
     try:
         db.session.commit()

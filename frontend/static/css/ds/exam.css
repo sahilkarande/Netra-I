@@ -120,6 +120,15 @@ body.nx-exam { background: var(--bg-canvas); }
 .sm-stat { display: grid; gap: 2px; text-align: center; padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg-surface); }
 .sm-stat .sn { font: 600 var(--text-xl)/1 var(--font-display); font-variant-numeric: tabular-nums; }
 .sm-stat .sl { font-size: var(--text-xs); color: var(--text-subtle); }
+/* Jump back to unanswered / marked questions before submitting */
+.sm-jump { display: grid; gap: var(--space-2); padding: var(--space-3) var(--space-6) 0; }
+.sm-jump[hidden], .sm-jump-row[hidden] { display: none; }
+.sm-jump-row { display: grid; gap: 6px; }
+.sm-jump-label { font-size: var(--text-xs); color: var(--text-subtle); }
+.sm-jump-list { display: flex; flex-wrap: wrap; gap: 4px; max-height: 76px; overflow-y: auto; }
+.sm-jump-btn { min-width: 30px; height: 28px; padding: 0 6px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--bg-surface); color: var(--text); font: 500 var(--text-xs)/1 var(--font-mono); cursor: pointer; }
+.sm-jump-btn:hover { border-color: var(--accent); color: var(--accent); }
+#smJumpMarked .sm-jump-btn { border-color: var(--warning); color: var(--warning); }
 .sm-foot { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2); padding: var(--space-5) var(--space-6) var(--space-6); }
 .btn-sm-cancel {
   height: 42px; border-radius: var(--radius-md);
@@ -384,6 +393,13 @@ body.nx-exam { background: var(--bg-canvas); }
 .ld-cur { border: 2px solid var(--accent); }
 .ld-ans { background: var(--accent); border-color: var(--accent); }
 .ld-rev { background: var(--warning-subtle); border-color: var(--warning); }
+
+/* Question filter (All / Not answered / Marked) */
+.q-nav-filter { display: grid; grid-template-columns: repeat(3, auto); justify-content: start; gap: 2px; padding: 2px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg-subtle); }
+.q-nav-filter button { height: 26px; padding: 0 8px; border: 0; border-radius: calc(var(--radius-md) - 2px); background: none; color: var(--text-muted); font: 500 var(--text-2xs)/1 var(--font-body); cursor: pointer; }
+.q-nav-filter button[aria-pressed="true"] { background: var(--bg-surface); color: var(--text); box-shadow: var(--shadow-sm); }
+.q-nav-btn[hidden] { display: none; }
+.q-nav-none { margin: 0; font-size: var(--text-xs); color: var(--text-subtle); }
 
 .q-nav-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
 .q-nav-btn {
