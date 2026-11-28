@@ -157,6 +157,9 @@ All settings come from environment variables (or `.env`). See [.env.example](.en
 | `SOCKETIO_CORS_ORIGINS` | *(same-origin only)* | Extra allowed Socket.IO origins, comma-separated |
 | `NETRA_FRAME_INTERVAL_SEC` | `4.0` | Seconds between inspected webcam frames per student |
 | `NETRA_MODEL_DIR` | `ai_models/` | Location of model files |
+| `NETRA_VISION_WORKERS` | `auto` (one per 8 CPU threads) | Vision worker processes for camera checks; `0` = in the web process |
+| `NETRA_OV_THREADS` | CPU threads / workers | OpenVINO threads per vision worker |
+| `NETRA_MAX_FRAME_AGE` | `3` | A queued frame older than this (seconds) is skipped instead of judged late |
 | `NETRA_OBJECT_MODEL` | *(first of yolox_nano.onnx, yolox_tiny.onnx, yolov4-tiny in `ai_models/`)* | A specific phone/book detection model |
 | `LIVE_THUMB_SECONDS` | `10` | How often the live console's in-memory camera snapshot is refreshed |
 | `SMTP_SERVER`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `FROM_EMAIL` | — | OTP email for self-registration. Without them the OTP is printed to the console |
@@ -258,9 +261,12 @@ Before a real exam:
   `python scripts/backup_db.py` (safe while the server runs; `--dest` for a USB stick).
 - Run one full rehearsal exam on the actual hardware and network.
 
-Known limits: one server process handles roughly **250 concurrent camera-proctored students**
-(measured). Evidence photos are deleted when results are published, but are not otherwise
-cleaned up. See the technical reference for the scaling analysis and next steps.
+Capacity: camera checks run in separate vision worker processes, so pages stay fast however
+busy the cameras are. Measured on a busy 8-thread laptop: **300 students** with each camera
+checked about every 7 s, **400** with pages still instant and checks about every 10 s. When the
+server is short of CPU it checks each student a little less often rather than falling behind.
+Re-measure on your own hardware with `scripts/load_test.py`; see the technical reference,
+section 14.
 
 ---
 

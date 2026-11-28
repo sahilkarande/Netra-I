@@ -1010,10 +1010,9 @@ def faculty_publish_results(exam_id):
     # Evidence is no longer deleted here (audit P2-10): it stays for
     # EVIDENCE_RETENTION_DAYS so a result can still be disputed, then the
     # retention sweep removes it. Only the in-memory proctoring state goes.
+    from backend.services.proctor_service import cleanup_proctor_instance
     for (se_id,) in db.session.query(StudentExam.id).filter_by(exam_id=exam_id):
-        PROCTOR_INSTANCES.pop(se_id, None)
-        _heartbeat_registry.pop(se_id, None)
-        _last_frame_processed.pop(se_id, None)
+        cleanup_proctor_instance(se_id)
 
     # Written answers still waiting for a person would publish as 0
     finished = StudentExam.query.filter(

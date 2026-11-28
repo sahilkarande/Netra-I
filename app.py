@@ -12,6 +12,7 @@ from flask import Flask, render_template, request, jsonify, redirect, url_for, f
 from flask_login import login_required, current_user, logout_user
 import errno
 import os
+import re
 import sys
 import socket
 import time
@@ -92,10 +93,23 @@ LATE_COLUMNS = {
 }
 
 
+def portable_ddl(ddl, dialect):
+    """LATE_COLUMNS are written for SQLite. PostgreSQL wants TIMESTAMP, not
+    DATETIME, and true/false, not 1/0, as boolean defaults."""
+    if dialect == 'sqlite':
+        return ddl
+    out = re.sub(r'\bDATETIME\b', 'TIMESTAMP', ddl)
+    if out.upper().startswith('BOOLEAN'):
+        out = re.sub(r'DEFAULT\s+1\b', 'DEFAULT true', out)
+        out = re.sub(r'DEFAULT\s+0\b', 'DEFAULT false', out)
+    return out
+
+
 def ensure_schema_columns():
     """Lightweight additive migration for columns added after first deploy."""
     from sqlalchemy import inspect
 
+    dialect = db.engine.dialect.name
     inspector = inspect(db.engine)
     tables = set(inspector.get_table_names())
 
@@ -108,7 +122,7 @@ def ensure_schema_columns():
             if name in existing:
                 continue
             try:
-                db.session.execute(text(f'ALTER TABLE {table} ADD COLUMN {name} {ddl}'))
+                db.session.execute(text(f'ALTER TABLE {table} ADD COLUMN {name} {portable_ddl(ddl, dialect)}'))
                 db.session.commit()
                 print(f"✅ Added {table}.{name}")
             except Exception as e:
@@ -607,6 +621,18 @@ if __name__ == '__main__':
     if use_ssl and ssl_context:
         run_kwargs["certfile"] = cert_file
         run_kwargs["keyfile"] = key_file
+
+    # Camera frames are analysed in separate processes (services/vision_pool.py);
+    # start them now so the first student does not wait for models to load.
+    import atexit
+    from backend.services.vision_pool import get_pool, reset_pool
+    pool = get_pool()
+    if pool.n:
+        pool.start()
+        print(f"📷 Vision workers: {pool.n} process(es), {pool.workers[0].threads} OpenVINO threads each")
+    else:
+        print("📷 Vision: analysed in the web process (NETRA_VISION_WORKERS=0)")
+    atexit.register(reset_pool)
 
     configure_listener()
     try:

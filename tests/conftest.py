@@ -15,6 +15,7 @@ _DB_DIR = tempfile.mkdtemp(prefix='netra_test_')
 os.environ['DATABASE_URL'] = 'sqlite:///' + os.path.join(_DB_DIR, 'test.db')
 os.environ['SECRET_KEY'] = 'test-secret-key'
 os.environ['LOG_DIR'] = os.path.join(_DB_DIR, 'logs')
+os.environ.setdefault('NETRA_VISION_WORKERS', '0')   # analyse frames in-process; test_vision_pool.py starts real workers
 
 from app import create_app  # noqa: E402
 from backend.database import db  # noqa: E402

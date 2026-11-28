@@ -50,6 +50,13 @@ def _get_core():
     global _OV_CORE
     if _OV_CORE is None and Core is not None:
         _OV_CORE = Core()
+        # Vision worker processes share the CPU; each is told its slice.
+        threads = os.getenv('NETRA_OV_THREADS')
+        if threads:
+            try:
+                _OV_CORE.set_property('CPU', {'INFERENCE_NUM_THREADS': int(threads)})
+            except Exception:
+                log.warning('Could not limit OpenVINO to %s threads', threads)
     return _OV_CORE
 
 

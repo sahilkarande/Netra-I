@@ -50,6 +50,7 @@ QUESTIONS = 20
 # Pass/fail thresholds for the report
 HTTP_P95_LIMIT = 1.0         # seconds
 FRAME_P95_LIMIT = 4.0        # a frame must be judged before the next one is due
+CHECK_EVERY_LIMIT = 10.0     # each student's camera checked at least this often (server paces when busy)
 ERROR_RATE_LIMIT = 0.01
 
 
@@ -133,6 +134,7 @@ class Stats:
         self.errors = {}
         self.frames_sent = 0
         self.frames_answered = 0
+        self.frames_skipped = 0     # answered 'skipped': the server was pacing this student
         self.warnings = 0
 
     def add(self, kind, seconds):
@@ -161,6 +163,8 @@ class Student:
         self.ws = None
         self.ws_lock = threading.Lock()
         self.pending = []           # send times of frames awaiting a proctor_result
+        self.next_ms = None         # the server's requested gap before the next frame
+        self.next_due = None        # when the next frame is due, set when a reply arrives
         self.pending_lock = threading.Lock()
 
     # HTTP --------------------------------------------------------------
@@ -304,12 +308,19 @@ class Student:
                     if name == 'proctor_result':
                         with self.pending_lock:
                             sent = self.pending.pop(0) if self.pending else None
+                        if isinstance(body.get('next_ms'), (int, float)):
+                            # Follow the server's pace like the exam page: counted from this reply
+                            self.next_ms = body['next_ms']
+                            self.next_due = time.monotonic() + min(20.0, max(1.0, self.next_ms / 1000))
                         if sent is not None:
-                            self.stats.add('frame judged', time.perf_counter() - sent)
                             with self.stats.lock:
                                 self.stats.frames_answered += 1
-                                if not body.get('success'):
+                                if body.get('skipped'):
+                                    self.stats.frames_skipped += 1
+                                elif not body.get('success'):
                                     self.stats.warnings += 1
+                            if not body.get('skipped'):
+                                self.stats.add('frame judged', time.perf_counter() - sent)
                 elif packet.startswith('41') or packet == '1':
                     self.stats.error('socket', 'disconnected by server')
                     return
@@ -326,6 +337,8 @@ class Student:
         answers = {}
         while not self.stop.is_set() and time.monotonic() < until:
             now = time.monotonic()
+            if camera and self.next_due is not None:
+                next_frame, self.next_due = self.next_due, None
             if camera and now >= next_frame:
                 with self.pending_lock:
                     # Frames the server never answered are counted, not waited for
@@ -337,7 +350,8 @@ class Student:
                         self.stats.frames_sent += 1
                 except Exception as exc:
                     self.stats.error('socket', type(exc).__name__)
-                next_frame = now + self.frame_interval
+                gap = self.next_ms / 1000 if self.next_ms else self.frame_interval
+                next_frame = now + min(20.0, max(1.0, gap)) + 3.0   # fallback; the reply reschedules
             if now >= next_save:
                 answers[str(random.choice(self.question_ids))] = random.choice('ABCD')
                 self.request('POST', '/api/save-answer',
@@ -463,8 +477,13 @@ def _report(args, stats, sitting, failed):
         print(f'{kind:16}{r["count"]:8d} {fmt(r["p50"])}{fmt(r["p95"])}{fmt(r["p99"])}{fmt(r["max"])}{errs:9d}')
     socket_errors = len(stats.errors.get('socket', []))
     unanswered = max(0, stats.frames_sent - stats.frames_answered)
-    print(f'\nFrames sent {stats.frames_sent}, judged {stats.frames_answered}, '
+    judged = stats.frames_answered - stats.frames_skipped
+    seconds = args.minutes * 60
+    every = (sitting * seconds / judged) if judged else None
+    print(f'\nFrames sent {stats.frames_sent}, judged {judged}, skipped by the server {stats.frames_skipped}, '
           f'unanswered {unanswered}, flagged {stats.warnings}. Socket errors {socket_errors}.')
+    if every:
+        print(f'Each student\'s camera was checked about every {every:.1f} s.')
 
     problems = []
     for kind in ('autosave', 'status poll'):
@@ -476,6 +495,8 @@ def _report(args, stats, sitting, failed):
         problems.append(f'frames take {fp95:.2f}s (p95) to judge, over {FRAME_P95_LIMIT}s: the server is falling behind')
     if not args.no_camera and stats.frames_sent and unanswered / stats.frames_sent > 0.05:
         problems.append(f'{unanswered} of {stats.frames_sent} frames never got an answer')
+    if not args.no_camera and every and every > CHECK_EVERY_LIMIT:
+        problems.append(f'each camera was checked only every {every:.1f}s, over {CHECK_EVERY_LIMIT:.0f}s')
     requests_total = sum(r['count'] + r['errors'] for r in rows.values()) or 1
     error_total = sum(r['errors'] for r in rows.values()) + socket_errors
     if error_total / requests_total > ERROR_RATE_LIMIT:
@@ -489,7 +510,8 @@ def _report(args, stats, sitting, failed):
     return {'students': sitting, 'minutes': args.minutes, 'frame_interval': args.frame_interval,
             'transport': args.transport,
             'camera': not args.no_camera, 'rows': rows, 'frames_sent': stats.frames_sent,
-            'frames_answered': stats.frames_answered, 'socket_errors': socket_errors,
+            'frames_answered': stats.frames_answered, 'frames_skipped': stats.frames_skipped,
+            'checked_every_s': round(every, 1) if every else None, 'socket_errors': socket_errors,
             'errors': {k: v[:20] for k, v in stats.errors.items()},
             'problems': problems, 'verdict': verdict}
 

@@ -47,13 +47,18 @@ _thumbs_lock = threading.Lock()
 
 def maybe_store_thumb(attempt_id, frame):
     """Keep a small copy of this frame if the last one is old enough.
-    `frame` is a decoded BGR image (numpy array)."""
+    `frame` is JPEG bytes (decoded only when a snapshot is due) or a BGR image."""
     now = time.time()
     last = _thumbs.get(attempt_id)
     if last and now - last[0] < LIVE_THUMB_SECONDS:
         return
     try:
         import cv2
+        if isinstance(frame, (bytes, bytearray, memoryview)):
+            import numpy as np
+            frame = cv2.imdecode(np.frombuffer(frame, np.uint8), cv2.IMREAD_COLOR)
+            if frame is None:
+                return
         h, w = frame.shape[:2]
         if w > THUMB_WIDTH:
             frame = cv2.resize(frame, (THUMB_WIDTH, max(1, int(h * THUMB_WIDTH / w))),

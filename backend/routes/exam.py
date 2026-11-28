@@ -12,11 +12,10 @@ from backend.database import db
 from backend.models import Exam, Question, StudentExam, StudentAnswer, ActivityLog, ExamViolation, ExamCalibration
 from backend.socket_io import socketio
 from backend.services import face_service
-from backend.services import attempt_device, live_console
+from backend.services import attempt_device, live_console, vision_pool
 from backend.services.proctor_service import (
-    get_proctor_instance, detect_faces, decode_base64_image,
     log_proctor_event, _heartbeat_registry, _last_frame_processed,
-    FRAME_INTERVAL_SEC, cleanup_proctor_instance
+    FRAME_INTERVAL_SEC, cleanup_proctor_instance, vision_config, save_evidence,
 )
 from backend.services.exam_service import (
     calculate_student_score, assign_shuffle, ANSWER_GRACE_SEC,
@@ -617,24 +616,17 @@ def handle_calibration_binary(data):
         student_exam = _owned_active_attempt(data.get('studentExamId'))
         if not frame_buffer or not student_exam:
             return
-
-        nparr = np.frombuffer(frame_buffer, np.uint8)
-        frame = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
-        if frame is None: return
-
-        faces = detect_faces(frame)
-
-        if len(faces) == 1:
-            exam = Exam.query.get(student_exam.exam_id)
-            proctor_state, vision = get_proctor_instance(student_exam.id, exam)
-            vision.calibrate([frame] * 5)
+        cfg = vision_config(student_exam, student_exam.exam)
+        db.session.commit()                 # hold no database connection while the worker runs
+        if vision_pool.get_pool().calibrate(cfg, bytes(frame_buffer)):
             student_exam.calibration_completed = True
             db.session.commit()
             emit('calibration_result', {'success': True, 'message': 'Calibrated!'})
         else:
             emit('calibration_result', {'success': False, 'message': 'Face error'})
-    except Exception as e:
+    except Exception:
         log.exception('Calibration failed')
+
 
 @socketio.on('frameBinary')
 def handle_frame_binary(data):
@@ -645,25 +637,45 @@ def handle_frame_binary(data):
         if not frame_buffer or not student_exam: return
         student_exam_id = student_exam.id
 
-        # Throttle FIRST — decoding a frame we are about to drop is pure waste.
+        # Every frame gets one reply. next_ms tells the page when to send the
+        # next one: the check interval stretches when the server is busy
+        # (vision_pool.frame_interval), so the page sends no more than is used.
         current_time = time.time()
-        if current_time - _last_frame_processed.get(student_exam_id, 0) < FRAME_INTERVAL_SEC:
+        interval = vision_pool.get_pool().frame_interval(FRAME_INTERVAL_SEC)
+        next_ms = int(interval * 1000) + 200     # a little slack for clocks and the network
+        waited = current_time - _last_frame_processed.get(student_exam_id, 0)
+        # 15% tolerance: the interval is re-measured all the time, so a page
+        # that followed the last next_ms can be a little early; that frame is
+        # as good as one on time.
+        if waited < interval * 0.85:
+            # Too early: never decoded. Say when the next one is welcome.
+            # (+300 ms so the next one is not again a hair too early)
+            emit('proctor_result', {'success': True, 'skipped': True,
+                                    'next_ms': max(500, int((interval - waited) * 1000) + 300)})
             return
         _last_frame_processed[student_exam_id] = current_time
 
-        nparr = np.frombuffer(frame_buffer, np.uint8)
-        frame = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
-        if frame is None: return
-
-        live_console.maybe_store_thumb(student_exam_id, frame)
+        frame_bytes = bytes(frame_buffer)
+        live_console.maybe_store_thumb(student_exam_id, frame_bytes)
         if student_exam.paused_at is not None:
-            return                       # paused by staff: no flags while the clock is stopped
+            # paused by staff: no flags while the clock is stopped
+            emit('proctor_result', {'success': True, 'skipped': True, 'next_ms': next_ms})
+            return
 
-        exam = Exam.query.get(student_exam.exam_id)
-        proctor_state, vision = get_proctor_instance(student_exam_id, exam)
-        status, details = vision.check_frame(frame)
+        cfg = vision_config(student_exam, student_exam.exam)
+        db.session.commit()              # hold no database connection while the worker runs
+        result = vision_pool.get_pool().check_frame(cfg, frame_bytes)
+        if result is None:
+            # still analysing this student's last frame, or this one waited too
+            # long behind everyone else's: skipped, not judged late
+            emit('proctor_result', {'success': True, 'skipped': True, 'next_ms': next_ms})
+            return
+        status, details = result
 
         if status in ("WARNING", "TERMINATE"):
+            student_exam = StudentExam.query.get(student_exam_id)
+            if not student_exam or student_exam.completed:
+                return
             student_exam.total_violations = (student_exam.total_violations or 0) + 1
             if status == "TERMINATE":
                 student_exam.proctoring_status = 'terminated'
@@ -682,11 +694,13 @@ def handle_frame_binary(data):
                 'count': student_exam.total_violations,
                 'total_violations': student_exam.total_violations,
                 'terminated': status == "TERMINATE",
+                'next_ms': next_ms,
             })
         else:
-            emit('proctor_result', {'success': True})
+            emit('proctor_result', {'success': True, 'next_ms': next_ms,
+                                    'faces': details.get('faces_detected')})
 
-    except Exception as e:
+    except Exception:
         log.exception('Frame processing failed')
 
 @socketio.on('heartbeat')
@@ -723,10 +737,7 @@ def handle_audio_level(data):
         evidence = None
         thumb = live_console.get_thumb(student_exam.id)
         if thumb:
-            frame = cv2.imdecode(np.frombuffer(thumb[1], np.uint8), cv2.IMREAD_COLOR)
-            if frame is not None:
-                _, vision = get_proctor_instance(student_exam.id, exam)
-                evidence = vision._capture_evidence(frame, 'voice_detected')
+            evidence = save_evidence(student_exam, exam, thumb[1], 'voice_detected')
 
         message = 'Talking was picked up by your microphone. Please stay quiet.'
         student_exam.total_violations = (student_exam.total_violations or 0) + 1

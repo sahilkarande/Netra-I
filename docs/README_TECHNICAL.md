@@ -911,12 +911,46 @@ compiled models shared process-wide.
 **Quick lever.** `NETRA_FRAME_INTERVAL_SEC=5` raises the ceiling to ~312 students at the cost of
 slower detection.
 
-**Stage 2 — inference off the hub.** Run `check_frame` in a `ProcessPoolExecutor` sized to
-physical cores; the handler becomes decode → submit → return, and results are emitted from a
-callback. This turns a serial ceiling into an N-core one.
+**Stage 2 — inference off the hub. Done (step 5).** `services/vision_pool.py` sends each frame
+to a vision worker process (`services/vision_worker.py`) over its stdin/stdout; under eventlet
+the wait is cooperative, so the hub keeps serving pages and sockets. A student always goes to
+the same worker, which holds their calibration and warning history. Frames are decoded in the
+worker. The handler commits its database session before waiting, so waiting frames hold no
+connection. Plain process pools were not used: they block or misbehave under eventlet's
+monkey-patching.
 
-**Stage 3 — horizontal.** Wire Redis as the Socket.IO `message_queue` and run several workers;
-move to PostgreSQL (SQLite's single writer serialises violation commits); batch violation writes.
+When there is more work than CPU, the server slows down evenly instead of queueing: one frame
+in flight per student; a frame older than `NETRA_MAX_FRAME_AGE` (3 s) in the queue is skipped;
+and every reply carries `next_ms`, the measured interval the workers can sustain, which the
+exam page uses to schedule its next frame (counted from the reply). A full hall is checked a
+little less often (every 6-10 s instead of 4 s), never 25 s late.
+
+Measured on an 8-thread laptop that was also running Chrome and a Docker Airflow stack
+(load average 4-6), real 320x240 frames, face checks, Engine.IO polling clients:
+
+| Students | Pages (autosave p95) | Frame result p95 | Each camera checked | Verdict |
+|---|---|---|---|---|
+| 150 before step 5 | stalled | 10-20 s | - | fail |
+| 150 | 0.01 s | 0.06 s | every 4 s | pass |
+| 250 | 0.04 s | 0.98 s | every 7.7 s | pass |
+| 300 | 0.04 s | 1.42 s | every 7.1 s | pass |
+| 400 | 0.06 s | 2.40 s | every 10.3 s | pages fine; camera slower than the 10 s target |
+
+Worker count: one OpenVINO process already uses every core. On this laptop one worker did 69
+frames/s and four did 40 (they contend for the same CPU), so `NETRA_VISION_WORKERS=auto` means
+one worker per 8 CPU threads. Event-loop stalls with 200 frames in flight: 12-15 ms (before:
+the hub stopped for every frame). Phone detection roughly halves frames/s; turn it on only for
+exams that need it. A dedicated exam server without other load will do better than these
+figures; re-run `scripts/load_test.py` on exam-day hardware.
+
+SQLite (WAL) kept up at 400 students (autosave p95 0.06 s), so PostgreSQL is not needed at this
+scale. Schema upgrades translate to PostgreSQL types (`portable_ddl` in `app.py`); using it
+needs a driver that is not installed by default (`pip install "psycopg[binary]"`,
+`DATABASE_URL=postgresql+psycopg://user:pass@host/netra`). Untested so far.
+
+**Stage 3 — horizontal.** Wire Redis as the Socket.IO `message_queue` and run several web
+processes behind a sticky load balancer; move to PostgreSQL. Only needed well beyond one
+server's camera capacity.
 
 **Stage 4 — rethink.** face-api.js already runs in the browser. Continuous face-count/pose
 detection on the client, with server-side spot checks on a random subset of frames, would cut

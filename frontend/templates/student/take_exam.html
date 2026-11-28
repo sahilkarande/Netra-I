@@ -1059,6 +1059,12 @@ DRAGGABLE FLOATING CAMERA WIDGET
     }
 
     S.socket.on('proctor_result', d => {
+      if (typeof d.next_ms === 'number') {
+        /* Counted from this reply, not from when the frame was sent */
+        S.frameDelay = Math.min(20000, Math.max(1000, d.next_ms));
+        if (S.sendFrame && !S.done) { clearTimeout(S._frameT); S._frameT = setTimeout(S.sendFrame, S.frameDelay); }
+      }
+      if (d.skipped) return;               /* not judged: nothing to show */
       if (d.terminated) {
         addLog('Exam auto-submitted by system', 'le');
         toast('Exam Submitted', 'Your exam has been submitted. Please contact your instructor if you have concerns.', 'td');
@@ -1099,6 +1105,8 @@ DRAGGABLE FLOATING CAMERA WIDGET
         if (S.viol >= CFG.maxViol) {
           setTimeout(() => autoSubmit('Warning limit reached'), 3000);
         }
+      } else if (d.faces === 0) {
+        setFace(false, 'Face Not Visible', 'Look at the camera');
       } else {
         setFace(true, 'Face Detected', 'All good');
         if (CFG.examMode === 'classroom') g('monRing').classList.add('show');
@@ -1762,13 +1770,23 @@ DRAGGABLE FLOATING CAMERA WIDGET
     /* Only send frames if camera is enabled by faculty */
     const cameraOn = CFG.proctor.camera_enabled !== false;
     if (cameraOn) {
-      S._frameT = setInterval(() => {
+      /* The server says when it wants the next frame (next_ms on each
+         proctor_result): a busy server checks each student a little less
+         often, and this page sends no frames it would only throw away. */
+      S.frameDelay = CFG.frameIntervalMs;
+      S.sendFrame = () => {
         if (S.done) return;
-        ctx.drawImage(vid, 0, 0, 320, 240);
-        cvs.toBlob(blob => blob && blob.arrayBuffer().then(buf =>
-          S.socket.emit('frameBinary', { studentExamId: CFG.seId, frame: buf })
-        ), 'image/jpeg', 0.6);
-      }, CFG.frameIntervalMs);  // matches the server-side inspection interval
+        if (!S.paused) {
+          ctx.drawImage(vid, 0, 0, 320, 240);
+          cvs.toBlob(blob => blob && blob.arrayBuffer().then(buf =>
+            S.socket.emit('frameBinary', { studentExamId: CFG.seId, frame: buf })
+          ), 'image/jpeg', 0.6);
+        }
+        /* Fallback only: the reply normally reschedules this (see proctor_result) */
+        clearTimeout(S._frameT);
+        S._frameT = setTimeout(S.sendFrame, S.frameDelay + 3000);
+      };
+      S._frameT = setTimeout(S.sendFrame, CFG.frameIntervalMs);
     }
 
     // ── Heartbeat for network security (every 10s) ──
