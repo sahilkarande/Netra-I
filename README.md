@@ -87,6 +87,20 @@ They are available from the [Open Model Zoo](https://github.com/openvinotoolkit/
 Without them, face detection falls back to an OpenCV Haar cascade and head-pose checks are off.
 The server prints a banner saying which detectors are degraded.
 
+**Phone and book detection (optional).** Uses YOLOX-Nano (Apache-2.0, 3.7 MB, about 6 ms a frame
+on the CPU). Fetch it once, checked against a fixed SHA-256:
+
+```bash
+python scripts/download_models.py          # or --tiny for YOLOX-Tiny (20 MB, more accurate, ~6x the CPU)
+python scripts/download_models.py --check  # verify what is installed
+```
+
+For an offline hall, run it on a connected machine and copy `ai_models/` across. Without the
+model, the *Phone or book* switch on *New exam* says it is not available. Only a phone or a book
+counts (keyboards, mice and laptops never do), and it must be seen in 2 of 3 checks in a row.
+Voice detection needs no model: the browser sends four speech measurements every 2 s, never
+audio.
+
 **Create the first admin and start the server:**
 
 ```bash
@@ -143,6 +157,8 @@ All settings come from environment variables (or `.env`). See [.env.example](.en
 | `SOCKETIO_CORS_ORIGINS` | *(same-origin only)* | Extra allowed Socket.IO origins, comma-separated |
 | `NETRA_FRAME_INTERVAL_SEC` | `4.0` | Seconds between inspected webcam frames per student |
 | `NETRA_MODEL_DIR` | `ai_models/` | Location of model files |
+| `NETRA_OBJECT_MODEL` | *(first of yolox_nano.onnx, yolox_tiny.onnx, yolov4-tiny in `ai_models/`)* | A specific phone/book detection model |
+| `LIVE_THUMB_SECONDS` | `10` | How often the live console's in-memory camera snapshot is refreshed |
 | `SMTP_SERVER`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `FROM_EMAIL` | — | OTP email for self-registration. Without them the OTP is printed to the console |
 
 Per-exam settings (duration, pass mark, shuffling, access key, camera/head-pose/object/voice/tab
