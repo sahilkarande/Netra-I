@@ -105,6 +105,7 @@ class ProctorState:
     baseline_h: Optional[float] = None
 
     warning_count: int = 0
+    object_history: list = field(default_factory=list)   # kinds seen in recent checks
     last_face_time: float = field(default_factory=time.time)
     terminated: bool = False
 
@@ -170,7 +171,7 @@ class OpenVINOProctor:
         self.fd_compiled = None
         self.hp_compiled = None
         self.obj_net = None
-        self.obj_model_type = None
+        self.obj_detector = None
         self.degraded = []          # features requested but unavailable
 
         if self.feature_flags.get('camera_enabled') and self.feature_flags.get('face_detection'):
@@ -248,9 +249,9 @@ class OpenVINOProctor:
                 'HEAD POSE IS OFF — no model and no fallback; "looking away" will never trigger'
             )
 
-        if self.feature_flags.get('object_detection') and self.obj_net is None:
+        if self.feature_flags.get('object_detection') and self.obj_detector is None:
             self.degraded.append(
-                'object detection is OFF — no YOLO/SSD weights found'
+                'PHONE DETECTION IS OFF — no model in ai_models (yolox_nano.onnx, yolox_tiny.onnx or yolov4-tiny)'
             )
 
         if self.degraded:
@@ -315,32 +316,11 @@ class OpenVINOProctor:
             log.warning(f"Head pose model load failed: {e}")
 
     def _load_object_detection_model(self, model_dir: str, device: str):
-        self.obj_net = None
-        self.obj_model_type = None
-
-        try:
-            yolo_cfg = f"{model_dir}/yolov4-tiny.cfg"
-            yolo_weights = f"{model_dir}/yolov4-tiny.weights"
-            if os.path.exists(yolo_cfg) and os.path.exists(yolo_weights):
-                self.obj_net = cv2.dnn.readNetFromDarknet(yolo_cfg, yolo_weights)
-                self.obj_net.setPreferableBackend(cv2.dnn.DNN_BACKEND_OPENCV)
-                self.obj_net.setPreferableTarget(cv2.dnn.DNN_TARGET_CPU)
-                self.obj_model_type = "yolo"
-                self._yolo_output_layers = self.obj_net.getUnconnectedOutLayersNames()
-                log.info("YOLO object detection model loaded")
-                return
-
-            ssd_proto = f"{model_dir}/MobileNetSSD_deploy.prototxt"
-            ssd_model = f"{model_dir}/MobileNetSSD_deploy.caffemodel"
-            if os.path.exists(ssd_proto) and os.path.exists(ssd_model):
-                self.obj_net = cv2.dnn.readNetFromCaffe(ssd_proto, ssd_model)
-                self.obj_model_type = "ssd"
-                log.info("MobileNet-SSD object detection model loaded")
-                return
-
-            log.warning("No object detection model found — object detection disabled")
-        except Exception as e:
-            log.warning(f"Object detection model load failed: {e}")
+        """Phone/book detector: one shared model for every student
+        (object_detector.py), so this costs nothing after the first exam."""
+        from backend.services.proctor_vision import object_detector
+        self.obj_detector = object_detector.get_detector(device)
+        self.obj_net = self.obj_detector            # kept for older checks of "is it loaded"
 
     # ═══════════════════════════════════════════════════════════════════
     # DETECTION HELPERS
@@ -444,75 +424,23 @@ class OpenVINOProctor:
         return yaw, pitch, roll
 
     def _detect_objects(self, frame_bgr):
-        """Detect prohibited objects (phone, book, laptop). Returns list of dicts."""
-        if self.obj_net is None:
+        """Phones and books in this frame: [{label, kind, score, box}]."""
+        if self.obj_detector is None:
             return []
+        return self.obj_detector.detect(frame_bgr, self.feature_flags.get('sensitivity', 'medium'))
 
-        h, w = frame_bgr.shape[:2]
-        detected = []
-
-        # Faculty-controlled confidence threshold
-        strength = self.feature_flags.get('sensitivity', 'low')
-        conf_thresh = {'high': 0.25, 'medium': 0.35, 'low': 0.45}.get(strength, 0.45)
-
-        # COCO class IDs for YOLO
-        YOLO_PROHIBITED = {
-            67: "cell phone", 73: "book", 63: "laptop",
-            66: "keyboard", 64: "mouse",  # Additional items
-        }
-
-        # MobileNet-SSD doesn't have phone class — skip SSD for object det
-        # SSD class 7 is "car" not "phone". Only YOLO is reliable for phone detection.
-
-        try:
-            if self.obj_model_type == "yolo":
-                blob = cv2.dnn.blobFromImage(frame_bgr, 1/255.0, (416, 416), swapRB=True, crop=False)
-                self.obj_net.setInput(blob)
-                outs = self.obj_net.forward(self._yolo_output_layers)
-                for out in outs:
-                    for detection in out:
-                        scores = detection[5:]
-                        class_id = int(np.argmax(scores))
-                        confidence = float(scores[class_id])
-                        if confidence < conf_thresh:
-                            continue
-                        if class_id in YOLO_PROHIBITED:
-                            label = YOLO_PROHIBITED[class_id]
-                            log.debug(f"[ObjDet] {label} detected! conf={confidence:.2f} (thresh={conf_thresh})")
-                            detected.append({
-                                "label": label,
-                                "confidence": confidence,
-                                "class_id": class_id,
-                            })
-
-            elif self.obj_model_type == "ssd":
-                blob = cv2.dnn.blobFromImage(cv2.resize(frame_bgr, (300, 300)), 0.007843, (300, 300), 127.5)
-                self.obj_net.setInput(blob)
-                detections = self.obj_net.forward()
-                # MobileNet-SSD PASCAL VOC classes (no phone class!)
-                # But class 20 = tvmonitor which could be a tablet/screen
-                SSD_PROHIBITED = {20: "screen/tablet"}
-                for i in range(detections.shape[2]):
-                    conf = float(detections[0, 0, i, 2])
-                    if conf < conf_thresh:
-                        continue
-                    class_id = int(detections[0, 0, i, 1])
-                    if class_id in SSD_PROHIBITED:
-                        label = SSD_PROHIBITED[class_id]
-                        log.debug(f"[ObjDet-SSD] {label} detected! conf={conf:.2f}")
-                        detected.append({"label": label, "confidence": conf})
-
-            if self.state.frame_count % 20 == 0 and not detected:
-                log.debug(f"[ObjDet] No prohibited objects found (thresh={conf_thresh}, model={self.obj_model_type})")
-
-        except Exception as e:
-            log.warning(f"Object detection error: {e}")
-
-        return detected
-
-    # ═══════════════════════════════════════════════════════════════════
-    # EVIDENCE CAPTURE — Save frame snapshots for violation review
-    # ═══════════════════════════════════════════════════════════════════
+    def _confirmed_objects(self, frame_bgr):
+        """Objects seen in at least 2 of the last 3 checks, so one misread
+        frame (a dark wallet, a calculator) never raises anything."""
+        found = self._detect_objects(frame_bgr)
+        history = self.state.object_history
+        history.append({d['kind'] for d in found})
+        del history[:-3]
+        confirmed = []
+        for d in sorted(found, key=lambda d: -d['score']):
+            if sum(1 for seen in history if d['kind'] in seen) >= 2 and d['kind'] not in {c['kind'] for c in confirmed}:
+                confirmed.append(d)
+        return confirmed
 
     def _capture_evidence(self, frame: np.ndarray, violation_type: str) -> Optional[str]:
         """Save frame as evidence for a violation. Returns file path."""
@@ -746,16 +674,18 @@ class OpenVINOProctor:
             else:
                 return "NORMAL", {"message": "Camera monitoring disabled", "faces_detected": 0}
 
-            # ── Check 2: Object Detection (if enabled) — run EVERY frame ──
+            # ── Check 2: Phone / book (if enabled), confirmed over 2 of 3 checks ──
             if self.feature_flags.get('object_detection', False):
-                objects = self._detect_objects(frame)
-                for obj in objects:
-                    label = obj["label"]
-                    if label == "person":
-                        continue
+                for obj in self._confirmed_objects(frame):
+                    marked = frame.copy()
+                    x1, y1, x2, y2 = obj['box']
+                    cv2.rectangle(marked, (x1, y1), (x2, y2), (0, 0, 255), 2)
+                    cv2.putText(marked, f"{obj['label']} {obj['score']:.2f}", (x1, max(15, y1 - 6)),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255), 1)
                     violations_found.append({
-                        "reason": f"{label.title()} detected — please remove it",
-                        "type": label.replace(" ", "_"),
+                        "reason": f"{obj['label']} in view — please put it away",
+                        "type": obj['kind'],
+                        "frame": marked,
                     })
                     break  # One object warning per frame is enough
 
@@ -799,7 +729,7 @@ class OpenVINOProctor:
                         return self._issue_warning(
                             v["reason"],
                             violation_type=v["type"],
-                            frame=frame
+                            frame=v.get("frame", frame)
                         )
                 # All violations are on cooldown — return normal
                 return "NORMAL", {"message": "Cooldown active", "faces_detected": faces_detected}

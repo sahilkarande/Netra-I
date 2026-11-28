@@ -374,6 +374,8 @@ def create_app():
     text_format.init_app(app)
     app.jinja_env.globals.update(evidence_retention_days=retention.evidence_days,
                                  evidence_delete_after=retention.evidence_delete_after)
+    from backend.services.proctor_vision import object_detector
+    app.jinja_env.globals.update(object_detection_status=object_detector.status)
 
     with app.app_context():
         from backend.routes import register_blueprints

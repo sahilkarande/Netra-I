@@ -195,8 +195,12 @@
         <div class="nx-panel__body">
           {{ feature('ps_camera', 'camera-video', 'Camera', 'A face is visible and only one person is present', checked=True) }}
           {{ feature('ps_head_pose', 'arrows-move', 'Head movement', 'Warn when a student looks away for too long', needs_camera=True) }}
-          {{ feature('ps_objects', 'phone', 'Objects', 'Phones, books or laptops in view', needs_camera=True) }}
-          {{ feature('ps_voice', 'mic', 'Voice', 'Talking during the exam; works with the camera off') }}
+          {% set obj = object_detection_status() %}
+          {{ feature('ps_objects', 'phone', 'Phone or book',
+                     ('A phone or book seen in 2 of 3 checks in a row' if obj.available
+                      else 'Not available: no detection model is installed on this server. Ask your administrator.'),
+                     needs_camera=True) }}
+          {{ feature('ps_voice', 'mic', 'Voice', 'Sustained talking; no audio is recorded, only speech measurements') }}
           {{ feature('ps_tabswitch', 'window-stack', 'Tab switches', 'Leaving the exam window is logged and warned', checked=True) }}
           <div class="nx-form nx-mt-4">
             <div class="nx-form-row">
