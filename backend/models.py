@@ -157,6 +157,7 @@ class Exam(db.Model):
     allow_tab_switch = db.Column(db.Boolean, default=False)
     max_tab_switches = db.Column(db.Integer, default=3)
     randomize_questions = db.Column(db.Boolean, default=True)
+    allow_calculator = db.Column(db.Boolean, default=False)   # on-screen scientific calculator
     show_results_immediately = db.Column(db.Boolean, default=True)
     
     # NEW: AI Proctoring settings

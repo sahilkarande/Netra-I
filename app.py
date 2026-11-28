@@ -44,6 +44,7 @@ def get_lan_ip():
 LATE_COLUMNS = {
     'exam': {
         'times_utc': 'BOOLEAN DEFAULT 0',
+        'allow_calculator': 'BOOLEAN DEFAULT 0',
     },
     'student_exam': {
         'device_token': 'VARCHAR(64)',

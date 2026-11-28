@@ -305,6 +305,11 @@ MAIN EXAM UI (2-col: left nav + main)
         <span id="tabNum">0</span>/{{ exam.max_tab_switches or 3 }}
       </div>
       <div id="timer-box" role="timer" aria-label="Time remaining">--:--:--</div>
+      {% if exam.allow_calculator %}
+      <button type="button" class="exam-icon-btn" id="btn-calc" aria-label="Calculator" aria-expanded="false" aria-controls="calc-panel" title="Calculator">
+        <i class="bi bi-calculator" aria-hidden="true"></i>
+      </button>
+      {% endif %}
       {% include 'partials/theme_menu.html' %}
       <button id="btn-submit-top" onclick="openSubmit()">
         <i class="bi bi-send-check" aria-hidden="true"></i> <span>Submit</span>
@@ -501,6 +506,63 @@ DRAGGABLE FLOATING CAMERA WIDGET
 {# ── TOASTS ── #}
 <div id="toast-wrap"></div>
 
+{% if exam.allow_calculator %}
+{# ── CALCULATOR (allowed by the exam) ── #}
+<div id="calc-panel" class="calc-panel" role="dialog" aria-label="Calculator" tabindex="-1" hidden>
+  <div class="calc-head">
+    <span class="calc-title"><i class="bi bi-calculator" aria-hidden="true"></i> Calculator</span>
+    <button type="button" class="calc-mode" data-k="deg" data-calc-deg aria-pressed="true" title="Angle unit">DEG</button>
+    <button type="button" class="exam-icon-btn calc-close" data-calc-close aria-label="Close calculator"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
+  </div>
+  <div class="calc-screen" aria-live="polite">
+    <div class="calc-expr" data-calc-expr>0</div>
+    <div class="calc-out" data-calc-out></div>
+  </div>
+  <div class="calc-keys">
+    <button type="button" class="ck-fn" data-k="sin(">sin</button>
+    <button type="button" class="ck-fn" data-k="cos(">cos</button>
+    <button type="button" class="ck-fn" data-k="tan(">tan</button>
+    <button type="button" class="ck-fn" data-k="log(">log</button>
+    <button type="button" class="ck-fn" data-k="ln(">ln</button>
+    <button type="button" class="ck-fn" data-k="asin(">sin⁻¹</button>
+    <button type="button" class="ck-fn" data-k="acos(">cos⁻¹</button>
+    <button type="button" class="ck-fn" data-k="atan(">tan⁻¹</button>
+    <button type="button" class="ck-fn" data-k="√(">√</button>
+    <button type="button" class="ck-fn" data-k="^">xʸ</button>
+    <button type="button" class="ck-fn" data-k="sq">x²</button>
+    <button type="button" class="ck-fn" data-k="inv">1/x</button>
+    <button type="button" class="ck-fn" data-k="!">n!</button>
+    <button type="button" class="ck-fn" data-k="π">π</button>
+    <button type="button" class="ck-fn" data-k="e">e</button>
+    <button type="button" class="ck-op" data-k="(">(</button>
+    <button type="button" class="ck-op" data-k=")">)</button>
+    <button type="button" class="ck-op" data-k=" mod ">mod</button>
+    <button type="button" class="ck-op" data-k="%">%</button>
+    <button type="button" class="ck-ctl" data-k="clear" aria-label="Clear">AC</button>
+    <button type="button" data-k="7">7</button>
+    <button type="button" data-k="8">8</button>
+    <button type="button" data-k="9">9</button>
+    <button type="button" class="ck-op" data-k="÷" aria-label="Divide">÷</button>
+    <button type="button" class="ck-ctl" data-k="back" aria-label="Delete last"><i class="bi bi-backspace" aria-hidden="true"></i></button>
+    <button type="button" data-k="4">4</button>
+    <button type="button" data-k="5">5</button>
+    <button type="button" data-k="6">6</button>
+    <button type="button" class="ck-op" data-k="×" aria-label="Multiply">×</button>
+    <button type="button" class="ck-op" data-k="neg" aria-label="Negative">(−)</button>
+    <button type="button" data-k="1">1</button>
+    <button type="button" data-k="2">2</button>
+    <button type="button" data-k="3">3</button>
+    <button type="button" class="ck-op" data-k="−" aria-label="Minus">−</button>
+    <button type="button" class="ck-op" data-k="Ans">Ans</button>
+    <button type="button" data-k="0">0</button>
+    <button type="button" data-k=".">.</button>
+    <button type="button" class="ck-op" data-k="×10^" aria-label="Times ten to the power">×10ˣ</button>
+    <button type="button" class="ck-op" data-k="+" aria-label="Plus">+</button>
+    <button type="button" class="ck-eq" data-k="eq" aria-label="Equals">=</button>
+  </div>
+</div>
+{% endif %}
+
 {# ── SUBMIT MODAL ── #}
 <div id="modal-submit">
   <div class="submit-modal" role="dialog" aria-modal="true" aria-labelledby="smTitle">
@@ -550,6 +612,7 @@ DRAGGABLE FLOATING CAMERA WIDGET
 
 {% block extra_js %}
 <script src="{{ url_for('static', filename='vendor/socket.io/socket.io.min.js') }}"></script>
+{% if exam.allow_calculator %}<script src="{{ url_for('static', filename='js/pages/exam_calculator.js') }}" defer></script>{% endif %}
 
 <script>
   /* ── utils (must be first) ── */

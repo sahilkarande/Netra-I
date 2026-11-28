@@ -236,6 +236,7 @@
           <div class="nx-choice">
             {{ toggle('require_access_key', 'Access key', 'An 8-character key per exam, announced in the hall', id='opt-key') }}
             {{ toggle('randomize_questions', 'Shuffle questions and options', 'Per student; the same after a refresh', id='opt-shuffle') }}
+            {{ toggle('allow_calculator', 'Calculator', 'Students get an on-screen scientific calculator', default='false') }}
             {{ toggle('show_leaderboard', 'Leaderboard', 'Shown once results are published') }}
             {{ toggle('is_active', 'Active straight away', 'Untick to prepare it first', id='opt-active') }}
           </div>

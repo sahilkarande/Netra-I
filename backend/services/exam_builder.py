@@ -180,6 +180,7 @@ def validate(form: Dict) -> Tuple[List[str], dict]:
         'start_time': starts_at,
         'end_time': ends_at,
         'randomize_questions': parse_bool(form.get('randomize_questions'), True),
+        'allow_calculator': parse_bool(form.get('allow_calculator'), False),
         'show_results_immediately': parse_bool(form.get('show_results_immediately'), True),
         'is_active': parse_bool(form.get('is_active'), True),
         'allow_all_students': parse_bool(form.get('allow_all_students'), True),
@@ -220,6 +221,7 @@ def build_exam(form: Dict, creator, defaults_from_user: bool = True) -> Tuple[Li
         end_time=data['end_time'],
         allow_all_students=data['allow_all_students'],
         randomize_questions=data['randomize_questions'],
+        allow_calculator=data['allow_calculator'],
         show_results_immediately=data['show_results_immediately'],
         show_leaderboard=show_leaderboard,
         results_published=results_published,
@@ -260,4 +262,5 @@ def summarise(exam: Exam) -> dict:
         'access_key': exam.access_key,
         'proctoring': active,
         'randomize_questions': bool(exam.randomize_questions),
+        'allow_calculator': bool(exam.allow_calculator),
     }

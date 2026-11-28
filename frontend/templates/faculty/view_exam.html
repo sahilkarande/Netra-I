@@ -336,6 +336,7 @@
         <div><dt>Closes</dt><dd>{{ exam.end_time|localtime('%d %b %Y, %H:%M') if exam.end_time else 'No end time' }}</dd></div>
         <div><dt>Proctoring</dt><dd>{{ ('On · ' ~ ('classroom' if exam.exam_mode == 'classroom' else 'home')) if exam.enable_proctoring else 'Off' }}</dd></div>
         <div><dt>Auto-submit after</dt><dd>{{ exam.max_violations or 6 }} flags · {{ exam.max_tab_switches or 3 }} tab switches</dd></div>
+        <div><dt>Calculator</dt><dd>{{ 'Allowed' if exam.allow_calculator else 'Not allowed' }}</dd></div>
         <div><dt>Shuffle</dt><dd>{{ 'Questions and options' if exam.randomize_questions else 'Off' }}</dd></div>
         <div><dt>Created</dt><dd>{{ exam.created_at|localtime('%d %b %Y') if exam.created_at else '—' }}</dd></div>
       </dl>
