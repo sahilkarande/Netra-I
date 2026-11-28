@@ -1,8 +1,10 @@
 # Netra-I — Secure Proctored Exam Platform
 
-Netra-I runs multiple-choice exams on a college's own network with an AI invigilator built in.
-Students take the exam in a normal browser. A webcam check flags an empty seat, a second person,
-or a head turned away for too long, and faculty review each flag before marks are published.
+Netra-I runs exams (multiple-choice, short and long written answers) on a college's own network
+with an AI invigilator built in. Students take the exam in a normal browser. Webcam and
+microphone checks flag an empty seat, a second person, a head turned away, a phone or book, or
+sustained talking; every attempt gets an integrity rating, invigilators watch a live console,
+and faculty review each flag before marks are published.
 
 It is a Flask + Socket.IO application with OpenVINO computer vision, designed to run on one
 machine on a campus LAN, with no cloud services and no per-student cost.
@@ -14,6 +16,7 @@ machine on a campus LAN, with no cloud services and no per-student cost.
 | [docs/README_TECHNICAL.md](docs/README_TECHNICAL.md) | Architecture, data model, every route, the proctoring pipeline, security model, scaling |
 | [docs/LAN_DEPLOYMENT_GUIDE.md](docs/LAN_DEPLOYMENT_GUIDE.md) | Running an exam over campus Wi-Fi/LAN with HTTPS |
 | [docs/design-system.md](docs/design-system.md) | Colours, type, components and layouts for the redesigned UI |
+| [docs/INTERVIEW_NOTES.md](docs/INTERVIEW_NOTES.md) | The whole project explained for interviews and presentations: models, design decisions, numbers, questions and answers |
 
 ---
 
@@ -24,7 +27,7 @@ machine on a campus LAN, with no cloud services and no per-student cost.
 | Role | What they do |
 |---|---|
 | **Admin** | Creates faculty accounts, sees every exam and student, has a SQL console |
-| **Faculty** | Creates exams, uploads questions, imports students, watches live, reviews flags, publishes results |
+| **Faculty** | Creates exams, uploads questions, imports students, runs the live console, marks written answers, reviews flags, publishes results |
 | **Student** | Passes an equipment and identity check, sits the exam, sees results once published |
 
 ### Exams
@@ -35,13 +38,21 @@ machine on a campus LAN, with no cloud services and no per-student cost.
 - Exam window (start/end time), active/inactive switch, per-student or class-wide assignment
 - Server-side timer anchored to the start time, so refreshing never adds time
 - Answers auto-save; late answers are refused once time is up or the paper is submitted
-- Live control: extend time, end the exam for everyone, or end it for one student (pushed to the browser instantly)
+- **Sections** (shuffled within each section), **mark for review** that survives a refresh, a question filter and a jump list before submitting
+- **Written questions:** short answers marked automatically against accepted answers, long answers marked by hand on a marking page; results can't be published while answers are unmarked
+- Optional on-screen **scientific calculator** (own parser, no `eval`)
+- **Report a question:** students flag a broken question; faculty fix the key, give everyone the mark or drop it, and every attempt is re-marked
+- **One exam, one computer:** a second device is refused and flagged; a crashed laptop can hand over after a minute
+- **Live console:** a tile per student with a camera snapshot, online state, time left, progress and integrity; message, pause/resume (the clock stops), extra time or end, for one student or everyone
 
 ### Proctoring
-- **Webcam checks on the server** (OpenVINO): no face, more than one face, head turned away for a sustained period, optional phone/book detection
+- **Webcam checks on the server** (OpenVINO): no face, more than one face, head turned away for a sustained period, optional **phone/book detection** (YOLOX-Nano, confirmed in 2 of 3 checks)
+- **Talking detection** without recording: the browser sends four speech measurements every 2 s and the server decides
+- **Integrity rating** per attempt (High / Medium / Low with reasons) to decide who is reviewed first
+- Camera analysis runs in **separate worker processes** and paces itself to the CPU, so pages stay fast with a full hall
 - Per-student **calibration**, so a naturally tilted head is not penalised, plus a baseline that adapts as the student settles
 - Gentle, rate-limited warnings ("Gentle reminder 3/25") with per-type cooldowns, and auto-submit at the faculty-set limit
-- A photo is saved **only at a flagged moment**; there is no video recording
+- A photo is saved **only at a flagged moment**; there is no video recording. Evidence is kept 30 days after results are published; deleted exams can be restored for 30 days
 - Browser guards: tab-switch counting, full-screen enforcement, copy/paste and context-menu blocking, screen-recording interception, external-monitor and virtual-camera detection
 - **Identity:** students register their face once, with a liveness challenge (random head movements checked server-side) that rejects photos and screens. Camera-proctored exams verify the student against that registration before the paper opens and re-check during the exam.
 
@@ -53,7 +64,8 @@ machine on a campus LAN, with no cloud services and no per-student cost.
 
 ### Security
 - Passwords hashed with PBKDF2; imported students get a **random** temporary password (handed out from a one-time credentials sheet) and must set their own on first login
-- Throttling on password login, OTP codes, exam access keys and face sign-in (5 failures → 10-minute lockout)
+- Throttling on password login, OTP codes, exam access keys, face sign-in and password hints (5 failures → 10-minute lockout), stored so a restart doesn't reset it
+- A log file (`instance/logs/netra.log`) with a reference code on every error page
 - CSRF tokens on every state-changing request
 - No long-lived login cookies: sessions end with the browser or after 60 idle minutes, which matters on shared lab PCs
 - Every faculty route is staff-only; faculty act only on their department's exams and students
@@ -195,8 +207,16 @@ Netra-I/
 │   │   ├── exam_builder.py       # validation + defaults shared by single and batch create
 │   │   ├── exam_service.py       # scoring and per-student shuffle
 │   │   ├── question_splitter.py  # one bank → several papers
-│   │   ├── proctor_service.py    # per-attempt vision instances, violation logging
+│   │   ├── proctor_service.py    # violation logging, vision config, evidence
+│   │   ├── vision_pool.py / vision_worker.py   # camera analysis in worker processes
 │   │   ├── proctor_vision/openvino_vision.py   # the computer-vision engine
+│   │   ├── proctor_vision/object_detector.py   # phone/book detector
+│   │   ├── integrity.py          # integrity rating
+│   │   ├── live_console.py       # live console: feed, snapshots, pause, messages
+│   │   ├── voice_judge.py        # talking detection
+│   │   ├── attempt_device.py     # one attempt, one device
+│   │   ├── retention.py          # evidence retention, exam archives and restore
+│   │   ├── throttle.py           # persistent lockouts
 │   │   ├── account_service.py    # temp passwords, faculty scoping of students, safe deletion
 │   │   ├── dashboard_service.py  # faculty dashboard summaries (read-only)
 │   │   ├── face_service.py       # face enrolment, matching, lockout, audit
@@ -214,8 +234,8 @@ Netra-I/
 │       └── violations/       # evidence photos, written at runtime (gitignored, staff-only)
 │
 ├── ai_models/                # OpenVINO model files (not in git)
-├── tests/                    # pytest suite (128 tests)
-├── scripts/                  # create_admin, backup_db, repair_proctor_settings, LAN cert + launcher
+├── tests/                    # pytest suite (436 tests)
+├── scripts/                  # create_admin, backup_db, load_test, download_models, LAN cert + launcher
 ├── deploy/                   # nginx reverse-proxy template + installer
 ├── docs/                     # Overview, technical reference, LAN guide, diagrams, samples
 ├── archive/                  # Old code no longer used, kept for reference (see archive/README.md)

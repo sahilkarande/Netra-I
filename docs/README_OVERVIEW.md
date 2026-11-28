@@ -9,6 +9,12 @@ Netra-I lets a college run written exams on computers instead of paper, while a 
 leaving their seat, someone else appearing in frame, eyes drifting off the screen, a second
 screen plugged in.
 
+**New in November 2026:** an integrity rating for every attempt, a live console for invigilators
+(camera snapshots, pause, messages, extra time), exam sections, written answers with a marking
+page, a calculator, a "report this question" button, phone and book detection, talking detection
+that never records sound, protection against opening one exam on two computers, and enough
+capacity for about 300 students on one ordinary machine. Each is explained below.
+
 This document explains the project without any technical jargon. If you want database tables,
 API routes and architecture, read **[README_TECHNICAL.md](README_TECHNICAL.md)** instead. For
 installation, see the main **[README](../README.md)**.
@@ -112,6 +118,17 @@ graph LR
 Questions come from a CSV or Excel file — one row per question, with the question text, four
 options, and which one is correct. A hundred questions is one file and one upload.
 
+The same file can also:
+
+- **split the paper into sections** (say "Networking", "Operating systems", "Aptitude"). Students
+  meet the sections in order, and questions are shuffled only inside each section;
+- **contain written questions.** A *short answer* is a word or a number ("Which protocol finds a
+  MAC address?"). If the teacher lists the accepted answers, it is marked automatically:
+  capital letters, extra spaces and a final full stop don't matter, and "2.50" counts as "2.5".
+  A *long answer* is a paragraph, which the teacher marks by hand.
+
+A teacher can also switch on an **on-screen scientific calculator** for exams that need one.
+
 Student lists work the same way. Each student gets an account automatically, with their own
 random temporary password. Right after the import the teacher downloads a sheet listing those
 passwords (it can be downloaded once) and hands each student their line. Students must change
@@ -171,6 +188,11 @@ and the system memorises their normal head position. Everything afterwards is me
 deviation from *their own* baseline, not from some fixed idea of "looking straight". A student who
 naturally sits with their head slightly tilted is not penalised for it.
 
+**One exam, one computer.** Once a student opens the paper, that computer holds it. If the same
+account opens it on a second computer, it is refused and the teacher is told. If the first
+computer crashes, the student can carry on from another one after about a minute, with every
+saved answer.
+
 The **identity check** happens on exams that use the camera. The student is asked to look at the
 camera and turn their head in a direction chosen at random. The server confirms that a real, moving
 person is there (a photo or a phone screen held up to the camera fails), and that it is the same
@@ -178,11 +200,41 @@ person who registered their face on first login. If it does not match, the exam 
 the attempt is flagged for the teacher. During the exam the same comparison quietly repeats, so a
 swap halfway through is also caught.
 
+### During the exam — the invigilator's view
+
+Teachers open a **live console** for the exam: a grid with one tile per student writing. Each tile
+shows a small camera snapshot (refreshed about every 10 seconds), whether the student's computer
+is still connected, time left, how many questions they have answered, their flags and their
+integrity rating. Students who need a look are listed first.
+
+From the console a teacher can:
+
+- **send a message** to one student or to everyone ("10 minutes left", "please face the camera").
+  It appears on the student's screen until they press OK;
+- **pause** one student or the whole hall, for a fire alarm or a power cut. The clock really
+  stops, the student sees a "your exam is paused" screen, and the time is given back on resume;
+- **give one student extra time**, or **end** one student's attempt.
+
 ### After the exam — the faculty's review
 
 The moment a student submits, the paper is marked. Faculty then get a dashboard showing every
 student's score, how long they took, and — importantly — **anything the AI flagged**, with
 timestamps.
+
+Each attempt gets an **integrity rating**: High, Medium or Low, with a score out of 100 and the
+reasons ("2 × another person in view · 4 × left the exam window"). Serious things such as a
+different face count for a lot at once; small things such as one glance away count for very
+little, and repeating the same small thing can never sink the score on its own. The rating
+decides who gets reviewed first. It never decides anything by itself.
+
+**Written answers** are marked on a marking page, one question at a time, with points and
+optional feedback the student will see. Results cannot be published while any written answer is
+still unmarked, so nobody's unmarked answer is published as zero.
+
+**Reported questions.** During the exam a student can press *Report* on a question ("no option is
+correct", "two options are correct", "unclear"…). The teacher sees the reports and can fix the
+answer key, give everyone the mark, drop the question, or dismiss the report. Every submitted
+paper is re-marked immediately.
 
 Faculty can look at a flagged attempt and decide it was nothing (a student rubbing their eyes) or
 decide it was serious and **invalidate** that attempt with a written reason. The reason is stored
@@ -196,7 +248,8 @@ Only when faculty press **Publish** do students see their marks.
 
 Every few seconds, the student's browser quietly takes a small snapshot from the webcam and
 sends it to the server. The server looks at it, decides whether anything is wrong, and **throws
-the snapshot away** unless it found a problem.
+the snapshot away** unless it found a problem. (The live console keeps only the newest small
+snapshot per student, in memory, replaced every few seconds and never saved.)
 
 ```mermaid
 graph LR
@@ -215,7 +268,7 @@ graph LR
     style H fill:#7f1d1d,color:#fecaca
 ```
 
-### The four things it looks for
+### What it looks for
 
 **Nobody in front of the camera.** If the seat is empty for longer than the allowed gap, that is
 flagged. Brief absences — reaching for a glass of water — are tolerated by the timeout.
@@ -227,8 +280,16 @@ immediately. This is the single most useful signal in practice.
 only counted if it *persists*. A quick glance down at the keyboard is normal and ignored; staring
 off to the left for several seconds is not.
 
-**Phones and books on the desk.** Object detection. This is optional and off by default, because
-it needs extra model files that are not shipped with the project.
+**A phone or a book in view.** Optional, per exam. It has to be seen in two of three checks in a
+row, so one misread frame never counts, and keyboards, mice and laptops are never treated as a
+problem. It needs one small model file that the installer downloads once.
+
+**Talking.** Optional, per exam. The microphone is never recorded: the student's own browser
+measures whether the sound looks like speech (in the voice range, rising and falling like
+syllables, louder than the room) and sends only those few numbers. A fan, a hum, a cough or a
+chair scraping is not talking. It has to last several seconds before it counts. The flag comes
+with the student's camera snapshot, so the teacher sees who was talking, but never hears
+anything.
 
 ### The browser also watches itself
 
@@ -274,8 +335,10 @@ teacher reads out in the hall, so nobody can start early or from home.
 Faculty also choose individually whether camera, head-tracking, object detection, microphone
 monitoring and tab-switch counting are each on or off.
 
-**Live control while the exam runs:** extend everyone's time, end the exam for everybody, or end
-it for one specific student who is having trouble.
+**Live control while the exam runs:** the live console (above) — messages, pause and resume,
+extra time for one student — plus extending everyone's time and ending the exam for everybody.
+
+**Extra tools per exam:** the calculator, phone and book detection, and talking detection.
 
 **Results visibility:** two separate switches, and the relationship between them matters.
 
@@ -310,6 +373,17 @@ performance so far.
 are answered and which are skipped, and a small camera preview so they can see they are properly
 in frame. Answers save automatically in the background; there is no "save" button to forget.
 
+Also on the exam screen:
+
+- **Mark for review**, kept even after a refresh, and a filter to show only unanswered or marked
+  questions. Before submitting, the student sees which questions are unanswered or marked and can
+  jump straight to them;
+- **sections**, with a section picker and a count of answered questions per section;
+- **text boxes** for written questions, with a character count;
+- a **Report** button on every question;
+- the **calculator**, when the exam allows it;
+- a **pause screen** and **messages** from the invigilator when they use the live console.
+
 **During the exam the site navigation disappears** — no logout button, no back link. The exam
 screen is the only screen.
 
@@ -331,8 +405,11 @@ This deserves a straight answer, because students will ask.
 - **Identity-check images are not kept.** The few frames sent during the identity check are
   examined and discarded. During the exam only a list of numbers describing the face is sent for
   comparison, and that is not stored either.
-- **The microphone is not recorded.** Only a loudness number is used — enough to know that sound
-  is happening, not enough to know what was said.
+- **The microphone is not recorded.** When talking detection is on, the browser sends four
+  numbers every two seconds describing the sound (how speech-like, how loud compared with the
+  room). Nothing that was said can be recovered from them.
+- **Live console snapshots are not kept.** Only the newest small snapshot per student is held in
+  memory while the exam runs; it is never written to disk and is gone when the attempt ends.
 
 ### What IS kept
 
@@ -362,8 +439,12 @@ photos are not reachable by link, even for someone who guesses the file name.
 
 ### When it is deleted
 
-Evidence photos are deleted when the teacher publishes results. A teacher can also delete an
-individual photo while reviewing. Logs, counts and scores are kept with the result.
+Evidence photos are kept for **30 days after results are published**, so a student who disputes
+a result still has evidence to look at, and are then deleted automatically. A teacher can delete
+an individual photo at any time while reviewing. Logs, counts and scores are kept with the result.
+
+A deleted exam is not gone at once: an administrator can restore it, with all its attempts and
+answers, for 30 days.
 
 ---
 
@@ -391,8 +472,10 @@ One practical note: **browsers only allow camera access over a secure connection
 on other machines, the server must be started in its secure mode, or their cameras will refuse to
 turn on. The project ships a script that sets this up.
 
-It can also run in Docker, and the database can move from the built-in file-based one to a proper
-database server when the student count grows.
+It can also run in Docker. On an ordinary 8-thread laptop that was busy with other programs,
+one server handled **300 students** with each camera checked about every 7 seconds, and **400**
+with pages still instant and checks about every 10 seconds. When the machine is short of power it
+checks each student a little less often rather than falling behind.
 
 ---
 
@@ -405,8 +488,8 @@ Being clear about this avoids disappointment:
   is outside what any browser-based tool can catch.
 - **Not a plagiarism checker.** It watches people, not text.
 - **Not a proof of cheating.** It produces *flags for a human to judge*. The faculty decides.
-- **Not a video conferencing tool.** Faculty do not watch live video feeds of students.
-- **Not currently proven at 300 concurrent students.** See below.
+- **Not a video conferencing tool.** The live console shows a small snapshot every few seconds,
+  not a video feed, and nothing is recorded.
 
 ---
 
@@ -414,23 +497,25 @@ Being clear about this avoids disappointment:
 
 Worth knowing before planning a large exam:
 
-**One process does all the vision work.** Every student's camera frames are examined on a single
-server process, and that is the limit on how many students one machine can watch. Measured at
-~15.6 ms per frame, which is where the ~250 figure above comes from.
+**Camera checks need CPU.** Every student's frames are examined on the server. One ordinary
+machine handled about 300 students with checks every 7 seconds; more students simply means each
+one is checked a little less often. Phone detection roughly halves how many frames can be
+checked, so turn it on only for exams that need it.
 
 **Camera quality matters.** A dim room or a cheap webcam produces more false flags. The three
 strictness levels exist largely to compensate for this.
 
-**Scale has a measured ceiling.** On the machine this was benchmarked on, one server process
-handles roughly **250 concurrent students** before camera checks start falling behind. 300 is
-within reach but needs the next round of work — see the technical README.
+**Some checks are new and should be tried in a rehearsal first.** Phone detection has been
+tested on real exam-hall photos (no false alarms at low or medium strictness) but not yet with a
+real phone held up to a webcam, and talking detection was tuned on simulated sound.
 
 **No internet needed.** Everything the exam pages use, including the face-recognition files, is
 served by the exam server itself, so an exam hall network can be completely cut off from the
 internet.
 
 **Storage grows between publications.** Every flagged moment is a JPEG on disk. They are removed
-when results are published, but an exam whose results are never published keeps its photos.
+30 days after results are published, but an exam whose results are never published keeps its
+photos.
 
 **Older student accounts are shared.** Students imported from now on belong to the department
 that imported them. Accounts created before that, and students who registered themselves, have
@@ -456,6 +541,12 @@ no owner yet, so every teacher can see them until an administrator assigns one.
 | **LAN** | The college's own network. Fast, local, private |
 | **Face registration** | The one-time recording of a student's face geometry at first login, used to confirm identity before camera exams |
 | **Liveness check** | Turning your head as instructed, so the system knows a real person is there rather than a photo |
+| **Integrity rating** | High / Medium / Low per attempt, from its flags, with the reasons. Decides who is reviewed first, never a verdict |
+| **Live console** | The invigilator's screen during an exam: snapshots, status, messages, pause, extra time |
+| **Section** | A named part of the paper, such as "Aptitude" |
+| **Short / long answer** | A typed answer: a word or number (can be marked automatically), or a paragraph (marked by the teacher) |
+| **Question report** | A student telling the teacher a question looks wrong, during the exam |
+| **Mark for review** | A bookmark a student puts on a question to come back to |
 
 ---
 

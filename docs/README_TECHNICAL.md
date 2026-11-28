@@ -7,7 +7,15 @@ For a non-technical description, read **[README_OVERVIEW.md](README_OVERVIEW.md)
 installation and configuration, read the main **[README](../README.md)**.
 
 > **Accuracy note.** Everything here was read from the source and checked against the test suite
-> (`tests/`). Where behaviour is incomplete, §13 says so explicitly.
+> (`tests/`, 436 tests). Where behaviour is incomplete, §13 says so explicitly.
+>
+> **What changed recently** (Phase 2 hardening and roadmap steps 1–5, November 2026): one device
+> per attempt, persistent lockouts, a log file with request references, evidence kept 30 days
+> after publishing and restorable exam deletion, the integrity score, marks for review,
+> calculator, question reports with re-marking, sections, written answers with a marking page,
+> the live staff console (snapshots, pause, messages, extra time), server-judged voice
+> detection, phone/book detection, and vision worker processes for scale. §18 lists them with
+> pointers into this document.
 
 ---
 
@@ -30,6 +38,7 @@ installation and configuration, read the main **[README](../README.md)**.
 15. [Deployment](#15-deployment)
 16. [Development and testing](#16-development-and-testing)
 17. [Operational scripts](#17-operational-scripts)
+18. [Recent changes](#18-recent-changes)
 
 ---
 
@@ -48,7 +57,8 @@ installation and configuration, read the main **[README](../README.md)**.
 | Numerics / imports | numpy / pandas | 2.3.5 / 3.0.0 |
 | PDF | reportlab / fpdf | 4.4.9 / 1.7.2 |
 | Client-side face descriptors | face-api.js (vendored, `static/vendor/face-api`) | 0.22.2 |
-| Database | SQLite by default, any SQLAlchemy URL | — |
+| Phone/book detection | YOLOX-Nano ONNX via OpenVINO (optional download, Apache-2.0) | 0.1.1rc0 |
+| Database | SQLite (WAL) by default, any SQLAlchemy URL | — |
 | Tests | pytest | not pinned |
 
 ---
@@ -64,45 +74,58 @@ Netra-I/
 │
 ├── backend/
 │   ├── database.py                 # db = SQLAlchemy(), login_manager, SQLite WAL pragma
-│   ├── models.py                   # 11 models (556 lines)
+│   ├── models.py                   # 13 models
 │   ├── socket_io.py                # SocketIO() singleton + origin policy
 │   ├── security.py                 # CSRF token issue + check
-│   ├── routes/                     # 5 blueprints (~3 400 lines)
-│   │   ├── auth.py      (760)      #   login, register/OTP, password change, face sign-in & checks
-│   │   ├── admin.py     (348)      #   faculty CRUD, all students/exams, SQL console
-│   │   ├── faculty.py  (1508)      #   exams, students, visibility, live control, review, evidence
-│   │   ├── student.py   (236)      #   dashboard, result, PDF, leaderboard, profile
-│   │   └── exam.py      (503)      #   exam runtime + Socket.IO handlers
+│   ├── logging_setup.py            # log format, rotating file, request references
+│   ├── routes/                     # 5 blueprints (~4 600 lines)
+│   │   ├── auth.py      (820)      #   login, register/OTP, password change, face sign-in & checks
+│   │   ├── admin.py     (445)      #   faculty CRUD, all students/exams, deleted-exam restore, SQL console
+│   │   ├── faculty.py  (2272)      #   exams, students, live console, marking, question fixes, review
+│   │   ├── student.py   (346)      #   dashboard, result, PDF, leaderboard, profile
+│   │   └── exam.py      (753)      #   exam runtime + Socket.IO handlers
 │   ├── services/
 │   │   ├── exam_builder.py      (260)   # one validation path for single + batch exam creation
 │   │   ├── exam_service.py              # scoring, shuffle, deadlines, overdue-attempt sweeper
 │   │   ├── account_service.py           # temp passwords, student scoping, safe deletion
 │   │   ├── question_splitter.py (281)   # split one bank into N papers (stateless)
-│   │   ├── proctor_service.py   (197)   # per-attempt engine registry, violation logging
+│   │   ├── proctor_service.py           # violation logging, per-attempt vision config, evidence
+│   │   ├── vision_pool.py               # server side: sends frames to vision workers, pacing
+│   │   ├── vision_worker.py             # worker process: proctoring engines for its students
+│   │   ├── integrity.py                 # High/Medium/Low integrity score per attempt
+│   │   ├── live_console.py              # live console feed, snapshots, pause, messages, time
+│   │   ├── voice_judge.py               # talking detection from speech features
+│   │   ├── attempt_device.py            # one attempt, one device
+│   │   ├── throttle.py                  # persistent lockouts (login, OTP, key, face, hints)
+│   │   ├── retention.py                 # evidence retention, deleted-exam archives and restore
+│   │   ├── dashboard_service.py         # faculty dashboard figures and to-do items
 │   │   ├── face_service.py      (537)   # enrolment, matching, lockout, audit
 │   │   ├── liveness_service.py  (514)   # challenge-response + presentation-attack detection
 │   │   ├── pdf_generator.py     (801)   # reportlab result + batch reports
 │   │   └── proctor_vision/
-│   │       └── openvino_vision.py (850) # the computer-vision engine
+│   │       ├── openvino_vision.py       # the computer-vision engine
+│   │       └── object_detector.py       # shared phone/book detector (YOLOX / YOLOv4-tiny)
 │   └── utils/
 │       └── email_utils.py       (319)   # OTP + result emails, console fallback
 │
 ├── frontend/
 │   ├── templates/                  # 26 Jinja2 templates
 │   │   ├── layouts/                # app, auth, exam and public shells (design system)
-│   │   ├── student/take_exam.html  # 2 738 lines — the exam runtime
+│   │   ├── student/take_exam.html  # 3 145 lines — the exam runtime
+│   │   ├── faculty/live.html       # live console
+│   │   ├── faculty/marking.html    # marking written answers
 │   │   ├── student/exam_key.html   # access-key gate
 │   │   └── admin/ faculty/ student/
 │   └── static/
 │       ├── css/ds/                 # design system: tokens, base, layout, components, exam, public
-│       ├── js/   ds/app.js, pages/<page>.js, face_liveness.js
+│       ├── js/   ds/app.js, pages/<page>.js (incl. exam_calculator, exam_voice, live_console), face_liveness.js
 │       ├── vendor/                 # all third-party JS/CSS/fonts + face-api models (offline)
 │       ├── images/
 │       └── violations/             # evidence JPEGs, runtime-only, gitignored, staff-only
 │
-├── ai_models/                      # OpenVINO IR files (~12 MB, gitignored)
-├── tests/                          # pytest suite — 5 modules, 128 tests
-├── scripts/                        # create_admin, backup_db, repair_proctor_settings, LAN cert + launcher
+├── ai_models/                      # OpenVINO IR files + optional yolox_nano.onnx (gitignored)
+├── tests/                          # pytest suite — 19 modules, 436 tests (+ tests/js helpers)
+├── scripts/                        # create_admin, backup_db, load_test, download_models, LAN cert + launcher
 ├── deploy/                         # nginx template + installer
 ├── docs/                           # this file, overview, LAN guide, diagrams/, samples/, project/
 ├── archive/                        # retired code, not imported (see archive/README.md)
@@ -125,10 +148,12 @@ a state machine, a capture loop, browser-level guards (tab visibility, fullscree
 It talks to the server over HTTP(S) for answers and over a Socket.IO WebSocket for camera frames
 and live control events.
 
-**Server.** A single Flask process under eventlet. Five blueprints handle HTTP; Socket.IO
-handlers take binary frames and push force-end events into per-exam and per-attempt rooms. The
-vision pipeline runs *inline on the same event loop*, which is the central scaling constraint —
-see [§14](#14-scaling-analysis).
+**Server.** A Flask process under eventlet. Five blueprints handle HTTP; Socket.IO handlers take
+binary frames and push live events (force-end, pause, messages, extra time) into per-exam and
+per-attempt rooms. Camera frames are analysed in separate **vision worker processes**
+(`services/vision_pool.py`, `services/vision_worker.py`), so the event loop keeps serving pages
+while frames are judged — see [§14](#14-scaling-analysis). With `NETRA_VISION_WORKERS=0` (the
+tests) analysis runs in-process.
 
 **Persistence.** SQLite by default via `DATABASE_URL`, in WAL mode. Evidence photos are written to
 `frontend/static/violations/`. OpenVINO models load from `ai_models/` (or `NETRA_MODEL_DIR`) and
@@ -179,9 +204,11 @@ app = Flask(__name__,
 ### Schema migration strategy
 
 There is **no Alembic**. `db.create_all()` creates missing *tables* but never adds *columns* to
-existing ones. `ensure_schema_columns()` walks `LATE_COLUMNS` — currently covering `users`,
-`face_enrollment` and `face_login_attempt` — and issues `ALTER TABLE … ADD COLUMN` for anything
-missing. Each addition is wrapped in try/except with rollback, so a partial failure does not
+existing ones. `ensure_schema_columns()` walks `LATE_COLUMNS` — covering `exam`,
+`student_exam`, `question`, `student_answer`, `users`, `face_enrollment` and
+`face_login_attempt` — and issues `ALTER TABLE … ADD COLUMN` for anything missing. The DDL is
+written for SQLite; `portable_ddl()` turns `DATETIME` into `TIMESTAMP` and boolean `0`/`1`
+defaults into `false`/`true` on other databases (PostgreSQL). Each addition is wrapped in try/except with rollback, so a partial failure does not
 abort boot. It is additive only: no type changes, drops or down-migrations. Introducing Alembic
 is a prerequisite for a multi-environment deployment.
 
@@ -210,7 +237,7 @@ def force_password_change():
 
 ![Data model](diagrams/data-model.svg)
 
-Eleven models in [backend/models.py](../backend/models.py).
+Thirteen models in [backend/models.py](../backend/models.py).
 
 ### `users`
 
@@ -234,6 +261,7 @@ Owned by `creator_id`.
 - **Proctoring:** `enable_proctoring`, `max_violations`, `max_tab_switches`, `exam_mode`
   (`classroom` | `home`), `proctor_settings` (JSON text, merged over `PROCTOR_DEFAULTS`)
 - **Visibility:** `results_published` (+ `_at`, `_by`), `show_leaderboard`, `post_exam_redirect`
+- **Tools:** `allow_calculator` (on-screen scientific calculator, off by default)
 - **Live state:** `status` (`ended` after force-end, `active` after reactivation), `force_ended`
 
 Derived properties encode the visibility rule:
@@ -260,6 +288,10 @@ The attempt — the hub every runtime table hangs off.
 - **Proctoring:** `total_violations`, `no_face_count`, `multiple_faces_count`, `tab_switch_count`,
   `proctoring_status` (`active` | `terminated`), `calibration_completed`
 - **Review:** `is_invalidated`, `faculty_review_note`, `reviewed_by`, `reviewed_at`
+- **One device:** `device_token` (held in the claiming browser's session), `device_switches`
+- **Marks for review:** `marked_questions` (JSON list of question IDs)
+- **Live console:** `extra_seconds` (time given to this student), `paused_at`, `paused_seconds`,
+  `pause_reason`; `is_paused` property
 - `result_visible_to_student` — published *and* not invalidated
 - **Constraints:** unique `(student_id, exam_id)`; `student_answer` is unique on
   `(student_exam_id, question_id)`. Both are added to existing databases at start-up by
@@ -270,8 +302,10 @@ The attempt — the hub every runtime table hangs off.
 
 | Model | Purpose |
 |---|---|
-| `question` | Cascades on exam delete. `correct_answer` is A–D, `points` default 1 |
-| `student_answer` | `selected_answer`, `is_correct`, `points_earned`. Unanswered questions are materialised at scoring time with `selected_answer = "0"` |
+| `question` | Cascades on exam delete. `correct_answer` is A–D, `points` default 1. `question_type` (`mcq` \| `short` \| `long`; written types store `''` in the option and key columns), `accepted_answers` (JSON list, short answers), `section`, `scoring` (`normal` \| `free` \| `dropped`, set by a question fix) |
+| `student_answer` | `selected_answer`, `is_correct`, `points_earned`. Unanswered questions are materialised at scoring time with `selected_answer = "0"`. Written answers: `answer_text`, `marked_by`, `marked_at` (set when a person gave the mark), `feedback` |
+| `question_report` | A student's report that a question is wrong: `reason` (`no_correct`, `many_correct`, `unclear`, `typo`, `other`), `note`, `status` (`open` \| `resolved` \| `dismissed`), `resolved_by/at`. Unique per (attempt, question) |
+| `login_throttle` | Persistent lockout counters keyed by identifier or IP (`key`, `count`, `window_start`); survive restarts |
 | `activity_log` | Client-reported events (tab switches, recording attempts) and a mirror of every proctoring violation |
 | `exam_calibration` | Three floats — baseline yaw, pitch, roll |
 | `exam_violation` | Type, severity, message, pose numbers, `faces_detected`, `evidence_path` |
@@ -499,15 +533,26 @@ until `session['exam_key_verified_<id>']` is set by `/verify-key` (case-insensit
 
 ### Timing
 
-`time_remaining` is computed server-side from `started_at` on every page load; refreshing does
-not grant time. The client countdown is display only. `extend_time` adds minutes to
-`exam.duration_minutes` (1–600).
+All timing goes through `exam_service.attempt_deadline()`:
+
+```
+deadline = started_at + duration + extra_seconds + paused_seconds (+ now − paused_at while paused)
+```
+
+Time left is computed on the server on every page load and status poll; refreshing does not
+grant time and the client countdown is display only. `extend_time` adds minutes to
+`exam.duration_minutes` for everyone (1–600); the live console adds `extra_seconds` to one
+student. While an attempt is paused the deadline moves with the clock, so the time left is
+frozen and the overdue sweep skips it.
 
 ### Answers
 
-`/api/save-answer` accepts writes only from the student who owns the attempt, only while it is
-not completed, and only until `started_at + duration + 120 s`. Question IDs not on this exam's
-paper are ignored; values are truncated to 10 characters.
+`/api/save-answer` accepts writes only from the student who owns the attempt, from the device
+that holds it, only while it is not completed or paused, and only until the deadline + 120 s.
+Question IDs not on this exam's paper are ignored. Option answers are truncated to 10
+characters; written answers are stored in `answer_text`, trimmed, up to 200 (short) or 5 000
+(long) characters. The same request may carry `marked: [question ids]`, the questions marked for
+review, which are stored on the attempt so they survive a refresh.
 
 ### Deadlines and abandoned attempts
 
@@ -531,10 +576,22 @@ is saved in the same request as scoring (refused after the deadline + grace).
 
 ### Scoring
 
-`calculate_student_score()` iterates **every question**, creating `StudentAnswer` rows for
-unanswered ones, compares `.upper()` on both sides, and sets `percentage` and `passed` against
-`exam.passing_score`. `/submit_exam` is **POST-only**, scores only the first time, and may be
-called by the owner or by staff with access to the exam.
+`calculate_student_score(se_id, finalize=True)` iterates **every question**, creating
+`StudentAnswer` rows for unanswered ones, and sets `percentage` and `passed` against
+`exam.passing_score`:
+
+| Question | Marking |
+|---|---|
+| `mcq` | `.upper()` compare with `correct_answer` |
+| `short` with accepted answers | automatic: case, spacing and a final full stop ignored; numbers compared as numbers (`"2.50" == "2.5"`, `"1,000" == "1000"`) |
+| `short` without accepted answers, `long` | waits for a person; earns 0 until marked |
+| any, `marked_at` set | the mark a person gave always wins (clamped to the question's points) |
+| `scoring = 'free'` | everyone gets the points |
+| `scoring = 'dropped'` | left out of score and total |
+
+`finalize=False` re-marks without touching status or times; `rescore_exam()` uses it after a
+question fix or a manual mark. `/submit_exam` is **POST-only**, scores only the first time, and
+may be called by the owner or by staff with access to the exam.
 
 ### Force-end
 
@@ -564,13 +621,67 @@ flowchart TD
 The **global** toggles (`/faculty/set_results_visibility`, `/faculty/set_leaderboard` without
 `exam_id`) apply to every exam the faculty can access and persist the choice to `users.default_*`
 for exams created later; with `exam_id` they touch one exam. A student's own profile page also
-filters out unpublished attempts. `POST /api/faculty/publish-results/<id>` publishes and deletes
-that exam's evidence images.
+filters out unpublished attempts. `POST /api/faculty/publish-results/<id>` publishes; it is
+**refused (409) while written answers are unmarked**, so nobody's unmarked answer is published as
+0, and the bulk toggle skips such exams. Evidence images are kept for
+`EVIDENCE_RETENTION_DAYS` (30) after publishing, then removed by the retention sweep.
 
 ### Review
 
 `POST /api/faculty/review-exam/<se_id>` with `{action: 'invalidate'|'accept', note}`.
 Invalidation requires a note. Both record `reviewed_by` / `reviewed_at`.
+
+### One attempt, one device
+
+`services/attempt_device.py`. Opening the paper claims the attempt for that browser
+(`device_token` in the attempt and in the browser session). A second device is refused with a
+409 page while the first is active; it may take over once the first has been silent for
+`DEVICE_STALE_SECONDS` (60), which covers a crashed laptop. Both events are logged as flags
+(`second_device`, `device_switch`). Saves, polls and socket events from the device that no longer
+holds the attempt get `{"moved": true}`, and that page stops without submitting.
+
+### Sections, marks for review, calculator
+
+- **Sections.** `question.section` groups the paper. Sections keep their paper order and
+  shuffling happens within a section (`group_by_section`, `assign_shuffle`). The exam page gets
+  `[{name, start, count}]`: a section picker, a grid grouped by section with answered counts, a
+  section tag on each question, and a per-section table in the submit dialog. Results and
+  analytics show scores by section.
+- **Marks for review** are saved with the autosave and the local journal; the question grid
+  filters All / Not answered / Marked; the submit dialog lists unanswered and marked questions
+  as jump buttons.
+- **Calculator** (`exam.allow_calculator`): `js/pages/exam_calculator.js`, a recursive-descent
+  parser (trig in DEG/RAD and inverse, log/ln, roots, powers, n!, %, mod, π, e, Ans, ×10ˣ). It
+  never uses `eval` or `Function`. Tested under node.
+
+### Written answers and marking
+
+Question files may carry `type` (`mcq`, `short`, `long`; also `essay`, `descriptive`,
+`fill in the blank` …) and, for short answers, accepted answers in the answer column separated by
+`|`. The exam page shows a text box or text area with a character count; paste stays blocked.
+`/faculty/exam/<id>/marking` shows one written question at a time, unmarked answers first, with
+points (0 to the question's points, step 0.25), feedback, `0` / `Full` shortcuts and "save and go
+to the next unmarked". Clearing a mark returns a short answer to automatic marking. Every
+touched attempt is re-marked at once. Students see their text, the accepted answers, their
+points and the feedback; states `Awaiting marking` and `Part marks`.
+
+### Question reports
+
+During the exam a student can report a question (reason + optional note;
+`POST /api/report-question`, one per question per attempt, editable, withdrawable). Analytics
+lists reported questions with the options, current key, reasons and notes, and four fixes via
+`POST /faculty/exam/<id>/question/<qid>/fix`: **set the answer**, **give everyone the mark**
+(`scoring='free'`), **drop the question** (`scoring='dropped'`), **dismiss**. Any fix re-marks
+every finished attempt. Open reports show on the analytics banner and the dashboard to-do list.
+
+### Deleted exams and retention
+
+Deleting an exam first writes the whole exam (questions, attempts, answers, flags, activity,
+calibration, question reports) to `instance/deleted_exams/exam-<id>-<stamp>.json`; if that fails
+nothing is deleted. Admins restore from *All exams → Recently deleted* for
+`DELETED_EXAM_RETENTION_DAYS` (30): ids are remapped, including the JSON in `question_order`,
+`option_mapping` and `marked_questions`; attempts by students who no longer exist are skipped.
+`retention.start_sweeper` runs every 6 h and removes expired evidence and archives.
 
 ---
 
@@ -581,29 +692,47 @@ Invalidation requires a note. Both record `reviewed_by` / `reviewed_at`.
 ### Client capture
 
 ```javascript
-setInterval(() => {
+S.sendFrame = () => {
     ctx.drawImage(vid, 0, 0, 320, 240);
     cvs.toBlob(blob => blob.arrayBuffer().then(buf =>
         socket.emit('frameBinary', { studentExamId: CFG.seId, frame: buf })
     ), 'image/jpeg', 0.6);
-}, CFG.frameIntervalMs);     // = FRAME_INTERVAL_SEC from the server, default 4000
+    S._frameT = setTimeout(S.sendFrame, S.frameDelay + 3000);   // fallback only
+};
+socket.on('proctor_result', d => {
+    // the server says when it wants the next frame, counted from this reply
+    S.frameDelay = clamp(d.next_ms, 1000, 20000);
+    clearTimeout(S._frameT); S._frameT = setTimeout(S.sendFrame, S.frameDelay);
+});
 ```
 
-Binary `ArrayBuffer` over the WebSocket — no base64 overhead, roughly 10–15 KB per frame. The
-loop only runs when `CFG.proctor.camera_enabled !== false`.
+Binary `ArrayBuffer` over the WebSocket — no base64 overhead, roughly 10–25 KB per frame. The
+loop only runs when `CFG.proctor.camera_enabled !== false` and pauses while staff have paused
+the attempt. A busy server asks for frames less often (`next_ms`), so the page never uploads
+frames that would only be thrown away.
 
 ### Server handling
 
 [exam.py](../backend/routes/exam.py) `handle_frame_binary`:
 
-1. `_owned_active_attempt(studentExamId)` — authenticated, owns the attempt, not completed;
-   anything else is dropped silently
-2. throttle on `_last_frame_processed` **before** decoding
-3. `cv2.imdecode` → `vision.check_frame(frame)`
-4. on `WARNING`/`TERMINATE`: increment `total_violations`, `log_proctor_event(…, evidence_path)`
+1. `_owned_active_attempt(studentExamId)` — authenticated, owns the attempt, holds the device,
+   not completed; anything else is dropped silently
+2. pacing **before** decoding: `vision_pool.frame_interval()` is the per-student interval the
+   workers can sustain (4 s, stretched up to 15 s for a full hall). A frame that is more than 15%
+   early gets `{skipped, next_ms}` and is never decoded
+3. a live-console snapshot is taken if one is due (decoded only then); a paused attempt stops here
+4. the handler commits its DB session (holding no connection while it waits), then
+   `vision_pool.check_frame(cfg, jpeg)` sends the frame to the student's vision worker and waits
+   cooperatively. Each student always uses the same worker, which keeps their calibration and
+   warning history. A student has one frame in flight; a frame that waited longer than
+   `NETRA_MAX_FRAME_AGE` (3 s) in the worker's queue is skipped, not judged late
+5. on `WARNING`/`TERMINATE`: increment `total_violations`, `log_proctor_event(…, evidence_path)`
    (writes `exam_violation` + `activity_log`), emit `proctor_result` with `violation`,
-   `total_violations` and `terminated`; `TERMINATE` also sets `proctoring_status='terminated'`
-   and the client auto-submits
+   `total_violations`, `terminated` and `next_ms`; otherwise `{success, faces, next_ms}`.
+   `TERMINATE` also sets `proctoring_status='terminated'` and the client auto-submits
+
+Every frame gets exactly one reply. The pool logs a one-line summary each minute (students
+active, interval, analysis ms, judged / stale / dropped).
 
 ### The detectors
 
@@ -615,11 +744,33 @@ loop only runs when `CFG.proctor.camera_enabled !== false`.
 | **Face presence** | `face-detection-adas-0001`, Haar fallback | 0 faces beyond `no_face_timeout_sec` | ~15 ms |
 | **Multiple faces** | same detector, count > 1 | immediate | included above |
 | **Head pose** | `head-pose-estimation-adas-0001` | \|Δyaw\| or \|Δpitch\| over threshold, sustained for `deviation_min_duration` | ~0.7 ms |
-| **Objects** | YOLOv4-tiny or MobileNet-SSD | optional; weights not shipped | — |
+| **Phone / book** | YOLOX-Nano ONNX via OpenVINO (or YOLOX-Tiny, or YOLOv4-tiny via OpenCV), shared by all students | COCO class 67 (cell phone) or 73 (book) above the sensitivity threshold, **in 2 of the last 3 checks** | ~6 ms |
+| **Talking** | speech features from the browser, judged in `voice_judge.py` (below) | 3 of the last 5 two-second windows are speech | — |
 
-Compiled models are cached module-wide by `(path, device)` and shared by every attempt — the first
-instance pays ~214 ms to compile, later ones ~0 ms. Only `ProctorState` is per-student. If a
-requested detector cannot load, `_report_degraded_features()` prints a banner.
+Compiled models are cached module-wide by `(path, device)` and shared by every attempt in a
+process — the first instance pays ~214 ms to compile, later ones ~0 ms. Only `ProctorState` is
+per-student. If a requested detector cannot load, `_report_degraded_features()` prints a banner,
+and the *New exam* form says when no phone model is installed.
+
+**Phone / book detection** (`proctor_vision/object_detector.py`). YOLOX input is letterboxed to
+416×416 with grey (114) padding, BGR, 0–255; the raw `[3549, 85]` output is decoded on the
+stride-8/16/32 grids, scored as objectness × class, and filtered with NMS. Keyboards, mice and
+laptops are deliberately not watched: on a computer-based exam they are always in view. The
+score thresholds are 0.55 / 0.45 / 0.35 for low / medium / high. The evidence image has the box
+drawn on it. Fetch the model with `scripts/download_models.py` (SHA-256 checked). On 211 real
+exam-hall frames from 42 students it raised no flag at low or medium; a calculator, gamepad and
+headphones were never a phone.
+
+**Talking detection** (`js/pages/exam_voice.js` + `services/voice_judge.py`). No audio leaves the
+computer. Every 100 ms the browser takes the spectrum and computes level, the share of power in
+the speech band (300–3400 Hz) and spectral flatness; every 2 s it sends four numbers: `voiced`
+(share of frames that look like speech and stand ≥ 8 dB above the room's floor, the 20th
+percentile of the last 30 s), `mod` (loudness standard deviation; syllables rise and fall, fans do
+not), `snr` and `peak`. The server calls a window speech when `voiced`, `mod` and `snr` pass the
+sensitivity (low 0.40 / 5 dB / 12 dB … high 0.20 / 3 / 8) and flags `voice_detected` when 3 of the
+last 5 windows are speech, then not again for 60 s. The flag's evidence is the student's current
+camera snapshot. Calibrated with synthetic sound (`tests/js/voice_sim.js`): speech scores
+voiced ≈ 0.6, a loud fan, mains hum, a clap and a quiet room score 0.
 
 ### Sensitivity presets
 
@@ -661,6 +812,60 @@ During the exam, the page periodically sends a descriptor to `/face/exam-check`,
 with the enrolment at the swap-detection threshold and records `face_mismatch` violations.
 Descriptors are compared, never stored.
 
+### Evidence retention
+
+Evidence photos are kept for `EVIDENCE_RETENTION_DAYS` (default 30) after results are published,
+so a dispute raised after results still has evidence, then deleted by the retention sweep.
+Faculty can delete single images at any time from the review dialog.
+
+### Integrity score
+
+`services/integrity.py` gives every attempt a score from 0 to 100 and a band — **High** (≥ 80),
+**Medium** (≥ 50), **Low** — from data already stored. Each signal has a weight (the most it can
+take off) and a pace; its penalty saturates:
+
+```
+penalty_i = weight_i × (1 − e^(−count_i / pace_i))        score = 100 − Σ penalty_i − 20·[auto-ended]
+```
+
+| Signal | Weight | Pace |
+|---|---|---|
+| face did not match the registered student | 60 | 1 |
+| another person in view | 45 | 2 |
+| phone or book in view | 45 | 1.5 |
+| opened on a second device | 35 | 1 |
+| left the exam window (tab switches) | 35 | 3 |
+| developer tools opened | 30 | 1 |
+| no face in view | 30 | 3 |
+| other / unexplained flag | 30 | 3 |
+| looked away | 25 | 4 |
+| talking picked up by the microphone | 25 | 3 |
+| copy, paste or blocked shortcut | 15 | 3 |
+| moved to another device | 10 | 2 |
+
+One face mismatch costs a lot; one glance costs little; fifty glances never cost more than the
+weight. Flags the attempt counts but has no row for still count as "other". It is computed in two
+grouped queries for any number of attempts and never stored, so it always reflects the current
+evidence. Analytics sorts by it and explains each deduction in the review dialog; the dashboard's
+"flagged for review" means Medium or Low and not yet reviewed. It is a triage aid, never a
+verdict.
+
+### Live console
+
+`/faculty/exam/<id>/live` (`services/live_console.py`, `js/pages/live_console.js`) polls
+`/api/faculty/exam/<id>/live` every 5 s: one tile per student writing with a snapshot, online
+state (contact in the last 30 s, from heartbeats and device touches), time left, answered,
+flags, tab switches, integrity and last flag; students needing attention first. Snapshots are the
+newest frame shrunk to 160 px, kept **in memory only**, one per student, every
+`LIVE_THUMB_SECONDS` (10), never written to disk, dropped when the attempt ends.
+
+Actions per student (`POST /api/faculty/attempt/<se_id>/action`): `message`, `pause` (with a
+reason), `resume`, `time` (+minutes), `end`. For everyone (`POST /api/faculty/exam/<id>/broadcast`):
+`message`, `pause`, `resume`. Messages are stored as `activity_log` rows (`staff_message`) and
+pushed over the socket; the status poll returns any the page missed (`?after=<id>`), and the page
+remembers which it showed. A paused page shows a full-screen notice; its clock, saving and flags
+stop.
+
 ### Browser-side guards
 
 Independent of the camera: `visibilitychange` tab counting (the server only lets the count go
@@ -686,17 +891,21 @@ ignores the event unless the logged-in user owns an uncompleted attempt.
 | Event | Payload | Handler |
 |---|---|---|
 | `join_exam` | `{exam_id, student_exam_id}` | joins rooms `exam_<exam_id>` and `attempt_<se_id>` |
-| `calibrationBinary` | `{studentExamId, frame}` | one face → `calibrate([frame] * 5)`, sets `calibration_completed` |
+| `calibrationBinary` | `{studentExamId, frame}` | sent to the student's vision worker: one face → `calibrate([frame] * 5)`, sets `calibration_completed` |
 | `frameBinary` | `{studentExamId, frame}` | the pipeline in §9 |
-| `heartbeat` | `{studentExamId}` | records liveness in `_heartbeat_registry` |
-| `audioLevel` | `{level, …}` | accepted, not adjudicated server-side |
+| `heartbeat` | `{studentExamId}` | records liveness in `_heartbeat_registry` (live console "online") |
+| `audioLevel` | `{studentExamId, voiced, mod, snr, peak}` | speech features every 2 s → `voice_judge` (only when the exam has voice detection on) |
 
 ### Server → client
 
 | Event | Payload | Sent to |
 |---|---|---|
 | `calibration_result` | `{success, message}` | caller |
-| `proctor_result` | `{success, message?, violation?, total_violations?, terminated?}` | caller |
+| `proctor_result` | `{success, message?, violation?, total_violations?, terminated?, faces?, skipped?, next_ms}` — one per frame | caller |
+| `attempt_paused` | `{student_exam_id, reason}` | room `attempt_<se_id>` |
+| `attempt_resumed` | `{student_exam_id, remaining_seconds}` | room `attempt_<se_id>` |
+| `staff_message` | `{id, text, from, at}` | room `attempt_<se_id>` |
+| `time_extended` | `{exam_id}` or `{student_exam_id, minutes}` | room `exam_<id>` or `attempt_<se_id>` |
 | `heartbeat_ack` | `{timestamp}` | caller |
 | `exam_force_ended` | `{exam_id}` | room `exam_<id>` |
 | `student_force_ended` | `{student_exam_id}` | room `attempt_<se_id>` |
@@ -717,10 +926,10 @@ endpoints require login.
 | GET/POST | `/register` | self-registration (student only) + OTP |
 | GET/POST | `/verify-otp` | OTP confirmation (throttled) |
 | POST | `/resend-otp` | new OTP for an unverified account |
-| GET/POST | `/login` | username / email / PRN / roll ID (throttled) |
-| GET | `/logout` | |
+| GET/POST | `/login` | username / email / PRN (throttled; roll ID no longer accepted) |
+| POST | `/logout` | sign out (GET only redirects home, so a link cannot sign you out) |
 | GET/POST | `/change-password` | forced for first-login students |
-| POST | `/password-hint` | hint lookup, non-enumerating |
+| POST | `/password-hint` | hint lookup, non-enumerating; 3 per account and 20 per IP per 10 min |
 | GET | `/check-password-status` | JSON |
 | POST | `/face/challenge` | liveness challenge (`login` public; `enroll`/`exam` signed-in) |
 | POST | `/face/enroll` | one-shot enrolment after liveness |
@@ -748,11 +957,12 @@ endpoints require login.
 | POST | `/start-exam/<exam_id>` | open or resume an attempt (GET redirects) |
 | GET | `/exam/<exam_id>/take` | key gate or the runtime page |
 | POST | `/exam/<exam_id>/verify-key` | access key (throttled) |
-| POST | `/api/save-answer` | autosave (owner, in time, not submitted) |
+| POST | `/api/save-answer` | autosave of answers and marks for review (owner, current device, in time, not paused or submitted) |
+| POST | `/api/report-question` | report a question as wrong (reason, note); empty reason withdraws |
 | POST | `/submit_exam/<se_id>` | score and finalise |
 | POST | `/api/update-tabcount/<se_id>` | monotonic tab-switch count |
 | POST | `/api/log-activity/<se_id>` | client event log |
-| GET | `/api/check-exam-status/<se_id>` | force-end polling |
+| GET | `/api/check-exam-status/<se_id>` | force-end, remaining time, pause state, staff messages since `?after=` |
 
 ### Faculty — [faculty.py](../backend/routes/faculty.py)
 
@@ -763,6 +973,13 @@ endpoints require login.
 
 *Question splitter* — `GET /faculty/split-questions` · `POST /faculty/split-questions/preview` ·
 `POST /faculty/split-questions/download` (ZIP of CSV or JSON sets)
+
+*Live console* — `GET /faculty/exam/<id>/live` · `GET /api/faculty/exam/<id>/live` ·
+`GET /faculty/attempt/<se_id>/snapshot.jpg` · `POST /api/faculty/attempt/<se_id>/action` ·
+`POST /api/faculty/exam/<id>/broadcast`
+
+*Marking and question fixes* — `GET|POST /faculty/exam/<id>/marking` ·
+`POST /faculty/exam/<id>/question/<qid>/fix`
 
 *Live control* — `POST /faculty/exam/<id>/force_end` ·
 `POST /faculty/exam/<id>/force_end_student/<se_id>` · `POST /faculty/exam/<id>/extend_time` ·
@@ -793,7 +1010,8 @@ from the last import, bound to the importing session)
 
 `GET /admin/dashboard` · `GET /admin/manage-faculty` · `POST /admin/create-faculty` ·
 `POST /admin/delete-faculty/<id>` · `GET /admin/students` (search, batch, department filters) ·
-`GET /admin/all-exams` · `GET /admin/sql_console` · `POST /admin/sql_console/run`
+`GET /admin/all-exams` · `POST /admin/deleted-exams/<name>/restore` ·
+`GET /admin/sql_console` · `POST /admin/sql_console/run`
 
 ### Bulk import formats
 
@@ -801,6 +1019,8 @@ Student and question import accept **CSV, XLSX/XLS and JSON**. CSV falls back fr
 `utf-8-sig` (Excel BOM). Excel is read with `dtype=str` so PRNs are not coerced to floats. JSON
 must be a top-level array. Question columns are matched tolerantly
 (`question`/`question_text`/`text`, `option_a`/`a`/`option1`, `correct_answer`/`answer`, …).
+Optional question columns: `section` (also `topic`, `part`), `type` (`mcq`, `short`, `long`),
+and for short answers accepted answers in the answer column separated by `|`.
 Sample files are in [docs/samples/](samples/).
 
 ---
@@ -818,7 +1038,13 @@ Sample files are in [docs/samples/](samples/).
 | Clickjacking / MIME sniffing | `X-Frame-Options: SAMEORIGIN`, `frame-ancestors 'self'`, `nosniff`, `Referrer-Policy: same-origin` |
 | Privilege escalation via signup | `/register` creates students only |
 | Staff account takeover by faculty | Edit / password reset / delete restricted to `role == 'student'`; edit rejects duplicate emails |
-| Password / OTP / access-key / face guessing | Per-identifier 5-failure, 10-minute lockouts (in-process) |
+| Password / OTP / access-key / face guessing | Per-identifier 5-failure, 10-minute lockouts, stored in `login_throttle` so a restart does not reset them |
+| Password-hint harvesting | Hint lookups throttled per account and per IP, and logged |
+| Sign-out by a cross-site link | `/logout` is POST-only |
+| One attempt on two machines | Device claim per attempt; a second device is refused and flagged |
+| Calculator input running code | Own expression parser; no `eval` / `Function` |
+| Snapshot leakage | Live snapshots in memory only, staff-scoped route, `no-store` |
+| Answer key leakage through the marking UI | Marking, question fixes and reports scoped by `_faculty_can_access_exam` |
 | Predictable OTPs | `secrets.choice`, 10-minute expiry |
 | Cross-department data access | `_faculty_can_access_exam` on every exam- and attempt-scoped route |
 | Database exfiltration via SQL console | Admin-only |
@@ -844,15 +1070,23 @@ Open items from the [Phase 1 audit](audit/PHASE1_AUDIT.md) (P2) and longer-term 
   results. If per-teacher isolation is wanted, tighten `_faculty_can_access_exam`.
 - **Unowned students are visible to all faculty.** Accounts created before `created_by` existed,
   and self-registered ones, have no owner; admin can assign one with the SQL console.
-- **Lockouts are in-process.** They reset on restart and are not shared between workers.
-- **`roll_id` is non-unique** but accepted as a login identifier.
-- **Logout is a GET.** A cross-site page can log a user out (not in).
-- **Password hints are public by PRN.** `/password-hint` reveals a hint to anyone who knows the
-  identifier.
+- **Password hints are still readable by PRN**, now throttled (3 per account, 20 per IP per
+  10 minutes) and logged.
 - **Leaderboard scope.** Students see names and PRNs from every published exam with the board on.
-- **Evidence is deleted on publish**, and exam deletion is a hard delete.
-- **One account, two devices.** Nothing stops the same attempt being open on two machines.
-- **Redis is declared but unused** (`docker-compose.yml`), so Socket.IO cannot scale past one worker.
+- **Redis is declared but unused** (`docker-compose.yml`), so the web tier is one process;
+  camera analysis already runs in separate worker processes.
+- **PostgreSQL is schema-ready but untested.** Its driver is not installed by default.
+- **Load tests used Engine.IO polling.** `scripts/load_test.py --transport websocket` does not get
+  frame replies yet; browsers use WebSocket, which is lighter, so real capacity should be at least
+  the polling figures.
+- **Phone detection has not been seen catching a real phone** on this hardware (no test photo
+  with one); voice thresholds are calibrated on synthetic sound. Check both at a rehearsal.
+- **Not automated:** the camera, liveness, face match, pause screen and message dialog in a real
+  browser.
+
+Fixed since the Phase 1 audit: persistent lockouts, roll ID no longer a sign-in name, POST
+sign-out, throttled hints, evidence kept after publishing, restorable exam deletion, one device
+per attempt.
 
 ---
 
@@ -860,7 +1094,10 @@ Open items from the [Phase 1 audit](audit/PHASE1_AUDIT.md) (P2) and longer-term 
 
 The stated target is **300+ concurrent students**.
 
-### Measured
+### Measured before step 5 (historical)
+
+These figures describe the old design, where frames were analysed on the event loop. The
+current design and its measurements are under *Stage 2* below.
 
 Benchmarked with 320×240 JPEG q0.6 frames, face detection + head pose enabled:
 
@@ -878,7 +1115,7 @@ Benchmarked with 320×240 JPEG q0.6 frames, face detection + head pose enabled:
 against 64 frames/s of capacity — about 17 % short, with no headroom for HTTP traffic on the same
 hub. Re-run the measurement on exam-day hardware; it scales with CPU.
 
-### The concurrency model
+### The concurrency model before step 5
 
 ```mermaid
 graph TD
@@ -1035,8 +1272,23 @@ socket shares the HTTP session.
 | `test_exam_runtime.py` | POST-only start/submit, exam window, import clock, access-key gate and lockout, answer rules, tab count, force-end (exam and student), Socket.IO ownership and room delivery |
 | `test_phase1_hardening.py` | one test group per Phase 1 audit finding (`test_p0_1_*` … `test_p2_12_*`): staff-only routes, debug defaults, sessions, temp passwords, deletion, scoping, unique constraints, CSRF, deadlines, timer sync, answer durability, report PDF, upload validation, backups, headers |
 | `test_offline.py` | no external hosts in templates/scripts/styles, every vendored file present and served, face models complete |
+| `test_phase2.py` | one device per attempt, persistent lockouts, logging and request references, retention and restore, listener settings, marks for review |
+| `test_integrity.py` | score arithmetic, saturation, bands, database reads, scoping, dashboard and analytics use |
+| `test_calculator.py` | calculator on/off per exam, parser precedence and errors under node |
+| `test_question_reports.py` | reporting, fixes and re-marking, force-ended status kept, archive/restore, dashboard item |
+| `test_sections.py` | section parsing, ordering, shuffling within sections, result and analytics scores |
+| `test_written_answers.py` | matching rules, file types, text saving and limits, auto and hand marking, publish guard |
+| `test_live_console.py` | feed, scoping, snapshots, pause/resume clock and saving, extra time, messages, broadcast, end |
+| `test_voice.py` | synthetic sound through the browser meter (node) into the judge; socket handling |
+| `test_object_detection.py` | YOLOX letterbox and decode, watched classes, model discovery, 2-of-3 confirmation, form notice |
+| `test_vision_pool.py` | wire format, real worker processes, routing, crash restart, back-pressure, stale skip, pacing, and the eventlet event loop staying free under 200 frames |
+| `test_exam_page_js.py` | every inline script on the rendered exam page parses (node), with and without the new features |
 
-Not automated: the camera, liveness and face-match flows in a real browser.
+`NETRA_VISION_WORKERS=0` in `conftest.py` keeps analysis in-process for the general suite;
+`test_vision_pool.py` starts real workers. Node-based tests skip when node is missing.
+
+Not automated: the camera, liveness, face match, pause screen and message dialog in a real
+browser.
 
 ---
 
@@ -1046,6 +1298,8 @@ Not automated: the camera, liveness and face-match flows in a real browser.
 |---|---|
 | `scripts/create_admin.py` | create (or promote) an admin: `--username --email --password --name`. Gitignored locally because it carries default credentials |
 | `scripts/backup_db.py` | online, integrity-checked SQLite backup into `backup/` (or `--dest`), keeps the newest `--keep` (default 20); safe during an exam |
+| `scripts/load_test.py` | simulated students (sign in, autosave, poll, camera frames) against a running server: `seed`, `run --students N --frame <jpeg>`, `cleanup`. Follows `next_ms` like the browser and reports how often each camera was checked |
+| `scripts/download_models.py` | fetch YOLOX-Nano (or `--tiny`) into `ai_models/`, SHA-256 checked; `--check` verifies |
 | `scripts/repair_proctor_settings.py` | repair exams whose `camera_enabled` was saved `false` by an earlier create-exam bug; dry run by default, `--apply` to write |
 | `scripts/generate_lan_cert.sh` | self-signed certificate for LAN HTTPS into `certs/` |
 | `scripts/start_lan_exam.sh` | generate certs if missing, then `python app.py --ssl` |
@@ -1054,3 +1308,24 @@ Not automated: the camera, liveness and face-match flows in a real browser.
 Older SQLite maintenance scripts (query tool, truncate, rebuild, bulk insert) are retired to
 `archive/scripts/sql_tools/`. They target an outdated schema and path and must not be run
 against a live database; use the admin SQL console instead.
+
+---
+
+## 18. Recent changes
+
+| Area | What changed | Where |
+|---|---|---|
+| One device | an attempt is held by one browser; second device refused and flagged | §8 *One attempt, one device* |
+| Lockouts, sign-out, hints | persistent lockouts, POST sign-out, throttled hints, no roll-ID sign-in | §11, §12 |
+| Logging | `instance/logs/netra.log`, request reference on every response and error page | `backend/logging_setup.py` |
+| Retention | evidence kept 30 days after publishing; deleted exams restorable for 30 days | §8 *Deleted exams and retention* |
+| Integrity score | High/Medium/Low per attempt with reasons | §9 *Integrity score* |
+| Exam tools | marks for review, question filter, jump list, calculator | §8 |
+| Question reports | students report, faculty fix, every attempt re-marked | §8 *Question reports* |
+| Sections | grouped paper, shuffle within section, scores by section | §8 |
+| Written answers | short (auto or hand) and long answers, marking page, publish guard | §8 *Written answers and marking* |
+| Live console | snapshots, online state, pause, messages, extra time, end | §9 *Live console* |
+| Voice | speech features in the browser, judged on the server, no audio | §9 *The detectors* |
+| Phone / book | shared YOLOX detector, 2-of-3 confirmation | §9 *The detectors* |
+| Scale | vision worker processes, pacing to capacity, 300 students on a busy laptop | §14 *Stage 2* |
+
