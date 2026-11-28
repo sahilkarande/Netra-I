@@ -14,7 +14,7 @@ from werkzeug.utils import secure_filename
 from werkzeug.security import generate_password_hash
 
 from backend.database import db
-from backend.models import User, Exam, Question, StudentExam, StudentAnswer, ExamViolation
+from backend.models import User, Exam, Question, StudentExam, StudentAnswer, ExamViolation, QuestionReport
 from backend.services.pdf_generator import generate_batch_report_pdf
 from backend.services.proctor_service import PROCTOR_INSTANCES, _heartbeat_registry, _last_frame_processed
 from backend.services.exam_service import assign_shuffle, finalize_overdue_attempts
@@ -684,8 +684,11 @@ def exam_analytics(exam_id):
             'correct': stat['correct'],
             'accuracy': (stat['correct'] / len(scored) * 100) if scored else None,
         })
-    hardest = sorted([q for q in question_stats if q['accuracy'] is not None],
+    hardest = sorted([q for q in question_stats if q['accuracy'] is not None
+                      and (q['question'].scoring or 'normal') == 'normal'],
                      key=lambda q: q['accuracy'])[:5]
+
+    reported = _question_reports(exam, question_stats)
 
     return render_template('faculty/analytics.html',
                            exam=exam,
@@ -703,7 +706,105 @@ def exam_analytics(exam_id):
                            needs_review_ids={se.id for se in needs_review},
                            score_bands=band_counts(se.percentage for se in scored),
                            question_stats=question_stats,
+                           reported=reported,
+                           open_reports=sum(r['open'] for r in reported),
                            hardest=hardest)
+
+
+def _question_reports(exam, question_stats):
+    """Reported questions, open ones first: [{stat, reasons, notes, open, total}]."""
+    rows = (QuestionReport.query.join(Question, QuestionReport.question_id == Question.id)
+            .filter(Question.exam_id == exam.id)
+            .order_by(QuestionReport.created_at).all())
+    if not rows:
+        return []
+    by_q = {}
+    for r in rows:
+        item = by_q.setdefault(r.question_id, {'reasons': {}, 'notes': [], 'open': 0, 'total': 0})
+        item['total'] += 1
+        if r.status == 'open':
+            item['open'] += 1
+        item['reasons'][r.reason_label] = item['reasons'].get(r.reason_label, 0) + 1
+        if r.note:
+            item['notes'].append(r.note)
+    out = []
+    for stat in question_stats:
+        item = by_q.get(stat['question'].id)
+        if item:
+            item['stat'] = stat
+            item['reasons'] = sorted(item['reasons'].items(), key=lambda kv: -kv[1])
+            out.append(item)
+    out.sort(key=lambda i: (-i['open'], -i['total']))
+    return out
+
+
+QUESTION_FIXES = ('answer', 'free', 'drop', 'restore', 'dismiss')
+
+
+@faculty_bp.route('/faculty/exam/<int:exam_id>/question/<int:question_id>/fix', methods=['POST'])
+@login_required
+@staff_required
+def fix_question(exam_id, question_id):
+    """Act on a reported (or any) question, then re-mark every finished attempt.
+
+    answer   change the correct option (form field `key`: A-D)
+    free     everyone gets the points, whatever they chose
+    drop     leave it out of the score and the total
+    restore  count it normally again
+    dismiss  close its reports without changing anything
+    """
+    from backend.services.exam_service import rescore_exam
+
+    exam = Exam.query.get_or_404(exam_id)
+    if not _faculty_can_access_exam(exam):
+        flash('Unauthorized access', 'error')
+        return redirect(url_for('faculty.faculty_dashboard'))
+    question = Question.query.filter_by(id=question_id, exam_id=exam.id).first_or_404()
+    action = (request.form.get('action') or '').strip()
+    back = redirect(url_for('faculty.exam_analytics', exam_id=exam.id) + '#reports-title')
+    if action not in QUESTION_FIXES:
+        flash('Choose what to do with the question.', 'error')
+        return back
+
+    if action == 'answer':
+        key = (request.form.get('key') or '').strip().upper()
+        options = {'A': question.option_a, 'B': question.option_b,
+                   'C': question.option_c, 'D': question.option_d}
+        if key not in options or not (options[key] or '').strip():
+            flash('Pick one of the question\'s options as the correct answer.', 'error')
+            return back
+        question.correct_answer = key
+        question.scoring = 'normal'
+        message = f'Correct answer changed to {key}'
+    elif action == 'free':
+        question.scoring = 'free'
+        message = 'Everyone now gets the marks for this question'
+    elif action == 'drop':
+        question.scoring = 'dropped'
+        message = 'Question dropped from the score'
+    elif action == 'restore':
+        question.scoring = 'normal'
+        message = 'Question counts normally again'
+    else:
+        message = 'Reports dismissed'
+
+    status = 'dismissed' if action in ('dismiss', 'restore') else 'resolved'
+    now = datetime.utcnow()
+    for r in QuestionReport.query.filter_by(question_id=question.id, status='open'):
+        r.status = status
+        r.resolved_by = current_user.id
+        r.resolved_at = now
+    db.session.commit()
+
+    if action in ('dismiss',):
+        flash(message + '.', 'success')
+        return back
+    count = rescore_exam(exam.id)
+    current_app.logger.info('Question %s of exam %s: %s by %s; %d attempt(s) re-marked',
+                            question.id, exam.id, action, current_user.username, count)
+    note = ' Published results have changed.' if exam.results_published and count else ''
+    flash(f'{message}. {count} attempt{"s" if count != 1 else ""} re-marked.{note}', 'success')
+    return back
 
 @faculty_bp.route('/api/faculty/publish-results/<int:exam_id>', methods=['POST'])
 @login_required

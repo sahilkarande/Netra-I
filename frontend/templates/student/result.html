@@ -70,7 +70,9 @@
       <div class="nx-review__head">
         <span class="nx-review__num nx-num">Q{{ '%02d'|format(loop.index) }}</span>
         <div class="nx-review__text nx-prose">{{ q.question_text|qtext }}</div>
-        {% if item.status == 'correct' %}{{ ui.badge('Correct', 'success') }}
+        {% if q.scoring == 'free' %}{{ ui.badge('Marks given to everyone', 'success') }}
+        {% elif item.status == 'dropped' %}{{ ui.badge('Not counted', 'neutral') }}
+        {% elif item.status == 'correct' %}{{ ui.badge('Correct', 'success') }}
         {% elif item.status == 'incorrect' %}{{ ui.badge('Incorrect', 'danger') }}
         {% else %}{{ ui.badge('Not answered', 'neutral') }}{% endif %}
       </div>

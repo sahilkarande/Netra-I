@@ -129,7 +129,15 @@ def _answer_review(student_exam):
     for q in questions:
         a = answers.get(q.id)
         chosen = (a.selected_answer or '').strip().upper() if a else ''
-        status = 'skipped' if not chosen else ('correct' if a.is_correct else 'incorrect')
+        if chosen == '0':               # placeholder scoring writes for a skipped question
+            chosen = ''
+        scoring = q.scoring or 'normal'
+        if scoring == 'dropped':
+            status = 'dropped'
+        elif scoring == 'free':
+            status = 'correct'
+        else:
+            status = 'skipped' if not chosen else ('correct' if a.is_correct else 'incorrect')
         options = [(letter, text) for letter, text in
                    (('A', q.option_a), ('B', q.option_b), ('C', q.option_c), ('D', q.option_d)) if text]
         review.append({'question': q, 'chosen': chosen, 'status': status, 'options': options,

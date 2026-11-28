@@ -25,8 +25,8 @@ from sqlalchemy import DateTime, Date, inspect as sa_inspect
 
 from backend.database import db
 from backend.models import (
-    ActivityLog, Exam, ExamCalibration, ExamViolation, Question, StudentAnswer,
-    StudentExam, User,
+    ActivityLog, Exam, ExamCalibration, ExamViolation, Question, QuestionReport,
+    StudentAnswer, StudentExam, User,
 )
 
 log = logging.getLogger(__name__)
@@ -146,6 +146,7 @@ def archive_exam(exam, actor):
         'activity': by_attempt(ActivityLog),
         'violations': by_attempt(ExamViolation),
         'calibrations': by_attempt(ExamCalibration),
+        'question_reports': by_attempt(QuestionReport),
     }
     stamp = datetime.utcnow().strftime('%Y%m%dT%H%M%S')
     name = f'exam-{exam.id}-{stamp}.json'
@@ -266,6 +267,7 @@ def restore_archive(name, actor):
             kwargs['reviewed_by'] = None
         kwargs['question_order'] = _remap_json(kwargs.get('question_order'), question_map)
         kwargs['option_mapping'] = _remap_json(kwargs.get('option_mapping'), question_map)
+        kwargs['marked_questions'] = _remap_json(kwargs.get('marked_questions'), question_map)
         new = StudentExam(**kwargs)
         db.session.add(new)
         db.session.flush()
@@ -291,6 +293,13 @@ def restore_archive(name, actor):
         return kwargs
 
     children(StudentAnswer, 'answers', answer_fix)
+    def report_fix(row, kwargs):
+        kwargs = answer_fix(row, kwargs)
+        if kwargs is not None and kwargs.get('resolved_by') not in existing_users:
+            kwargs['resolved_by'] = None
+        return kwargs
+
+    children(QuestionReport, 'question_reports', report_fix)
     children(ActivityLog, 'activity')
     children(ExamViolation, 'violations')
     children(ExamCalibration, 'calibrations')

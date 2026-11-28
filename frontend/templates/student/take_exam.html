@@ -400,6 +400,10 @@ MAIN EXAM UI (2-col: left nav + main)
               <button class="btn-mark btn-clear" onclick="clearAns({{ loop.index0 }})">
                 <i class="bi bi-x-lg"></i> Clear
               </button>
+              <button type="button" class="btn-mark btn-report{% if q.id in reported %} is-reported{% endif %}" id="repBtn{{ loop.index0 }}"
+                onclick="openReport({{ loop.index0 }})" title="Tell your teacher something is wrong with this question">
+                <i class="bi bi-flag{% if q.id in reported %}-fill{% endif %}" aria-hidden="true"></i> <span>{{ 'Reported' if q.id in reported else 'Report' }}</span>
+              </button>
             </div>
           </div>
 
@@ -563,6 +567,33 @@ DRAGGABLE FLOATING CAMERA WIDGET
 </div>
 {% endif %}
 
+{# ── REPORT A QUESTION ── #}
+<div id="modal-report">
+  <form class="submit-modal report-modal" role="dialog" aria-modal="true" aria-labelledby="repTitle" onsubmit="sendReport(event)">
+    <div class="sm-head">
+      <div class="sm-icon"><i class="bi bi-flag"></i></div>
+      <div class="sm-title" id="repTitle">Report question <span id="repNum"></span></div>
+      <div class="sm-sub">Your teacher sees this after the exam. Answer as best you can meanwhile.</div>
+    </div>
+    <fieldset class="rep-reasons">
+      <legend class="nx-visually-hidden">What is wrong?</legend>
+      {% for key, label in report_reasons.items() %}
+      <label class="rep-reason"><input type="radio" name="rep-reason" value="{{ key }}"> <span>{{ label }}</span></label>
+      {% endfor %}
+    </fieldset>
+    <label class="rep-note">
+      <span>Details <small>(optional)</small></span>
+      <textarea id="repNote" maxlength="500" rows="3" placeholder="e.g. Option B and D are both correct"></textarea>
+    </label>
+    <p class="rep-err" id="repErr" role="alert"></p>
+    <div class="sm-foot rep-foot">
+      <button type="button" class="btn-sm-cancel" onclick="closeReport()">Cancel</button>
+      <button type="submit" class="btn-sm-confirm"><i class="bi bi-send"></i> Send report</button>
+      <button type="button" class="rep-withdraw" id="repWithdraw" onclick="withdrawReport()" hidden>Withdraw my report</button>
+    </div>
+  </form>
+</div>
+
 {# ── SUBMIT MODAL ── #}
 <div id="modal-submit">
   <div class="submit-modal" role="dialog" aria-modal="true" aria-labelledby="smTitle">
@@ -667,7 +698,8 @@ DRAGGABLE FLOATING CAMERA WIDGET
       tabUpd: "{{ url_for('exam.api_update_tabcount', student_exam_id=student_exam.id) }}",
       logAct: "{{ url_for('exam.api_log_activity',   student_exam_id=student_exam.id) }}",
       status: "{{ url_for('exam.api_check_exam_status', student_exam_id=student_exam.id) }}",
-      submit: "{{ url_for('exam.submit_exam', student_exam_id=student_exam.id) }}"
+      submit: "{{ url_for('exam.submit_exam', student_exam_id=student_exam.id) }}",
+      report: "{{ url_for('exam.report_question') }}"
     }
   };
 
@@ -687,6 +719,9 @@ DRAGGABLE FLOATING CAMERA WIDGET
     logs: 0,
     _saveT: null, _timerT: null, _pollT: null, _frameT: null, _autoT: null,
   };
+
+  /* questions this attempt has reported: {qid: reason} */
+  S.reported = {{ (reported or {})|tojson }};
 
   /* seed marks saved on the server (question ids) */
   {{ (marked_ids or [])|tojson }}.forEach(qid => S.marked.add(qid));
@@ -1299,6 +1334,58 @@ DRAGGABLE FLOATING CAMERA WIDGET
     syncStats();
     triggerSave();
   }
+
+  /* ── Report a question ── */
+  S.repIdx = null;
+  function openReport(idx) {
+    S.repIdx = idx;
+    const qid = getQid(idx);
+    const current = S.reported[qid] || '';
+    g('repNum').textContent = String(idx + 1);
+    document.querySelectorAll('input[name="rep-reason"]').forEach(r => { r.checked = r.value === current; });
+    g('repNote').value = '';
+    g('repErr').textContent = '';
+    g('repWithdraw').hidden = !current;
+    g('modal-report').style.display = 'flex';
+    const first = document.querySelector('input[name="rep-reason"]:checked') || document.querySelector('input[name="rep-reason"]');
+    if (first) first.focus();
+  }
+  function closeReport() { g('modal-report').style.display = 'none'; S.repIdx = null; }
+
+  function renderReported(idx) {
+    const on = !!S.reported[getQid(idx)];
+    const b = g(`repBtn${idx}`);
+    if (!b) return;
+    b.classList.toggle('is-reported', on);
+    b.querySelector('i').className = on ? 'bi bi-flag-fill' : 'bi bi-flag';
+    b.querySelector('span').textContent = on ? 'Reported' : 'Report';
+  }
+
+  async function postReport(reason, note) {
+    const idx = S.repIdx, qid = getQid(idx);
+    let r = null, body = {};
+    try {
+      r = await fetch(CFG.urls.report, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ student_exam_id: CFG.seId, question_id: qid, reason, note })
+      });
+      body = await r.json().catch(() => ({}));
+    } catch (_) { r = null; }
+    if (r && r.status === 409 && body.moved) { closeReport(); movedAway(); return; }
+    if (!r || !r.ok) { g('repErr').textContent = body.error || 'Could not send. Check your connection and try again.'; return; }
+    if (reason) S.reported[qid] = reason; else delete S.reported[qid];
+    renderReported(idx);
+    closeReport();
+    toast(reason ? 'Report sent' : 'Report withdrawn', reason ? `Question ${idx + 1} has been reported to your teacher.` : `Question ${idx + 1} is no longer reported.`, 'ti');
+    addLog(`Q${idx + 1} ${reason ? 'reported' : 'report withdrawn'}`, 'lo');
+  }
+  function sendReport(ev) {
+    ev.preventDefault();
+    const picked = document.querySelector('input[name="rep-reason"]:checked');
+    if (!picked) { g('repErr').textContent = 'Choose what is wrong.'; return; }
+    postReport(picked.value, g('repNote').value.trim());
+  }
+  function withdrawReport() { postReport('', ''); }
 
   /* ── Question filter: All / Not answered / Marked ── */
   S.qfilter = 'all';

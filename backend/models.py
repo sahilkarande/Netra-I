@@ -278,8 +278,12 @@ class Question(db.Model):
     points = db.Column(db.Float, default=1.0)
     order_number = db.Column(db.Integer)
     enhanced = db.Column(db.Boolean, default=False)
+    # How it counts after a fix: 'normal', 'free' (everyone gets the points)
+    # or 'dropped' (left out of the total). See exam_service.rescore_exam.
+    scoring = db.Column(db.String(10), default='normal')
 
     answers = db.relationship('StudentAnswer', backref='question', lazy=True, cascade='all, delete-orphan')
+    reports = db.relationship('QuestionReport', backref='question', lazy=True, cascade='all, delete')
 
     def get_accuracy_rate(self):
         total = len(self.answers)
@@ -340,6 +344,7 @@ class StudentExam(db.Model):
     activity_logs = db.relationship('ActivityLog', backref='student_exam', lazy=True, cascade='all, delete-orphan')
     calibration = db.relationship('ExamCalibration', backref='student_exam', uselist=False, cascade='all, delete-orphan')
     violations = db.relationship('ExamViolation', backref='student_exam', lazy=True, cascade='all, delete-orphan')
+    question_reports = db.relationship('QuestionReport', backref='student_exam', lazy=True, cascade='all, delete-orphan')
     no_face_count = db.Column(db.Integer, default=0)
     multiple_faces_count = db.Column(db.Integer, default=0)
 
@@ -464,6 +469,45 @@ class ExamViolation(db.Model):
 
     def __repr__(self):
         return f"<ExamViolation {self.violation_type} at {self.timestamp}>"
+
+
+# ===========================
+# 🚩 QUESTION REPORT
+# A student saying "this question is wrong" during the exam
+# ===========================
+class QuestionReport(db.Model):
+    __tablename__ = 'question_report'
+    __table_args__ = (
+        db.UniqueConstraint('student_exam_id', 'question_id', name='uq_question_report_attempt_question'),
+    )
+
+    REASONS = {
+        'no_correct': 'No option is correct',
+        'many_correct': 'More than one option is correct',
+        'unclear': 'Question is unclear',
+        'typo': 'Typo or formatting problem',
+        'other': 'Something else',
+    }
+
+    id = db.Column(db.Integer, primary_key=True)
+    student_exam_id = db.Column(db.Integer, db.ForeignKey('student_exam.id'), nullable=False, index=True)
+    question_id = db.Column(db.Integer, db.ForeignKey('question.id'), nullable=False, index=True)
+    reason = db.Column(db.String(20), nullable=False)
+    note = db.Column(db.String(500))
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    # Staff follow-up: open -> resolved (fixed / accepted) or dismissed
+    status = db.Column(db.String(20), default='open', nullable=False)
+    resolved_by = db.Column(db.Integer, db.ForeignKey('users.id'))
+    resolved_at = db.Column(db.DateTime)
+
+    @property
+    def reason_label(self):
+        return self.REASONS.get(self.reason, 'Something else')
+
+    def __repr__(self):
+        return f"<QuestionReport q={self.question_id} se={self.student_exam_id} {self.reason}>"
 
 
 # ===========================

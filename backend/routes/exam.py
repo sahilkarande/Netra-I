@@ -206,6 +206,8 @@ def take_exam(exam_id):
                            questions=questions,
                            existing_answers=existing_answers,
                            marked_ids=student_exam.get_marked(),
+                           reported={r.question_id: r.reason for r in student_exam.question_reports},
+                           report_reasons=_report_reasons(),
                            option_mapping=option_mapping,
                            needs_key=False,
                            proctor_settings=exam.get_proctor_settings(),
@@ -242,6 +244,11 @@ def _apply_answers(student_exam, answers_dict):
         answer.answered_at = datetime.utcnow()
 
 
+def _report_reasons():
+    from backend.models import QuestionReport
+    return QuestionReport.REASONS
+
+
 def _apply_marked(student_exam, marked):
     """Store the questions marked for review: this paper's ids only, no repeats."""
     valid_ids = {qid for (qid,) in db.session.query(Question.id).filter_by(exam_id=student_exam.exam_id)}
@@ -254,6 +261,56 @@ def _apply_marked(student_exam, marked):
         if qid in valid_ids and qid not in keep:
             keep.append(qid)
     student_exam.marked_questions = json.dumps(keep)
+
+
+@exam_bp.route('/api/report-question', methods=['POST'])
+@login_required
+def report_question():
+    """A student flags a question as wrong or unclear. One report per question
+    per attempt; sending again updates it, and an empty reason withdraws it."""
+    from backend.models import QuestionReport
+
+    data = request.get_json(silent=True) or {}
+    student_exam = StudentExam.query.get(data.get('student_exam_id') or 0)
+    if not student_exam or student_exam.student_id != current_user.id:
+        return jsonify({"error": "Unauthorized or invalid exam session"}), 403
+    if student_exam.completed:
+        return jsonify({"error": "This exam has already been submitted."}), 409
+    if not attempt_device.is_current(student_exam):
+        return _moved_response()
+
+    try:
+        qid = int(data.get('question_id'))
+    except (TypeError, ValueError):
+        return jsonify({"error": "Unknown question"}), 400
+    if not Question.query.filter_by(id=qid, exam_id=student_exam.exam_id).first():
+        return jsonify({"error": "Unknown question"}), 400
+
+    reason = str(data.get('reason') or '').strip()
+    note = str(data.get('note') or '').strip()[:500] or None
+    report = QuestionReport.query.filter_by(student_exam_id=student_exam.id, question_id=qid).first()
+
+    if not reason:
+        if report and report.status == 'open':
+            db.session.delete(report)
+            db.session.commit()
+        return jsonify({"success": True, "reported": False})
+    if reason not in QuestionReport.REASONS:
+        return jsonify({"error": "Choose a reason"}), 400
+
+    if report is None:
+        report = QuestionReport(student_exam_id=student_exam.id, question_id=qid)
+        db.session.add(report)
+    report.reason = reason
+    report.note = note
+    report.status = 'open'
+    report.resolved_by = report.resolved_at = None
+    try:
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()             # a double click raced; the other one stored it
+    log.info('Question %s reported by attempt %s: %s', qid, student_exam.id, reason)
+    return jsonify({"success": True, "reported": True})
 
 
 @exam_bp.route('/api/save-answer', methods=['POST'])

@@ -30,7 +30,7 @@ body.nx-exam { background: var(--bg-canvas); }
 .question-slide.active { display: block; }
 
 /* ── Shared overlay + dialog ─────────────────────────────── */
-#modal-instr, #modal-submit, #fs-overlay, #moved-overlay, #sc-rec-blocker {
+#modal-instr, #modal-submit, #modal-report, #fs-overlay, #moved-overlay, #sc-rec-blocker {
   position: fixed;
   inset: 0;
   display: none;            /* the script sets display:flex to open */
@@ -42,7 +42,7 @@ body.nx-exam { background: var(--bg-canvas); }
   -webkit-backdrop-filter: blur(3px);
 }
 #modal-instr { z-index: 9990; }
-#modal-submit { z-index: 10000; }
+#modal-submit, #modal-report { z-index: 10000; }
 #fs-overlay { z-index: 20000; flex-direction: column; gap: var(--space-3); text-align: center; background: var(--bg-canvas); }
 #sc-rec-blocker { z-index: 99999; background: var(--bg-canvas); }
 #moved-overlay { z-index: 100000; flex-direction: column; gap: var(--space-3); text-align: center; background: var(--bg-canvas); }
@@ -136,6 +136,22 @@ body.nx-exam { background: var(--bg-canvas); }
 .calc-keys .ck-ctl { color: var(--danger); }
 .calc-keys .ck-eq { background: var(--accent); border-color: var(--accent); color: var(--text-on-accent); }
 .calc-keys .ck-eq:hover { background: var(--accent-hover); }
+
+/* ── Report a question ─────────────────────────────────────── */
+.btn-report.is-reported { background: var(--danger-subtle); border-color: var(--danger); color: var(--danger); }
+.report-modal { width: min(460px, 100%); }
+.rep-reasons { display: grid; gap: 4px; margin: 0; padding: 0 var(--space-6); border: 0; }
+.rep-reason { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); font-size: var(--text-sm); cursor: pointer; }
+.rep-reason:has(input:checked) { border-color: var(--accent); background: var(--accent-subtle); }
+.rep-reason input { accent-color: var(--accent); }
+.rep-note { display: grid; gap: 4px; padding: var(--space-3) var(--space-6) 0; font-size: var(--text-xs); color: var(--text-subtle); }
+.rep-note small { font-size: inherit; }
+.rep-note textarea { width: 100%; resize: vertical; padding: var(--space-2) var(--space-3); border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--bg-surface); color: var(--text); font: var(--text-sm)/1.5 var(--font-body); }
+.rep-note textarea:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.rep-err { min-height: 1em; margin: var(--space-2) var(--space-6) 0; font-size: var(--text-xs); color: var(--danger); }
+.rep-foot { padding-top: var(--space-3); }
+.rep-withdraw { grid-column: 1 / -1; justify-self: center; border: 0; background: none; color: var(--text-muted); font-size: var(--text-xs); text-decoration: underline; cursor: pointer; }
+.rep-withdraw[hidden] { display: none; }
 
 /* ── Submit dialog ───────────────────────────────────────── */
 .submit-modal { width: min(440px, 100%); }
@@ -466,7 +482,7 @@ body.nx-exam { background: var(--bg-canvas); }
 .qh-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; margin-bottom: var(--space-3); }
 .q-label-tag { font: 500 var(--text-2xs)/1 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-subtle); }
 .q-pos-txt { font-size: var(--text-sm); color: var(--text-muted); font-variant-numeric: tabular-nums; }
-.qa-btns { display: flex; gap: var(--space-2); }
+.qa-btns { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); }
 .btn-mark {
   display: inline-flex; align-items: center; gap: 6px;
   height: 30px; padding: 0 var(--space-3);

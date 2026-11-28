@@ -7,8 +7,15 @@ from backend.models import StudentExam, Question, StudentAnswer
 
 log = logging.getLogger(__name__)
 
-def calculate_student_score(student_exam_id):
-    """Calculate and update the score for a completed student exam"""
+def calculate_student_score(student_exam_id, finalize=True):
+    """Mark an attempt and store its score.
+
+    finalize=True (submitting) also closes the attempt. finalize=False only
+    re-marks it, keeping its status, e.g. after a question is fixed.
+
+    Question.scoring: 'free' gives everyone the points, 'dropped' leaves the
+    question out of both the score and the total.
+    """
     try:
         student_exam = StudentExam.query.get(student_exam_id)
         if not student_exam:
@@ -33,10 +40,26 @@ def calculate_student_score(student_exam_id):
         
         for question in questions:
             points = question.points or 1.0
-            total_points += points
-            
+            scoring = question.scoring or 'normal'
             student_answer = answer_dict.get(question.id)
-            
+
+            if scoring == 'dropped':
+                if student_answer:
+                    student_answer.is_correct = False
+                    student_answer.points_earned = 0
+                continue
+            total_points += points
+
+            if scoring == 'free':
+                if not student_answer:
+                    student_answer = StudentAnswer(student_exam_id=student_exam_id,
+                                                   question_id=question.id, selected_answer="0")
+                    db.session.add(student_answer)
+                student_answer.is_correct = True
+                student_answer.points_earned = points
+                earned_points += points
+                continue
+
             if student_answer and student_answer.selected_answer:
                 is_correct = (student_answer.selected_answer.upper() == question.correct_answer.upper())
                 
@@ -66,10 +89,11 @@ def calculate_student_score(student_exam_id):
         student_exam.total_points = round(total_points, 2)
         student_exam.percentage = round(percentage, 2)
         student_exam.passed = passed
-        student_exam.status = 'submitted'
-        student_exam.completed = True
-        
-        if student_exam.started_at and student_exam.submitted_at:
+        if finalize:
+            student_exam.status = 'submitted'
+            student_exam.completed = True
+
+        if finalize and student_exam.started_at and student_exam.submitted_at:
             time_taken = (student_exam.submitted_at - student_exam.started_at).total_seconds() / 60
             student_exam.time_taken_minutes = int(time_taken)
         
@@ -86,6 +110,23 @@ def calculate_student_score(student_exam_id):
         log.exception('Score calculation failed')
         db.session.rollback()
         return None
+
+FINISHED_STATES = ('submitted', 'completed', 'force_ended')
+
+
+def rescore_exam(exam_id):
+    """Re-mark every finished attempt of an exam (after a question fix).
+    Statuses and times are kept. Returns how many attempts were re-marked."""
+    attempts = StudentExam.query.filter(
+        StudentExam.exam_id == exam_id,
+        db.or_(StudentExam.completed == True, StudentExam.status.in_(FINISHED_STATES)),  # noqa: E712
+    ).all()
+    for se in attempts:
+        calculate_student_score(se.id, finalize=False)
+    if attempts:
+        log.info('Re-marked %d attempt(s) of exam %s', len(attempts), exam_id)
+    return len(attempts)
+
 
 def assign_shuffle(student_exam):
     """Create a persistent shuffled question & option order for a new StudentExam."""

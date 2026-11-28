@@ -31,6 +31,17 @@
 </a>
 {% endif %}
 
+{% if open_reports %}
+<a class="nx-attention__item nx-tone-danger nx-enter" href="#reports-title">
+  <span class="nx-attention__icon"><i class="bi bi-flag" aria-hidden="true"></i></span>
+  <span class="nx-attention__text">
+    <span class="nx-attention__title">{{ open_reports }} question report{{ 's' if open_reports != 1 }} from students</span>
+    <span class="nx-attention__detail">Fix the answer key, give everyone the mark, drop the question or dismiss{{ ' before publishing' if not exam.results_published }}. Every attempt is re-marked for you.</span>
+  </span>
+  <span class="nx-attention__go">Review<i class="bi bi-arrow-down" aria-hidden="true"></i></span>
+</a>
+{% endif %}
+
 <section class="nx-grid-stats" aria-label="Summary">
   {{ ui.stat('Submitted', finished_count ~ ' / ' ~ total_attempts, icon='people', note=(total_attempts - finished_count) ~ ' not finished', i=1) }}
   {{ ui.stat('Average score', '%.0f'|format(avg_score), unit='%', icon='bar-chart', meter=avg_score if scored_count else None,
@@ -136,6 +147,70 @@
       {% endif %}
     </section>
 
+    {# ── Reported questions ────────────────────────────────── #}
+    {% if reported %}
+    <section class="nx-panel nx-enter" style="--i: 6" aria-labelledby="reports-title">
+      <div class="nx-panel__head">
+        <div>
+          <h2 class="nx-panel__title" id="reports-title">Reported questions</h2>
+          <span class="nx-panel__sub">What students said was wrong. Any change re-marks every submitted attempt.</span>
+        </div>
+      </div>
+      <ul class="nx-reports">
+        {% for r in reported %}
+        {% set q = r.stat.question %}
+        {% set scoring = q.scoring or 'normal' %}
+        <li class="nx-report{% if not r.open %} is-closed{% endif %}">
+          <div class="nx-report__head">
+            <span class="nx-review__num nx-num">Q{{ '%02d'|format(r.stat.number) }}</span>
+            <span class="nx-report__counts">
+              {% if r.open %}{{ ui.badge(r.open ~ ' open', 'danger') }}{% else %}{{ ui.badge('Handled', 'neutral') }}{% endif %}
+              {% if scoring == 'free' %}{{ ui.badge('Everyone gets the mark', 'success') }}{% elif scoring == 'dropped' %}{{ ui.badge('Dropped', 'warning') }}{% endif %}
+              {% if r.stat.accuracy is not none %}<span class="nx-help nx-num">{{ '%.0f'|format(r.stat.accuracy) }}% correct</span>{% endif %}
+            </span>
+          </div>
+          <div class="nx-report__text nx-prose">{{ q.question_text|qtext }}</div>
+          <ol class="nx-report__options">
+            {% for key in ['A', 'B', 'C', 'D'] %}{% set text = q['option_' ~ key|lower] %}{% if text %}
+            <li class="{{ 'is-key' if key == q.correct_answer }}"><b>{{ key }}</b> {{ text }}{% if key == q.correct_answer %} <span class="nx-visually-hidden">(correct answer)</span><i class="bi bi-check2" aria-hidden="true"></i>{% endif %}</li>
+            {% endif %}{% endfor %}
+          </ol>
+          <div class="nx-report__why">
+            {% for label, n in r.reasons %}<span class="nx-chip">{{ label }}{% if n > 1 %} <b class="nx-num">×{{ n }}</b>{% endif %}</span>{% endfor %}
+          </div>
+          {% if r.notes %}
+          <ul class="nx-report__notes">
+            {% for note in r.notes[:5] %}<li>“{{ note }}”</li>{% endfor %}
+            {% if r.notes|length > 5 %}<li class="nx-help">and {{ r.notes|length - 5 }} more</li>{% endif %}
+          </ul>
+          {% endif %}
+          <div class="nx-report__actions">
+            <form method="POST" action="{{ url_for('faculty.fix_question', exam_id=exam.id, question_id=q.id) }}" class="nx-inline-form nx-report__key">
+              <input type="hidden" name="action" value="answer">
+              <label class="nx-visually-hidden" for="key{{ q.id }}">Correct answer</label>
+              <select class="nx-input nx-input--sm" name="key" id="key{{ q.id }}">
+                {% for key in ['A', 'B', 'C', 'D'] %}{% if q['option_' ~ key|lower] %}<option value="{{ key }}"{% if key == q.correct_answer %} selected{% endif %}>{{ key }}</option>{% endif %}{% endfor %}
+              </select>
+              <button type="submit" class="nx-btn nx-btn--secondary nx-btn--sm" data-nx-confirm="Change the key and re-mark?">Set answer</button>
+            </form>
+            {% for action, label, confirm in [('free', 'Give everyone the mark', 'Give everyone the mark?'),
+                                              ('drop', 'Drop question', 'Drop it from the score?'),
+                                              ('restore', 'Count normally', 'Count it normally again?'),
+                                              ('dismiss', 'Dismiss', 'Dismiss these reports?')] %}
+            {% if not (action == 'restore' and scoring == 'normal') and not (action == 'free' and scoring == 'free') and not (action == 'drop' and scoring == 'dropped') and not (action == 'dismiss' and not r.open) %}
+            <form method="POST" action="{{ url_for('faculty.fix_question', exam_id=exam.id, question_id=q.id) }}" class="nx-inline-form">
+              <input type="hidden" name="action" value="{{ action }}">
+              <button type="submit" class="nx-btn nx-btn--ghost nx-btn--sm" data-nx-confirm="{{ confirm }}">{{ label }}</button>
+            </form>
+            {% endif %}
+            {% endfor %}
+          </div>
+        </li>
+        {% endfor %}
+      </ul>
+    </section>
+    {% endif %}
+
     {# ── Questions ─────────────────────────────────────────── #}
     <section class="nx-panel nx-enter" style="--i: 6" aria-labelledby="qstats-title">
       <div class="nx-panel__head">
@@ -155,7 +230,7 @@
             <span class="nx-trend__fill nx-trend__fill--{{ 'pass' if q.accuracy >= 60 else ('warn' if q.accuracy >= 35 else 'fail') }}" style="--w: {{ q.accuracy }}%"></span>
           </span>
           <span class="nx-qstats__value nx-num">{{ '%.0f'|format(q.accuracy) }}%</span>
-          <span class="nx-qstats__meta nx-num">{{ q.correct }}/{{ scored_count }}{% if q.skipped %} · {{ q.skipped }} skipped{% endif %}</span>
+          <span class="nx-qstats__meta nx-num">{{ q.correct }}/{{ scored_count }}{% if q.skipped %} · {{ q.skipped }} skipped{% endif %}{% if q.question.scoring == 'free' %} · everyone gets the mark{% elif q.question.scoring == 'dropped' %} · dropped{% endif %}</span>
           {% else %}
           <span class="nx-table__muted nx-qstats__value">—</span>
           {% endif %}

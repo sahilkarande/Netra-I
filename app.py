@@ -51,6 +51,9 @@ LATE_COLUMNS = {
         'device_switches': 'INTEGER DEFAULT 0',
         'marked_questions': 'TEXT',
     },
+    'question': {
+        'scoring': "VARCHAR(10) DEFAULT 'normal'",
+    },
     'users': {
         'password_changed': 'BOOLEAN DEFAULT 0',
         'password_changed_at': 'DATETIME',

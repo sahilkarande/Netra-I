@@ -1111,3 +1111,23 @@ th[aria-sort="descending"] > .nx-sort:not(.nx-sort--mini)::after { content: " �
 .nx-text-warning.nx-panel__sub, .nx-panel__sub.nx-text-warning { color: var(--warning); }
 .nx-panel__sub.nx-text-danger { color: var(--danger); }
 .nx-alert code { font-family: var(--font-mono); font-size: 0.92em; }
+
+/* ── Reported questions (analytics) ──────────────────────────── */
+.nx-reports { list-style: none; margin: 0; padding: 0; display: grid; }
+.nx-report { display: grid; gap: var(--space-2); padding: var(--space-4) 0; border-top: 1px solid var(--border); }
+.nx-report:first-child { border-top: 0; padding-top: 0; }
+.nx-report.is-closed { opacity: 0.75; }
+.nx-report__head { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.nx-report__counts { display: inline-flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.nx-report__text { font-size: var(--text-sm); }
+.nx-report__options { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; font-size: var(--text-sm); color: var(--text-muted); }
+.nx-report__options li { display: flex; gap: var(--space-2); align-items: baseline; padding: 2px var(--space-2); border-radius: var(--radius-sm); }
+.nx-report__options li.is-key { background: var(--success-subtle); color: var(--text); }
+.nx-report__options li.is-key i { color: var(--success); }
+.nx-report__options b { font-family: var(--font-mono); font-weight: 600; }
+.nx-report__why { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+.nx-report__why .nx-chip { display: inline-flex; align-items: center; gap: 4px; cursor: default; }
+.nx-report__notes { margin: 0; padding-left: var(--space-4); display: grid; gap: 2px; font-size: var(--text-sm); color: var(--text-muted); }
+.nx-report__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.nx-report__key { gap: var(--space-1); align-items: center; }
+.nx-input--sm { height: 30px; width: auto; padding: 0 var(--space-2); font-size: var(--text-sm); }

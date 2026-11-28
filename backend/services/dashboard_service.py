@@ -13,7 +13,7 @@ from flask import url_for
 from sqlalchemy import func
 
 from backend.database import db
-from backend.models import Question, StudentExam
+from backend.models import Question, QuestionReport, StudentExam
 from backend.services import integrity
 
 SCORE_BANDS = [(0, 20), (21, 40), (41, 60), (61, 80), (81, 100)]
@@ -43,7 +43,7 @@ def exam_status(exam, in_progress: int, now: datetime = None) -> str:
 
 def _per_exam_counts(exam_ids: List[int]) -> Dict[int, dict]:
     counts = {eid: {'attempts': 0, 'in_progress': 0, 'submitted': 0, 'avg': None,
-                    'flagged': 0, 'questions': 0} for eid in exam_ids}
+                    'flagged': 0, 'questions': 0, 'reports': 0} for eid in exam_ids}
     if not exam_ids:
         return counts
 
@@ -77,6 +77,13 @@ def _per_exam_counts(exam_ids: List[int]) -> Dict[int, dict]:
     for exam_id, n in (db.session.query(Question.exam_id, func.count(Question.id))
                        .filter(Question.exam_id.in_(exam_ids)).group_by(Question.exam_id)):
         counts[exam_id]['questions'] = n
+
+    # Open question reports from students
+    for exam_id, n in (db.session.query(Question.exam_id, func.count(QuestionReport.id))
+                       .join(QuestionReport, QuestionReport.question_id == Question.id)
+                       .filter(Question.exam_id.in_(exam_ids), QuestionReport.status == 'open')
+                       .group_by(Question.exam_id)):
+        counts[exam_id]['reports'] = n
     return counts
 
 
@@ -122,6 +129,17 @@ def attention_items(rows: List[dict], limit: int = 3) -> List[dict]:
             'title': f"{_plural(total, 'attempt')} flagged for review",
             'detail': ', '.join(f"{r['exam'].title} ({r['flagged']})" for r in flagged),
             'href': url_for('faculty.exam_analytics', exam_id=flagged[0]['exam'].id),
+            'action': 'Review',
+        })
+
+    reported = sorted((r for r in rows if r.get('reports')), key=lambda r: -r['reports'])
+    if reported:
+        total = sum(r['reports'] for r in reported)
+        items.append({
+            'tone': 'danger', 'icon': 'flag',
+            'title': f"{_plural(total, 'question report')} from students",
+            'detail': ', '.join(f"{r['exam'].title} ({r['reports']})" for r in reported),
+            'href': url_for('faculty.exam_analytics', exam_id=reported[0]['exam'].id) + '#reports-title',
             'action': 'Review',
         })
 
