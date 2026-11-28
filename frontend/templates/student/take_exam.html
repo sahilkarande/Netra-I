@@ -671,6 +671,29 @@ DRAGGABLE FLOATING CAMERA WIDGET
   </div>
 </div>
 
+{# ── PAUSED BY STAFF (live console) ── #}
+<div id="paused-overlay" role="alertdialog" aria-modal="true" aria-labelledby="pausedTitle" aria-describedby="pausedSub">
+  <div class="fso-icon"><i class="bi bi-pause-circle" aria-hidden="true"></i></div>
+  <div class="fso-title" id="pausedTitle">Your exam is paused</div>
+  <div class="fso-sub" id="pausedSub">Your invigilator paused it. The clock has stopped and your answers are saved. Stay where you are; it carries on when they resume it.</div>
+  <div class="fso-reason" id="pausedReason" hidden></div>
+</div>
+
+{# ── MESSAGE FROM STAFF ── #}
+<div id="modal-message">
+  <div class="submit-modal" role="alertdialog" aria-modal="true" aria-labelledby="msgTitle" aria-describedby="msgText">
+    <div class="sm-head">
+      <div class="sm-icon"><i class="bi bi-chat-left-text"></i></div>
+      <div class="sm-title" id="msgTitle">Message from your invigilator</div>
+      <div class="sm-sub" id="msgMeta"></div>
+    </div>
+    <p class="msg-text" id="msgText"></p>
+    <div class="sm-foot msg-foot">
+      <button type="button" class="btn-sm-confirm" id="msgOk" onclick="closeMessage()">OK</button>
+    </div>
+  </div>
+</div>
+
 {# ── MOVED TO ANOTHER DEVICE ── #}
 <div id="moved-overlay" role="alertdialog" aria-modal="true" aria-labelledby="movedTitle" aria-describedby="movedSub">
   <div class="fso-icon"><i class="bi bi-display" aria-hidden="true"></i></div>
@@ -750,7 +773,12 @@ DRAGGABLE FLOATING CAMERA WIDGET
       status: "{{ url_for('exam.api_check_exam_status', student_exam_id=student_exam.id) }}",
       submit: "{{ url_for('exam.submit_exam', student_exam_id=student_exam.id) }}",
       report: "{{ url_for('exam.report_question') }}"
-    }
+    },
+    /* newest staff message when the page loaded; used only if this browser
+       cannot remember which messages it already showed */
+    lastMessageId: {{ last_message_id|default(0) }},
+    paused: {{ 'true' if student_exam.paused_at else 'false' }},
+    pauseReason: {{ (student_exam.pause_reason or '')|tojson }}
   };
 
   /* ══════════════════════════════════
@@ -910,6 +938,52 @@ DRAGGABLE FLOATING CAMERA WIDGET
   }
 
   /* ══════════════════════════════════
+     LIVE CONSOLE: pause and messages from staff
+  ══════════════════════════════════ */
+  S.paused = false;
+  const MSG_KEY = `netra:msgseen:${CFG.seId}`;
+  /* Messages already shown on this device are not shown again after a
+     refresh; ones sent while this page was offline still are. */
+  try { S.lastMsg = parseInt(localStorage.getItem(MSG_KEY) || '0', 10) || 0; }
+  catch (_) { S.lastMsg = CFG.lastMessageId || 0; }
+  S.msgQueue = [];
+
+  function setPaused(on, reason) {
+    if (S.done) return;
+    S.paused = !!on;
+    const o = g('paused-overlay');
+    o.style.display = on ? 'flex' : 'none';
+    const r = g('pausedReason');
+    r.hidden = !reason;
+    r.textContent = reason ? `Reason: ${reason}` : '';
+    addLog(on ? 'Exam paused by invigilator' : 'Exam resumed', on ? 'lw' : 'lo');
+    if (!on) {
+      toast('Resumed', 'Your exam is running again.', 'ti');
+      if (S.unsaved || Object.keys(S.answers).length) triggerSave();
+      pollStatus();
+    }
+  }
+
+  function showMessage(m) {
+    if (!m || !m.id || m.id <= S.lastMsg) return;
+    S.lastMsg = m.id;
+    try { localStorage.setItem(MSG_KEY, String(m.id)); } catch (_) { }
+    S.msgQueue.push(m);
+    if (S.msgQueue.length === 1) renderMessage();
+  }
+  function renderMessage() {
+    const m = S.msgQueue[0];
+    if (!m) { g('modal-message').style.display = 'none'; return; }
+    g('msgText').textContent = m.text;
+    const at = m.at ? new Date(m.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+    g('msgMeta').textContent = [m.from, at].filter(Boolean).join(' · ');
+    g('modal-message').style.display = 'flex';
+    g('msgOk').focus();
+    addLog(`Message: ${m.text}`, 'lw');
+  }
+  function closeMessage() { S.msgQueue.shift(); renderMessage(); }
+
+  /* ══════════════════════════════════
      WRITTEN ANSWERS
      Typed text is the answer; an empty box means not answered.
   ══════════════════════════════════ */
@@ -1051,6 +1125,15 @@ DRAGGABLE FLOATING CAMERA WIDGET
     });
 
     /* ── EXAM REACTIVATED ── */
+    /* ── LIVE CONSOLE: pause, resume, messages ── */
+    S.socket.on('attempt_paused', d => { if (d.student_exam_id == CFG.seId) setPaused(true, d.reason); });
+    S.socket.on('attempt_resumed', d => {
+      if (d.student_exam_id != CFG.seId) return;
+      setPaused(false);
+      if (typeof d.remaining_seconds === 'number') { S.secs = d.remaining_seconds; renderTimer(); }
+    });
+    S.socket.on('staff_message', d => showMessage(d));
+
     /* ── TIME EXTENDED: re-read the remaining time from the server ── */
     S.socket.on('time_extended', d => { pollStatus(); });
 
@@ -1310,6 +1393,7 @@ DRAGGABLE FLOATING CAMERA WIDGET
 
     buildAllOptions();
     buildWritten();
+    if (CFG.paused) setPaused(true, CFG.pauseReason);
     document.querySelectorAll('.question-slide').forEach((_, i) => renderMark(i));
     showQ(0);
     startTimer();
@@ -1572,6 +1656,7 @@ DRAGGABLE FLOATING CAMERA WIDGET
   function startTimer() {
     renderTimer();
     S._timerT = setInterval(() => {
+      if (S.paused) return;            /* the server's clock is stopped too */
       S.secs--;
       renderTimer();
       if (S.secs <= 0) { clearInterval(S._timerT); autoSubmit('Time expired'); }
@@ -1622,6 +1707,13 @@ DRAGGABLE FLOATING CAMERA WIDGET
     let body = {};
     try { body = r ? await r.json() : {}; } catch (_) { }
     if (r && r.status === 409 && body.moved) { movedAway(); return; }
+    if (r && r.status === 409 && body.paused) {
+      /* kept in the journal; sent again on resume */
+      S.unsaved = true;
+      setPaused(true, body.reason);
+      setAS('', 'Paused — answers kept on this device');
+      return;
+    }
     if (r && r.status === 409 && !body.retry) {
       setAS('', 'Exam closed — submitting');
       pollStatus();
@@ -1642,8 +1734,10 @@ DRAGGABLE FLOATING CAMERA WIDGET
   async function pollStatus() {
     if (S.done) return;
     try {
-      const d = await (await fetch(CFG.urls.status)).json();
+      const d = await (await fetch(`${CFG.urls.status}?after=${S.lastMsg}`)).json();
       if (d.moved) { movedAway(); return; }
+      if (typeof d.paused === 'boolean' && d.paused !== !!S.paused) setPaused(d.paused, d.pause_reason);
+      (d.messages || []).forEach(showMessage);
       if (d.force_ended || d.exam_status === 'ended') { addLog('Exam force-ended by instructor', 'le'); autoSubmit('Exam ended by instructor'); return; }
       /* The server's clock is authoritative: picks up time extensions and
          corrects drift in this browser's countdown */
@@ -1892,6 +1986,7 @@ DRAGGABLE FLOATING CAMERA WIDGET
   }
 
   async function handleTabSwitch(reason) {
+    if (S.paused) return;              /* students may move while paused */
     S.tabs++;
     const max = CFG.maxTabs;
 

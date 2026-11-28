@@ -162,6 +162,8 @@ def cleanup_proctor_instance(student_exam_id: int):
             del PROCTOR_INSTANCES[student_exam_id]
     _heartbeat_registry.pop(student_exam_id, None)
     _last_frame_processed.pop(student_exam_id, None)
+    from backend.services.live_console import drop_thumb
+    drop_thumb(student_exam_id)
 
 
 def log_proctor_event(student_exam_id: int, event_type: str, severity: str,

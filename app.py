@@ -50,6 +50,10 @@ LATE_COLUMNS = {
         'device_token': 'VARCHAR(64)',
         'device_switches': 'INTEGER DEFAULT 0',
         'marked_questions': 'TEXT',
+        'extra_seconds': 'INTEGER DEFAULT 0',
+        'paused_at': 'DATETIME',
+        'paused_seconds': 'INTEGER DEFAULT 0',
+        'pause_reason': 'VARCHAR(200)',
     },
     'question': {
         'scoring': "VARCHAR(10) DEFAULT 'normal'",

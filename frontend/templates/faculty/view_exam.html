@@ -38,6 +38,7 @@
     </p>
   </div>
   <div class="nx-page-header__actions">
+    {{ ui.button('Live console', href=url_for('faculty.live_console_page', exam_id=exam.id), variant=('primary' if status == 'live' else 'secondary'), icon='broadcast') }}
     {{ ui.button('Add questions', href=url_for('faculty.upload_questions', exam_id=exam.id), icon='plus-lg') }}
     {{ ui.button('Analytics', href=url_for('faculty.exam_analytics', exam_id=exam.id), variant='primary', icon='graph-up') }}
   </div>

@@ -12,7 +12,7 @@ from backend.database import db
 from backend.models import Exam, Question, StudentExam, StudentAnswer, ActivityLog, ExamViolation, ExamCalibration
 from backend.socket_io import socketio
 from backend.services import face_service
-from backend.services import attempt_device
+from backend.services import attempt_device, live_console
 from backend.services.proctor_service import (
     get_proctor_instance, detect_faces, decode_base64_image,
     log_proctor_event, _heartbeat_registry, _last_frame_processed,
@@ -76,10 +76,11 @@ def _moved_response():
 
 
 def _time_up(student_exam, exam, grace_sec=0):
-    if not student_exam.started_at or not exam.duration_minutes:
+    from backend.services.exam_service import attempt_deadline
+    deadline = attempt_deadline(student_exam)
+    if deadline is None:
         return False
-    deadline = student_exam.started_at + timedelta(minutes=exam.duration_minutes, seconds=grace_sec)
-    return datetime.utcnow() > deadline
+    return datetime.utcnow() > deadline + timedelta(seconds=grace_sec)
 
 
 @exam_bp.route("/start-exam/<int:exam_id>", methods=["POST", "GET"])
@@ -204,8 +205,8 @@ def take_exam(exam_id):
                         for ans in student_exam.answers}
 
     # Calculate remaining time in minutes
-    elapsed_time = (datetime.utcnow() - student_exam.started_at).total_seconds() / 60.0
-    time_remaining = max(0.0, float(exam.duration_minutes) - elapsed_time)
+    left = remaining_seconds(student_exam)
+    time_remaining = (left / 60.0) if left is not None else float(exam.duration_minutes or 0)
 
     return render_template('student/take_exam.html',
                            exam=exam,
@@ -213,6 +214,9 @@ def take_exam(exam_id):
                            questions=questions,
                            existing_answers=existing_answers,
                            marked_ids=student_exam.get_marked(),
+                           last_message_id=(db.session.query(db.func.max(ActivityLog.id))
+                                            .filter_by(student_exam_id=student_exam.id,
+                                                       activity_type=live_console.MESSAGE_TYPE).scalar() or 0),
                            sections=sections,
                            reported={r.question_id: r.reason for r in student_exam.question_reports},
                            report_reasons=_report_reasons(),
@@ -366,6 +370,9 @@ def save_answer():
     attempt_device.touch(student_exam)
 
     exam = student_exam.exam
+    if student_exam.paused_at is not None:
+        return jsonify({"error": "Your exam is paused by the invigilator.", "paused": True,
+                        "reason": student_exam.pause_reason}), 409
     if _time_up(student_exam, exam, grace_sec=ANSWER_GRACE_SEC):
         return jsonify({"error": "Time is up for this exam."}), 409
 
@@ -514,8 +521,9 @@ def api_check_exam_status(student_exam_id):
     # (or by the overdue sweep)
     force_ended = bool(exam.force_ended) or bool(student_exam.completed)
 
-    if student_exam.started_at and exam.duration_minutes:
-        end_time = student_exam.started_at + timedelta(minutes=exam.duration_minutes)
+    from backend.services.exam_service import attempt_deadline
+    end_time = attempt_deadline(student_exam)
+    if end_time is not None:
         updated_end_time = end_time.isoformat()
     else:
         updated_end_time = exam.end_time.isoformat() if exam.end_time else None
@@ -526,7 +534,11 @@ def api_check_exam_status(student_exam_id):
         # The client resyncs its countdown to this, so time extensions and
         # clock drift are corrected without a page reload
         "remaining_seconds": remaining_seconds(student_exam),
-        "exam_status": exam.status or 'active'
+        "exam_status": exam.status or 'active',
+        # Live console: pause state and staff messages the socket may have missed
+        "paused": student_exam.paused_at is not None,
+        "pause_reason": student_exam.pause_reason,
+        "messages": live_console.messages_since(student_exam.id, request.args.get('after', type=int)),
     })
 
 
@@ -642,6 +654,10 @@ def handle_frame_binary(data):
         nparr = np.frombuffer(frame_buffer, np.uint8)
         frame = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
         if frame is None: return
+
+        live_console.maybe_store_thumb(student_exam_id, frame)
+        if student_exam.paused_at is not None:
+            return                       # paused by staff: no flags while the clock is stopped
 
         exam = Exam.query.get(student_exam.exam_id)
         proctor_state, vision = get_proctor_instance(student_exam_id, exam)

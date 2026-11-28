@@ -1896,6 +1896,7 @@ def faculty_force_end_exam(exam_id):
     from backend.services.proctor_service import cleanup_proctor_instance
 
     for se in active_exams:
+        se.paused_at = None
         se.status = 'submitted'
         se.submitted_at = datetime.utcnow()
         calculate_student_score(se.id)
@@ -1924,17 +1925,7 @@ def faculty_force_end_student(exam_id, student_exam_id):
     if se.exam_id != exam.id or not _faculty_can_access_exam(exam):
         return jsonify({"success": False, "error": "Unauthorized"}), 403
 
-    if not se.completed:
-        se.status = 'submitted'
-        se.submitted_at = datetime.utcnow()
-        from backend.services.exam_service import calculate_student_score
-        from backend.services.proctor_service import cleanup_proctor_instance
-        calculate_student_score(se.id)
-        cleanup_proctor_instance(se.id)
-        db.session.commit()
-
-        from backend.routes.exam import attempt_room
-        socketio.emit('student_force_ended', {'student_exam_id': se.id}, to=attempt_room(se.id))
+    _end_attempt(se)
     return redirect(url_for('faculty.view_exam', exam_id=exam_id))
 @faculty_bp.route('/faculty/exam/<int:exam_id>/generate_key', methods=['POST'])
 @login_required
@@ -2026,6 +2017,138 @@ def faculty_extend_exam_time(exam_id):
         flash(f'Exam duration extended by {minutes} minutes.', 'success')
         
     return redirect(url_for('faculty.view_exam', exam_id=exam_id))
+
+
+# ═══════════════════════════════════════════════════════════════════════
+# Live console (services/live_console.py)
+# ═══════════════════════════════════════════════════════════════════════
+
+@faculty_bp.route('/faculty/exam/<int:exam_id>/live')
+@login_required
+@staff_required
+def live_console_page(exam_id):
+    exam = Exam.query.get_or_404(exam_id)
+    if not _faculty_can_access_exam(exam):
+        return redirect(url_for('faculty.faculty_dashboard'))
+    from backend.services import live_console
+    return render_template('faculty/live.html', exam=exam,
+                           thumb_seconds=int(live_console.LIVE_THUMB_SECONDS))
+
+
+@faculty_bp.route('/api/faculty/exam/<int:exam_id>/live')
+@login_required
+@staff_required
+def live_console_data(exam_id):
+    exam = Exam.query.get_or_404(exam_id)
+    if not _faculty_can_access_exam(exam):
+        return jsonify({"success": False, "error": "Not found"}), 404
+    from backend.services import live_console
+    finalize_overdue_attempts(exam_ids=[exam.id])
+    data = live_console.live_rows(exam)
+    data.update(success=True, exam_closed=bool(exam.force_ended or not exam.is_active))
+    resp = jsonify(data)
+    resp.headers['Cache-Control'] = 'no-store'
+    return resp
+
+
+@faculty_bp.route('/faculty/attempt/<int:student_exam_id>/snapshot.jpg')
+@login_required
+@staff_required
+def live_snapshot(student_exam_id):
+    """The newest in-memory thumbnail of a student's camera. Never stored."""
+    se = _staff_attempt_or_none(student_exam_id)
+    if not se:
+        abort(404)
+    from backend.services import live_console
+    thumb = live_console.get_thumb(se.id)
+    if not thumb:
+        abort(404)
+    resp = current_app.response_class(thumb[1], mimetype='image/jpeg')
+    resp.headers['Cache-Control'] = 'no-store, private'
+    return resp
+
+
+@faculty_bp.route('/api/faculty/attempt/<int:student_exam_id>/action', methods=['POST'])
+@login_required
+@staff_required
+def live_attempt_action(student_exam_id):
+    """One student: message, pause, resume, time (+minutes), end."""
+    se = _staff_attempt_or_none(student_exam_id)
+    if not se:
+        return jsonify({"success": False, "error": "Not found"}), 404
+    from backend.services import live_console
+    data = request.get_json(silent=True) or {}
+    action = (data.get('action') or '').strip()
+
+    if action == 'message':
+        ok = live_console.send_message(se, current_user, data.get('text')) is not None
+        err = 'Write a message first.' if not (data.get('text') or '').strip() else 'This attempt is not running.'
+    elif action == 'pause':
+        ok, err = live_console.pause(se, current_user, data.get('reason')), 'Already paused or not running.'
+    elif action == 'resume':
+        ok, err = live_console.resume(se, current_user), 'Not paused.'
+    elif action == 'time':
+        try:
+            minutes = float(data.get('minutes') or 0)
+        except (TypeError, ValueError):
+            minutes = 0
+        ok, err = live_console.add_time(se, current_user, minutes), 'Give between 1 and 600 minutes.'
+    elif action == 'end':
+        ok, err = _end_attempt(se), 'Already finished.'
+    else:
+        return jsonify({"success": False, "error": "Unknown action."}), 400
+
+    if not ok:
+        return jsonify({"success": False, "error": err}), 409
+    current_app.logger.info('Live console: %s on attempt %s by %s', action, se.id, current_user.username)
+    return jsonify({"success": True})
+
+
+@faculty_bp.route('/api/faculty/exam/<int:exam_id>/broadcast', methods=['POST'])
+@login_required
+@staff_required
+def live_broadcast(exam_id):
+    """Everyone writing this exam: message, pause, resume."""
+    exam = Exam.query.get_or_404(exam_id)
+    if not _faculty_can_access_exam(exam):
+        return jsonify({"success": False, "error": "Not found"}), 404
+    from backend.services import live_console
+    data = request.get_json(silent=True) or {}
+    action = (data.get('action') or '').strip()
+    running = [se for se in StudentExam.query.filter_by(exam_id=exam.id, status='started')
+               if live_console.is_running(se)]
+    if action == 'message':
+        if not (data.get('text') or '').strip():
+            return jsonify({"success": False, "error": "Write a message first."}), 400
+        done = sum(1 for se in running if live_console.send_message(se, current_user, data.get('text')))
+    elif action == 'pause':
+        done = sum(1 for se in running if live_console.pause(se, current_user, data.get('reason')))
+    elif action == 'resume':
+        done = sum(1 for se in running if live_console.resume(se, current_user))
+    else:
+        return jsonify({"success": False, "error": "Unknown action."}), 400
+    current_app.logger.info('Live console: %s to %d student(s) of exam %s by %s',
+                            action, done, exam.id, current_user.username)
+    return jsonify({"success": True, "count": done})
+
+
+def _end_attempt(se):
+    """Submit one running attempt now and tell its page. False if already finished."""
+    if se.completed:
+        return False
+    from backend.services.exam_service import calculate_student_score
+    from backend.services.proctor_service import cleanup_proctor_instance
+    if se.paused_at is not None:
+        se.paused_seconds = (se.paused_seconds or 0) + int((datetime.utcnow() - se.paused_at).total_seconds())
+        se.paused_at = None
+    se.status = 'submitted'
+    se.submitted_at = datetime.utcnow()
+    calculate_student_score(se.id)
+    cleanup_proctor_instance(se.id)
+    db.session.commit()
+    from backend.routes.exam import attempt_room
+    socketio.emit('student_force_ended', {'student_exam_id': se.id}, to=attempt_room(se.id))
+    return True
 
 
 # ═══════════════════════════════════════════════════════════════════════

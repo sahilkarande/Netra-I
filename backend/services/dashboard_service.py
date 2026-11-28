@@ -117,7 +117,7 @@ def attention_items(rows: List[dict], limit: int = 3) -> List[dict]:
                 'tone': 'danger', 'icon': 'broadcast',
                 'title': f"Live: {r['exam'].title}",
                 'detail': f"{_plural(r['in_progress'], 'student')} attempting now",
-                'href': url_for('faculty.view_exam', exam_id=r['exam'].id),
+                'href': url_for('faculty.live_console_page', exam_id=r['exam'].id),
                 'action': 'Monitor',
             })
 

@@ -369,6 +369,17 @@ class StudentExam(db.Model):
     # Questions the student marked to revisit (JSON list of question ids)
     marked_questions = db.Column(db.Text)
 
+    # Live console (services/live_console.py): extra time for this student,
+    # and pauses. While paused_at is set the clock is stopped.
+    extra_seconds = db.Column(db.Integer, default=0)
+    paused_at = db.Column(db.DateTime)
+    paused_seconds = db.Column(db.Integer, default=0)
+    pause_reason = db.Column(db.String(200))
+
+    @property
+    def is_paused(self):
+        return self.paused_at is not None and not self.completed
+
     # Relationships
     answers = db.relationship('StudentAnswer', backref='student_exam', lazy=True, cascade='all, delete-orphan')
     activity_logs = db.relationship('ActivityLog', backref='student_exam', lazy=True, cascade='all, delete-orphan')

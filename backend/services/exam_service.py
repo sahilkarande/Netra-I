@@ -253,20 +253,29 @@ def assign_shuffle(student_exam):
 ANSWER_GRACE_SEC = 120
 
 
-def attempt_deadline(student_exam):
-    """When this attempt's time runs out (None if it has no clock)."""
+def attempt_deadline(student_exam, now=None):
+    """When this attempt's time runs out (None if it has no clock).
+
+    The exam's duration, plus extra time given to this student, plus time
+    spent paused. While paused the deadline moves with the clock, so the time
+    left stays frozen and the attempt is never closed as overdue.
+    """
     from datetime import timedelta
     exam = student_exam.exam
     if not student_exam.started_at or not exam or not exam.duration_minutes:
         return None
-    return student_exam.started_at + timedelta(minutes=exam.duration_minutes)
+    seconds = (student_exam.extra_seconds or 0) + (student_exam.paused_seconds or 0)
+    if student_exam.paused_at is not None:
+        now = now or datetime.utcnow()
+        seconds += max(0, (now - student_exam.paused_at).total_seconds())
+    return student_exam.started_at + timedelta(minutes=exam.duration_minutes, seconds=seconds)
 
 
 def remaining_seconds(student_exam, now=None):
-    deadline = attempt_deadline(student_exam)
+    now = now or datetime.utcnow()
+    deadline = attempt_deadline(student_exam, now)
     if deadline is None:
         return None
-    now = now or datetime.utcnow()
     return max(0, int((deadline - now).total_seconds()))
 
 
@@ -297,7 +306,9 @@ def finalize_overdue_attempts(exam_ids=None, student_id=None, attempt_id=None, n
 
     closed = 0
     for se in query.all():
-        deadline = attempt_deadline(se)
+        if se.paused_at is not None:
+            continue                    # the clock is stopped
+        deadline = attempt_deadline(se, now)
         if deadline is None or now <= deadline + timedelta(seconds=ANSWER_GRACE_SEC):
             continue
         se.completed = True

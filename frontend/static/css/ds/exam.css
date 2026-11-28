@@ -30,7 +30,7 @@ body.nx-exam { background: var(--bg-canvas); }
 .question-slide.active { display: block; }
 
 /* ── Shared overlay + dialog ─────────────────────────────── */
-#modal-instr, #modal-submit, #modal-report, #fs-overlay, #moved-overlay, #sc-rec-blocker {
+#modal-instr, #modal-submit, #modal-report, #modal-message, #fs-overlay, #moved-overlay, #paused-overlay, #sc-rec-blocker {
   position: fixed;
   inset: 0;
   display: none;            /* the script sets display:flex to open */
@@ -47,6 +47,14 @@ body.nx-exam { background: var(--bg-canvas); }
 #sc-rec-blocker { z-index: 99999; background: var(--bg-canvas); }
 #moved-overlay { z-index: 100000; flex-direction: column; gap: var(--space-3); text-align: center; background: var(--bg-canvas); }
 #moved-overlay .fso-sub { max-width: 46ch; }
+#paused-overlay { z-index: 50000; flex-direction: column; gap: var(--space-3); text-align: center; background: var(--bg-canvas); }
+#paused-overlay .fso-sub { max-width: 46ch; }
+#paused-overlay .fso-icon { color: var(--warning); }
+.fso-reason { max-width: 46ch; padding: var(--space-2) var(--space-4); border-radius: var(--radius-md); background: var(--warning-subtle); color: var(--text); font-size: var(--text-sm); }
+.fso-reason[hidden] { display: none; }
+#modal-message { z-index: 60000; }
+.msg-text { margin: 0 var(--space-6); padding: var(--space-3) var(--space-4); border-radius: var(--radius-md); background: var(--bg-subtle); font-size: var(--text-base); line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.msg-foot { grid-template-columns: 1fr; }
 #moved-overlay a.btn-begin { text-decoration: none; }
 
 .instr-modal, .submit-modal, .scrb-inner {

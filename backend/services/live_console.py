@@ -1,0 +1,251 @@
+"""Live staff console: watch an exam while it runs and step in (step 3).
+
+What staff see, per student, refreshed every few seconds:
+    online or not, time left, answered so far, integrity, flags, the latest
+    flag, tab switches, and a small camera snapshot.
+
+What staff can do:
+    send a message (one student or everyone), pause and resume (the clock
+    stops), give one student extra time, end one attempt.
+
+Snapshots
+    The newest camera frame of each student, shrunk to a thumbnail, kept in
+    memory only: one per student, replaced every LIVE_THUMB_SECONDS, never
+    written to disk, dropped when the attempt ends or the server restarts.
+    Evidence images for flags are separate and unchanged.
+
+Messages
+    Stored as activity rows (activity_type 'staff_message') so they reach a
+    student whose socket dropped: the exam page also picks up anything newer
+    than the last message it showed when it polls its status.
+"""
+import logging
+import os
+import threading
+import time
+from datetime import datetime
+
+from sqlalchemy import func
+
+from backend.database import db
+from backend.models import ActivityLog, ExamViolation, Question, StudentAnswer, StudentExam
+
+log = logging.getLogger(__name__)
+
+LIVE_THUMB_SECONDS = float(os.getenv('LIVE_THUMB_SECONDS', '10'))
+THUMB_WIDTH = 160
+ONLINE_WITHIN = 30            # seconds since the page last spoke to the server
+MESSAGE_MAX = 500
+PAUSE_REASON_MAX = 200
+MESSAGE_TYPE = 'staff_message'
+
+_thumbs = {}                  # attempt id -> (unix time, jpeg bytes)
+_thumbs_lock = threading.Lock()
+
+
+# ── Snapshots ──────────────────────────────────────────────────────────────
+
+def maybe_store_thumb(attempt_id, frame):
+    """Keep a small copy of this frame if the last one is old enough.
+    `frame` is a decoded BGR image (numpy array)."""
+    now = time.time()
+    last = _thumbs.get(attempt_id)
+    if last and now - last[0] < LIVE_THUMB_SECONDS:
+        return
+    try:
+        import cv2
+        h, w = frame.shape[:2]
+        if w > THUMB_WIDTH:
+            frame = cv2.resize(frame, (THUMB_WIDTH, max(1, int(h * THUMB_WIDTH / w))),
+                               interpolation=cv2.INTER_AREA)
+        ok, buf = cv2.imencode('.jpg', frame, [int(cv2.IMWRITE_JPEG_QUALITY), 60])
+    except Exception:
+        log.debug('Thumbnail failed for attempt %s', attempt_id, exc_info=True)
+        return
+    if ok:
+        with _thumbs_lock:
+            _thumbs[attempt_id] = (now, buf.tobytes())
+
+
+def get_thumb(attempt_id):
+    return _thumbs.get(attempt_id)
+
+
+def drop_thumb(attempt_id):
+    with _thumbs_lock:
+        _thumbs.pop(attempt_id, None)
+
+
+# ── Presence ───────────────────────────────────────────────────────────────
+
+def last_seen(attempt_id):
+    """Unix time the exam page last reached the server (socket or HTTP)."""
+    from backend.services.attempt_device import _last_seen
+    from backend.services.proctor_service import _heartbeat_registry
+    return max(_heartbeat_registry.get(attempt_id, 0), _last_seen.get(attempt_id, 0)) or None
+
+
+# ── Actions ────────────────────────────────────────────────────────────────
+
+def _emit(event, payload, attempt_id):
+    from backend.routes.exam import attempt_room
+    from backend.socket_io import socketio
+    socketio.emit(event, payload, to=attempt_room(attempt_id))
+
+
+def _note(attempt, activity_type, text, severity='low'):
+    row = ActivityLog(student_exam_id=attempt.id, activity_type=activity_type,
+                      description=text, severity=severity)
+    db.session.add(row)
+    return row
+
+
+def is_running(attempt):
+    return attempt.status == 'started' and not attempt.completed
+
+
+def pause(attempt, actor, reason=None):
+    """Stop the clock for this attempt. Returns False if it was not running or already paused."""
+    if not is_running(attempt) or attempt.paused_at is not None:
+        return False
+    reason = (reason or '').strip()[:PAUSE_REASON_MAX] or None
+    attempt.paused_at = datetime.utcnow()
+    attempt.pause_reason = reason
+    _note(attempt, 'staff_pause', f'Paused by {actor.username}' + (f': {reason}' if reason else ''), 'medium')
+    db.session.commit()
+    _emit('attempt_paused', {'student_exam_id': attempt.id, 'reason': reason}, attempt.id)
+    return True
+
+
+def resume(attempt, actor):
+    """Restart the clock; the paused time is added to the deadline."""
+    if attempt.paused_at is None:
+        return False
+    now = datetime.utcnow()
+    attempt.paused_seconds = (attempt.paused_seconds or 0) + int((now - attempt.paused_at).total_seconds())
+    attempt.paused_at = None
+    attempt.pause_reason = None
+    _note(attempt, 'staff_resume', f'Resumed by {actor.username}')
+    db.session.commit()
+    from backend.services.exam_service import remaining_seconds
+    _emit('attempt_resumed', {'student_exam_id': attempt.id,
+                              'remaining_seconds': remaining_seconds(attempt)}, attempt.id)
+    return True
+
+
+def add_time(attempt, actor, minutes):
+    if not is_running(attempt) or not 0 < minutes <= 600:
+        return False
+    attempt.extra_seconds = (attempt.extra_seconds or 0) + int(minutes * 60)
+    _note(attempt, 'staff_extra_time', f'{minutes:g} min added by {actor.username}')
+    db.session.commit()
+    _emit('time_extended', {'student_exam_id': attempt.id, 'minutes': minutes}, attempt.id)
+    return True
+
+
+def send_message(attempt, actor, text):
+    """Store and push a message. Returns the stored row, or None if empty."""
+    text = ' '.join((text or '').split())[:MESSAGE_MAX]
+    if not text or not is_running(attempt):
+        return None
+    sender = actor.full_name or actor.username
+    row = _note(attempt, MESSAGE_TYPE, text)
+    db.session.commit()
+    _emit('staff_message', message_payload(row, sender), attempt.id)
+    return row
+
+
+def message_payload(row, sender=None):
+    return {'id': row.id, 'text': row.description, 'from': sender or 'Invigilator',
+            'at': (row.created_at.isoformat() + 'Z') if row.created_at else None}
+
+
+def messages_since(attempt_id, after_id):
+    """Messages for this attempt newer than `after_id` (for the status poll)."""
+    rows = (ActivityLog.query
+            .filter(ActivityLog.student_exam_id == attempt_id,
+                    ActivityLog.activity_type == MESSAGE_TYPE,
+                    ActivityLog.id > (after_id or 0))
+            .order_by(ActivityLog.id).limit(20).all())
+    return [message_payload(r) for r in rows]
+
+
+# ── The live feed ──────────────────────────────────────────────────────────
+
+FINISHED = ('submitted', 'completed', 'force_ended')
+
+
+def live_rows(exam):
+    """Everything the console shows for one exam, in a handful of queries."""
+    from backend.services import integrity
+    from backend.services.exam_service import remaining_seconds
+
+    attempts = StudentExam.query.filter_by(exam_id=exam.id).all()
+    running = [a for a in attempts if is_running(a)]
+    finished = [a for a in attempts if a.completed or a.status in FINISHED]
+    ids = [a.id for a in running]
+    total_questions = db.session.query(func.count(Question.id)).filter_by(exam_id=exam.id).scalar() or 0
+
+    answered, last_flag = {}, {}
+    if ids:
+        for se_id, n in (db.session.query(StudentAnswer.student_exam_id, func.count(StudentAnswer.id))
+                         .filter(StudentAnswer.student_exam_id.in_(ids),
+                                 db.or_(db.and_(StudentAnswer.selected_answer.isnot(None),
+                                                StudentAnswer.selected_answer != '0'),
+                                        db.and_(StudentAnswer.answer_text.isnot(None),
+                                                StudentAnswer.answer_text != '')))
+                         .group_by(StudentAnswer.student_exam_id)):
+            answered[se_id] = n
+        newest = (db.session.query(func.max(ExamViolation.id))
+                  .filter(ExamViolation.student_exam_id.in_(ids))
+                  .group_by(ExamViolation.student_exam_id))
+        for v in ExamViolation.query.filter(ExamViolation.id.in_(newest)):
+            last_flag[v.student_exam_id] = v
+
+    scores = integrity.assess_many(running, exam)
+    now = time.time()
+    rows = []
+    for a in running:
+        st = a.student
+        seen = last_seen(a.id)
+        thumb = get_thumb(a.id)
+        flag = last_flag.get(a.id)
+        ig = scores[a.id]
+        rows.append({
+            'id': a.id,
+            'name': (st.full_name or st.username) if st else 'Removed student',
+            'prn': (st.prn_number if st else None) or '',
+            'paused': a.paused_at is not None,
+            'pause_reason': a.pause_reason,
+            'online': bool(seen and now - seen <= ONLINE_WITHIN),
+            'seen_ago': int(now - seen) if seen else None,
+            'remaining_seconds': remaining_seconds(a),
+            'extra_minutes': round((a.extra_seconds or 0) / 60),
+            'answered': answered.get(a.id, 0),
+            'total': total_questions,
+            'flags': a.total_violations or 0,
+            'tab_switches': a.tab_switch_count or 0,
+            'integrity': {'score': ig.score, 'band': ig.band, 'label': ig.label, 'tone': ig.tone,
+                          'summary': ig.summary},
+            'last_flag': ({'type': flag.violation_type, 'message': flag.message,
+                           'at': (flag.timestamp.isoformat() + 'Z') if flag.timestamp else None}
+                          if flag else None),
+            'thumb_at': int(thumb[0]) if thumb else None,
+        })
+
+    def attention(r):
+        # Most in need of a look first: offline, low integrity, then recent flags
+        band_rank = {'low': 0, 'medium': 1}.get(r['integrity']['band'], 2)
+        return (0 if not r['online'] else 1, band_rank, -r['flags'], r['name'].lower())
+    rows.sort(key=attention)
+
+    return {
+        'exam_id': exam.id,
+        'server_time': datetime.utcnow().isoformat() + 'Z',
+        'writing': len(running),
+        'paused': sum(1 for r in rows if r['paused']),
+        'offline': sum(1 for r in rows if not r['online']),
+        'attention': sum(1 for r in rows if r['integrity']['band'] in ('low', 'medium')),
+        'submitted': len(finished),
+        'students': rows,
+    }
