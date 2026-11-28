@@ -717,6 +717,7 @@ DRAGGABLE FLOATING CAMERA WIDGET
 {% block extra_js %}
 <script src="{{ url_for('static', filename='vendor/socket.io/socket.io.min.js') }}"></script>
 {% if exam.allow_calculator %}<script src="{{ url_for('static', filename='js/pages/exam_calculator.js') }}" defer></script>{% endif %}
+{% if (proctor_settings or {}).get('voice_detection') %}<script src="{{ url_for('static', filename='js/pages/exam_voice.js') }}"></script>{% endif %}
 
 <script>
   /* ── utils (must be first) ── */
@@ -1785,10 +1786,10 @@ DRAGGABLE FLOATING CAMERA WIDGET
   /* ══════════════════════════════════
      AUDIO MONITORING (Voice Activity Detection)
   ══════════════════════════════════ */
-  let _audioCtx = null, _audioAnalyser = null, _audioInterval = null;
-  let _voiceStartTime = null;
-  const VOICE_THRESHOLD = 0.15;        // minimum RMS to consider as voice
-  const VOICE_SUSTAINED_MS = 2000;     // must be continuous for 2s to trigger
+  /* Voice: speech features only, judged on the server (exam_voice.js,
+     services/voice_judge.py). No audio is recorded or sent. */
+  let _voiceStop = null;
+  let _audioCtx = null, _audioInterval = null;   /* used by the pre-exam microphone check */
 
   function startAudioMonitor() {
     if (!S.stream || !S.socket) return;
@@ -1818,51 +1819,15 @@ DRAGGABLE FLOATING CAMERA WIDGET
   }
 
   function _initAudioAnalyser(stream) {
+    if (!window.NxVoice) { addLog('Voice monitoring unavailable', 'lo'); return; }
     try {
-      _audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-      const source = _audioCtx.createMediaStreamSource(stream);
-      _audioAnalyser = _audioCtx.createAnalyser();
-      _audioAnalyser.fftSize = 512;
-      source.connect(_audioAnalyser);
-
-      const dataArr = new Uint8Array(_audioAnalyser.frequencyBinCount);
-
-      _audioInterval = setInterval(() => {
-        if (S.done) return;
-        _audioAnalyser.getByteFrequencyData(dataArr);
-
-        // Calculate RMS (root mean square) for volume level
-        let sum = 0;
-        for (let i = 0; i < dataArr.length; i++) {
-          const v = dataArr[i] / 255;
-          sum += v * v;
-        }
-        const rms = Math.sqrt(sum / dataArr.length);
-
-        if (rms > VOICE_THRESHOLD) {
-          if (!_voiceStartTime) _voiceStartTime = Date.now();
-          const duration = Date.now() - _voiceStartTime;
-
-          if (duration >= VOICE_SUSTAINED_MS) {
-            // Sustained voice detected — send to backend
-            S.socket.emit('audioLevel', {
-              studentExamId: CFG.seId,
-              level: rms,
-              isVoice: true,
-              duration: duration
-            });
-            _voiceStartTime = null;  // reset after sending
-            addLog('Voice activity detected', 'lw');
-            toast('Warning', 'Talking/voice detected. Please remain silent.', 'tw');
-          }
-        } else {
-          _voiceStartTime = null;
-        }
-      }, 500);
-
-      addLog('Audio monitoring active', 'lo');
+      _voiceStop = window.NxVoice.start(stream, w => {
+        if (S.done || S.paused || !S.socket) return;
+        S.socket.emit('audioLevel', Object.assign({ studentExamId: CFG.seId }, w));
+      });
+      addLog('Voice monitoring active (no audio is recorded)', 'lo');
     } catch (e) {
-      console.log('🎤 Audio analyser error:', e);
+      addLog('Voice monitoring unavailable', 'lo');
     }
   }
 
@@ -2023,8 +1988,7 @@ DRAGGABLE FLOATING CAMERA WIDGET
     await pushAnswers();
     [S._timerT, S._autoT, S._pollT, S._frameT, S._heartbeatT].forEach(clearInterval);
     clearTimeout(S._retryT);
-    if (_audioInterval) clearInterval(_audioInterval);
-    if (_audioCtx) { try { _audioCtx.close(); } catch(e) {} }
+    if (_voiceStop) { _voiceStop(); _voiceStop = null; }
     if (S.stream) S.stream.getTracks().forEach(t => t.stop());
     if (document.exitFullscreen) document.exitFullscreen().catch(() => { });
     const form = document.createElement('form');
@@ -2045,6 +2009,7 @@ DRAGGABLE FLOATING CAMERA WIDGET
     S.done = true;
     [S._timerT, S._autoT, S._pollT, S._frameT, S._heartbeatT].forEach(clearInterval);
     clearTimeout(S._retryT); clearTimeout(S._saveT);
+    if (_voiceStop) { _voiceStop(); _voiceStop = null; }
     if (_audioInterval) clearInterval(_audioInterval);
     if (_audioCtx) { try { _audioCtx.close(); } catch (e) { } }
     if (S.stream) S.stream.getTracks().forEach(t => t.stop());

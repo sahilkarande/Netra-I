@@ -699,9 +699,44 @@ def handle_heartbeat(data):
 
 @socketio.on('audioLevel')
 def handle_audio_level(data):
-    """Microphone loudness from the exam page. Only a number is sent, never audio.
+    """Speech features from the exam page (services/voice_judge.py).
 
-    Voice monitoring is not adjudicated server-side yet; accepting the event
-    keeps it from raising unhandled-event noise.
+    Only four numbers per 2 seconds arrive, never audio. Talking is flagged
+    when it lasts, with the current camera snapshot as evidence.
     """
-    return None
+    from backend.services import voice_judge
+    try:
+        data = data or {}
+        student_exam = _owned_active_attempt(data.get('studentExamId'))
+        if not student_exam or student_exam.paused_at is not None:
+            return
+        exam = student_exam.exam
+        settings = exam.get_proctor_settings()
+        if not settings.get('voice_detection'):
+            return
+        features = voice_judge.parse(data)
+        if features is None:
+            return
+        if not voice_judge.observe(student_exam.id, features, settings.get('sensitivity', 'low')):
+            return
+
+        evidence = None
+        thumb = live_console.get_thumb(student_exam.id)
+        if thumb:
+            frame = cv2.imdecode(np.frombuffer(thumb[1], np.uint8), cv2.IMREAD_COLOR)
+            if frame is not None:
+                _, vision = get_proctor_instance(student_exam.id, exam)
+                evidence = vision._capture_evidence(frame, 'voice_detected')
+
+        message = 'Talking was picked up by your microphone. Please stay quiet.'
+        student_exam.total_violations = (student_exam.total_violations or 0) + 1
+        log_proctor_event(student_exam.id, 'voice_detected', 'medium',
+                          'Sustained talking detected (no audio recorded)', evidence_path=evidence)
+        db.session.commit()
+        emit('proctor_result', {
+            'success': False, 'message': message, 'violation': 'voice_detected',
+            'count': student_exam.total_violations,
+            'total_violations': student_exam.total_violations, 'terminated': False,
+        })
+    except Exception:
+        log.exception('Voice check failed')

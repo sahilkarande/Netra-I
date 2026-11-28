@@ -17,7 +17,12 @@ def test_exam_page_inline_scripts_parse(app, seed, as_user, features):
         from backend.database import db
         from backend.models import Exam, Question
         with app.app_context():
-            db.session.get(Exam, seed['exam']).allow_calculator = True
+            exam = db.session.get(Exam, seed['exam'])
+            exam.allow_calculator = True
+            import json as _json
+            settings = exam.get_proctor_settings()
+            settings['voice_detection'] = True
+            exam.proctor_settings = _json.dumps(settings)
             db.session.get(Question, seed['q1']).section = 'Part "A" </script>'
             db.session.add(Question(exam_id=seed['exam'], question_text='Explain `x`', option_a='', option_b='',
                                     correct_answer='', question_type='long', points=3))
@@ -32,7 +37,7 @@ def test_exam_page_inline_scripts_parse(app, seed, as_user, features):
                                              'reason': 'typo'})
     html = c.get(f"/exam/{seed['exam']}/take").get_data(as_text=True)
     if features:
-        assert 'id="secJump"' in html and 'id="calc-panel"' in html and 'wa-long' in html
+        assert 'id="secJump"' in html and 'id="calc-panel"' in html and 'wa-long' in html and 'exam_voice.js"' in html
     scripts = re.findall(r'<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>', html, re.S)
     assert scripts
     for i, js in enumerate(scripts):
