@@ -101,7 +101,7 @@ def test_one_misread_frame_is_not_enough(engine):
     seen = [engine._confirmed_objects(frame) for _ in range(4)]
     assert seen[0] == [] and seen[1] == []
     assert [d['kind'] for d in seen[2]] == ['mobile_phone']        # 2 of the last 3
-    assert [d['kind'] for d in seen[3]] == ['mobile_phone']
+    assert seen[3] == []                                            # same place: flagged once
 
 
 def test_flickering_detections_never_confirm(engine):
@@ -128,3 +128,142 @@ def test_exam_form_says_when_no_model_is_installed(app, seed, as_user, monkeypat
     monkeypatch.setattr(od, 'find_model', lambda model_dir=None: ('yolox', '/x/yolox_nano.onnx'))
     html = as_user('faca').get('/faculty/exam/create').get_data(as_text=True)
     assert 'seen in 2 of 3 checks' in html
+
+
+# ── Phone held over the face (December 2026 rehearsal) ─────────────────────
+
+@pytest.fixture
+def full_engine(app, tmp_path):
+    """Face checks on, phone checks on, strict timings, with a scripted detector."""
+    from backend.services.proctor_vision.openvino_vision import OpenVINOProctor, ProctorState
+    state = ProctorState(session_id='t', evidence_dir=str(tmp_path))
+    flags = {'camera_enabled': True, 'face_detection': True, 'object_detection': True, 'head_pose': False,
+             'sensitivity': 'high', 'no_face_timeout_sec': 0, 'warning_cooldown_sec': 0}
+    with app.app_context():
+        eng = OpenVINOProctor(state, feature_flags=flags)
+    eng.warning_cooldown = 0
+    return eng
+
+
+def test_phone_is_checked_even_when_it_hides_the_face(full_engine):
+    """A blank frame has no face; the phone must still be found and must win
+    over 'no face', which the phone itself caused."""
+    full_engine.obj_detector = FakeDetector([['mobile_phone']] * 4)
+    full_engine.no_face_timeout = 1000                       # brief no-face: used to return early
+    frame = np.zeros((240, 320, 3), np.uint8)
+    assert full_engine.check_frame(frame)[0] == 'NO_FACE'     # first sighting: not confirmed yet
+    status, details = full_engine.check_frame(frame)
+    assert status == 'WARNING' and details['violation_type'] == 'mobile_phone'
+
+
+def test_phone_outranks_no_face(full_engine):
+    full_engine.obj_detector = FakeDetector([['mobile_phone']] * 4)
+    full_engine.no_face_timeout = 0                          # 'no face' is also due
+    frame = np.zeros((240, 320, 3), np.uint8)
+    full_engine.check_frame(frame)
+    full_engine.state._type_cooldowns = {}
+    status, details = full_engine.check_frame(frame)
+    assert details['violation_type'] == 'mobile_phone'
+
+
+class BoxDetector:
+    """Phone at a scripted box each call."""
+    def __init__(self, boxes):
+        self.boxes = list(boxes)
+
+    def detect(self, frame, sensitivity='medium'):
+        box = self.boxes.pop(0) if self.boxes else None
+        return [] if box is None else [{'label': 'Mobile phone', 'kind': 'mobile_phone', 'score': 0.5, 'box': box}]
+
+
+def test_background_seen_at_calibration_is_ignored_but_a_new_phone_is_not(engine):
+    engine.feature_flags['object_detection'] = True
+    tower = (20, 40, 70, 140)                                # e.g. a PC tower with lit fans
+    engine.obj_detector = BoxDetector([tower] + [tower] * 4 + [(150, 120, 230, 200)] * 3)
+    frame = np.zeros((240, 320, 3), np.uint8)
+    assert engine.learn_start_objects(frame) == ['mobile_phone']
+    assert all(engine._confirmed_objects(frame) == [] for _ in range(4))   # same place: background
+    seen = [engine._confirmed_objects(frame) for _ in range(3)]            # a phone appears elsewhere
+    assert seen[1] and seen[1][0]['kind'] == 'mobile_phone'
+
+
+def test_calibration_notes_background_for_the_teacher(app, seed, as_user, monkeypatch):
+    from backend.database import db
+    from backend.models import ActivityLog, Exam, StudentExam
+    from backend.services import integrity, vision_pool
+    from backend.socket_io import socketio
+    monkeypatch.setattr(vision_pool.VisionPool, 'calibrate', lambda self, cfg, jpeg: (True, ['mobile_phone']))
+    c = as_user('stud2')
+    c.post(f"/start-exam/{seed['exam']}")
+    c.get(f"/exam/{seed['exam']}/take")
+    with app.app_context():
+        se_id = StudentExam.query.filter_by(student_id=seed['s2'], exam_id=seed['exam']).one().id
+    sock = socketio.test_client(app, flask_test_client=c)
+    sock.emit('calibrationBinary', {'studentExamId': se_id, 'frame': b'\xff\xd8x'})
+    got = [m for m in sock.get_received() if m['name'] == 'calibration_result']
+    sock.disconnect()
+    assert got and got[0]['args'][0]['start_objects'] == ['mobile_phone']
+    with app.app_context():
+        note = ActivityLog.query.filter_by(student_exam_id=se_id, activity_type='object_at_start').one()
+        assert 'mobile phone' in note.description
+        assert integrity.assess(db.session.get(StudentExam, se_id)).score == 100   # not held against them
+
+
+def test_thresholds_reach_a_phone_held_to_a_webcam():
+    # YOLOX-Nano scored the phone in the rehearsal screenshot 0.47
+    assert all(t <= 0.47 for t in od.THRESHOLDS.values())
+
+
+def test_one_flag_per_place_but_a_moving_phone_flags_again(engine):
+    engine.feature_flags['object_detection'] = True
+    still = (20, 40, 70, 140)
+    engine.obj_detector = BoxDetector([still] * 6 + [(150, 120, 230, 200)] * 3)
+    frame = np.zeros((240, 320, 3), np.uint8)
+    flagged = [bool(engine._confirmed_objects(frame)) for _ in range(9)]
+    assert flagged[:6] == [False, True, False, False, False, False]      # once at that spot
+    assert any(flagged[6:])                                             # moved: flagged again
+
+
+def test_calibration_learns_with_a_lower_bar(engine):
+    engine.feature_flags['object_detection'] = True
+
+    class Faint:
+        def detect(self, frame, sensitivity='medium', threshold=None):
+            score = 0.2
+            if threshold is None:
+                threshold = od.THRESHOLDS[sensitivity]
+            return [{'label': 'Mobile phone', 'kind': 'mobile_phone', 'score': score, 'box': (1, 1, 30, 30)}] \
+                if score >= threshold else []
+    engine.obj_detector = Faint()
+    assert engine.learn_start_objects(np.zeros((10, 10, 3), np.uint8)) == ['mobile_phone']
+
+
+def test_identity_flag_needs_two_mismatches_in_a_row(app, seed, as_user):
+    """A phone or a hand over the face gives one bad reading; a stand-in keeps giving them."""
+    import struct
+    from backend.database import db
+    from backend.models import ExamViolation, FaceEnrollment, StudentExam
+    from backend.routes import auth as auth_routes
+    me = [1.0] + [0.0] * 127
+    other = [0.0, 1.0] + [0.0] * 126                      # distance sqrt(2) from `me`
+    with app.app_context():
+        db.session.add(FaceEnrollment(user_id=seed['s2'], descriptors=struct.pack('<128f', *me),
+                                      sample_count=1, is_locked=True))
+        db.session.commit()
+    auth_routes._exam_face_misses.clear()
+    c = as_user('stud2')
+    c.post(f"/start-exam/{seed['exam']}")
+    with app.app_context():
+        se_id = StudentExam.query.filter_by(student_id=seed['s2'], exam_id=seed['exam']).one().id
+
+    def check(vec):
+        return c.post('/face/exam-check', json={'descriptor': vec, 'student_exam_id': se_id}).get_json()
+
+    def flags():
+        with app.app_context():
+            return ExamViolation.query.filter_by(student_exam_id=se_id, violation_type='face_mismatch').count()
+
+    assert check(other)['flagged'] is False and flags() == 0     # one bad reading
+    assert check(me)['match'] is True                            # face visible again: reset
+    assert check(other)['flagged'] is False and flags() == 0
+    assert check(other)['flagged'] is True and flags() == 1      # two in a row

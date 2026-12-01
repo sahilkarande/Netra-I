@@ -275,8 +275,9 @@ class VisionPool:
         self.judged = self.skipped = self.dropped = 0
 
     def calibrate(self, cfg, jpeg):
+        """(ok, kinds of phone/book-like things already in view)."""
         reply = self.call(cfg['attempt_id'], {'op': 'calibrate', 'cfg': cfg, 'jpeg': jpeg})
-        return bool(reply.get('ok'))
+        return bool(reply.get('ok')), reply.get('start_objects') or []
 
     def forget(self, attempt_id):
         if self._inline is not None:

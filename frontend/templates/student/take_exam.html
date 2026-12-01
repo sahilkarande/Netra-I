@@ -215,65 +215,62 @@ CALIBRATION OVERLAY — stub only, no longer displayed
 INSTRUCTIONS MODAL
 ══════════════════════════════════════ #}
 <div id="modal-instr">
-  <div class="instr-modal" role="dialog" aria-modal="true" aria-label="Exam instructions">
+  {% set ps = proctor_settings or exam.get_proctor_settings() %}
+  <div class="instr-modal" role="dialog" aria-modal="true" aria-labelledby="instrTitle">
     <div class="instr-hd">
-      <h2><i class="bi bi-clipboard-check"></i> Exam Instructions</h2>
-      <span class="instr-tag">Read carefully</span>
+      <div>
+        <h2 id="instrTitle">Instructions</h2>
+        <p class="instr-sub">{{ exam.title }}</p>
+      </div>
     </div>
     <div class="instr-body">
-      <div class="instr-rules">
-        <div class="rule-box">
-          <div class="rule-ico b"><i class="bi bi-fullscreen"></i></div>
-          <div>
-            <h4>Fullscreen Required</h4>
-            <p>Stay in fullscreen throughout the exam</p>
-          </div>
-        </div>
-        <div class="rule-box">
-          <div class="rule-ico a"><i class="bi bi-exclamation-triangle"></i></div>
-          <div>
-            <h4>No Tab Switching</h4>
-            <p>{{ exam.max_tab_switches or 3 }} warnings max — then auto-submit</p>
-          </div>
-        </div>
-        <div class="rule-box">
-          <div class="rule-ico g"><i class="bi bi-cloud-arrow-up"></i></div>
-          <div>
-            <h4>Auto-Save On</h4>
-            <p>Answers save automatically</p>
-          </div>
-        </div>
-        <div class="rule-box">
-          <div class="rule-ico b"><i class="bi bi-camera-video-fill"></i></div>
-          <div>
-            <h4>Proctoring — {{ 'Classroom' if exam.exam_mode == 'classroom' else 'Home' }} Mode</h4>
-            <p id="ruleProctorFeatures">Loading monitoring features...</p>
-          </div>
-        </div>
-        <div class="rule-box">
-          <div class="rule-ico r"><i class="bi bi-slash-circle"></i></div>
-          <div>
-            <h4>No Copy / Paste</h4>
-            <p>All clipboard actions are blocked &amp; logged</p>
-          </div>
-        </div>
-        <div class="rule-box">
-          <div class="rule-ico a"><i class="bi bi-hourglass-split"></i></div>
-          <div>
-            <h4>{{ exam.duration_minutes }} Minutes</h4>
-            <p>Auto-submits when countdown hits zero</p>
-          </div>
-        </div>
-      </div>
-      <div class="warn-strip">
-        <i class="bi bi-info-circle-fill" aria-hidden="true"></i><span>
-        Unanswered questions score <strong>0 points</strong>. Questions &amp; options are randomized per student. All
-        violations are reviewed by instructors.</span>
-      </div>
+      <dl class="instr-facts">
+        <div><dt>Duration</dt><dd>{{ exam.duration_minutes }} min</dd></div>
+        <div><dt>Questions</dt><dd>{{ questions|length }}</dd></div>
+        {% if sections %}<div><dt>Sections</dt><dd>{{ sections|length }}</dd></div>{% endif %}
+        {% if exam.passing_score is not none %}<div><dt>Pass mark</dt><dd>{{ exam.passing_score|int }}%</dd></div>{% endif %}
+      </dl>
+
+      <section aria-labelledby="instrRulesTitle">
+        <h3 class="instr-h3" id="instrRulesTitle">During the exam</h3>
+        <ol class="instr-list">
+          <li>The exam runs in full screen. Stay on this page until you submit.</li>
+          {% if ps.get('tab_switch', True) %}
+          <li>Leaving full screen or switching to another tab or window is recorded. After
+            {{ exam.max_tab_switches or 3 }} times the exam is submitted automatically.</li>
+          {% endif %}
+          <li>The timer is kept by the server. When it reaches zero your answers are submitted
+            automatically; refreshing the page does not add time.</li>
+          <li>Answers save automatically as you go. You can change any answer until you submit.
+            Unanswered questions score zero.</li>
+          <li>Copy, paste, right-click and keyboard shortcuts are disabled.</li>
+          <li>The order of questions{{ ' (within each section)' if sections }} and options may differ from other
+            students.</li>
+          <li>You can mark questions for review{{ ', use the on-screen calculator' if exam.allow_calculator }}, and
+            report a question you think is wrong.</li>
+          <li>Keep this exam open on this computer only; opening it on another device is refused.</li>
+        </ol>
+      </section>
+
+      {% if ps.get('camera_enabled', True) or ps.get('voice_detection') %}
+      <section aria-labelledby="instrMonTitle">
+        <h3 class="instr-h3" id="instrMonTitle">Monitoring</h3>
+        <p class="instr-p" id="ruleProctorFeatures">Loading monitoring settings…</p>
+        <p class="instr-p instr-muted">Video and audio are not recorded. A photo is kept only when something is
+          flagged, and every flag is reviewed by your instructor. A flag on its own does not decide your result.</p>
+      </section>
+      {% endif %}
+
+      <label class="instr-consent">
+        <input type="checkbox" id="instrConsent">
+        <span>I have read these instructions. I consent to {{ 'camera ' if ps.get('camera_enabled', True) }}{{ 'and ' if ps.get('camera_enabled', True) and ps.get('voice_detection') }}{{ 'microphone ' if ps.get('voice_detection') }}{{ 'monitoring as described above, ' if ps.get('camera_enabled', True) or ps.get('voice_detection') }}and I will
+          not use unauthorised material or help during this exam.</span>
+      </label>
     </div>
     <div class="instr-foot">
-      <button class="btn-begin" onclick="startExam()">
-        <i class="bi bi-play-fill"></i> Begin Examination
+      <span class="instr-hint" id="instrHint">Tick the box to continue</span>
+      <button class="btn-begin" id="btnBegin" onclick="beginIfConsented()" disabled aria-describedby="instrHint">
+        Begin examination
       </button>
     </div>
   </div>
@@ -1394,6 +1391,21 @@ DRAGGABLE FLOATING CAMERA WIDGET
   /* ══════════════════════════════════
      EXAM START
   ══════════════════════════════════ */
+  /* Consent: Begin stays disabled until the box is ticked */
+  (function wireConsent() {
+    const box = g('instrConsent'), btn = g('btnBegin'), hint = g('instrHint');
+    if (!box || !btn) return;
+    const sync = () => { btn.disabled = !box.checked; if (hint) hint.hidden = box.checked; };
+    box.addEventListener('change', sync);
+    sync();
+  })();
+  function beginIfConsented() {
+    const box = g('instrConsent');
+    if (box && !box.checked) { box.focus(); return; }
+    logAct('consent', 'Read the instructions and consented to monitoring', 'low');
+    startExam();
+  }
+
   function startExam() {
     g('modal-instr').style.display = 'none';
     g('exam-ui').style.display = 'block';
@@ -2174,16 +2186,17 @@ DRAGGABLE FLOATING CAMERA WIDGET
     if (!el) return;
     const P = CFG.proctor;
     const active = [];
-    if (P.camera_enabled !== false) active.push('camera');
-    if (P.head_pose === true) active.push('head tracking');
-    if (P.object_detection === true) active.push('object detection');
-    if (P.voice_detection === true) active.push('audio');
+    if (P.camera_enabled !== false) active.push('your face in view (camera)');
+    if (P.head_pose === true) active.push('looking away from the screen');
+    if (P.object_detection === true) active.push('phones and books in view');
+    if (P.voice_detection === true) active.push('talking (no audio is recorded)');
     if (P.tab_switch !== false) active.push('tab switches');
     if (active.length === 0) {
       el.textContent = 'No active monitoring for this exam.';
     } else {
       const list = active.join(', ');
-      el.textContent = list.charAt(0).toUpperCase() + list.slice(1) + '. Up to ' + CFG.maxViol + ' reminders, then the exam submits itself.';
+      el.textContent = 'This exam monitors: ' + list + '. You will get gentle reminders; after '
+        + CFG.maxViol + ' reminders the exam is submitted automatically.';
     }
   }
 
@@ -2779,13 +2792,18 @@ DRAGGABLE FLOATING CAMERA WIDGET
       });
       const data = await res.json();
 
-      if (data.checked && data.match === false) {
+      /* The server flags only after two mismatches in a row, so a hand or a
+         phone briefly in front of the face does not count as a different person */
+      if (data.checked && data.match === false && data.flagged) {
         addLog('Face does not match the registered student', 'le');
         S.viol++; updateViolUI();
         safeToast('Identity Alert',
           'The face at the camera does not match the student registered for this account. '
           + 'This has been reported to your instructor.',
           'td', 'registered_face_mismatch');
+      } else if (data.checked && data.match === false) {
+        addLog('Face not clearly visible for the identity check', 'lw');
+        safeToast('Reminder', 'Please keep your face clearly visible to the camera.', 'tw', 'face_visible');
       }
     } catch (e) { /* network hiccup — the next tick retries */ }
   }
@@ -2801,13 +2819,13 @@ DRAGGABLE FLOATING CAMERA WIDGET
       if (!det) return;
       const dist = faceapi.euclideanDistance(S.refDescriptor, Array.from(det.descriptor));
       console.log(`🔍 Face identity distance: ${dist.toFixed(3)}`);
-      if (dist > 0.55) {
-        addLog('Face mismatch — different person detected', 'le');
-        safeToast('Identity Alert',
-          `Face mismatch detected (score: ${dist.toFixed(2)}). The person in frame may not match the registered student.`,
-          'td', 'face_mismatch');
-        S.viol++;
-        updateViolUI();
+      /* Page-only comparison with the calibration photo: a reminder, never a
+         warning. The server-side check against the registered face decides. */
+      S._localFaceMiss = dist > 0.55 ? (S._localFaceMiss || 0) + 1 : 0;
+      if (S._localFaceMiss >= 2) {
+        S._localFaceMiss = 0;
+        addLog('Face not clearly visible', 'lw');
+        safeToast('Reminder', 'Please keep your face clearly visible to the camera.', 'tw', 'face_visible');
       }
     } catch (e) { console.warn('Face compare error:', e); }
   }

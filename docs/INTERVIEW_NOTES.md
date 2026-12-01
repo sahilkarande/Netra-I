@@ -260,7 +260,13 @@ than fashion. No bundler, no CDN, no cloud account.
     on the original list and would have flagged every computer-based exam.
   - **2-of-3 rule:** an object must appear in at least two of the last three checks before it is
     flagged. Single-frame misreads never count.
-  - **Thresholds** by sensitivity: 0.55 / 0.45 / 0.35.
+  - **Thresholds** by sensitivity: 0.45 / 0.38 / 0.30 (lowered after a rehearsal where a real
+    phone held up to the webcam scored 0.47).
+  - **Runs before face detection** on every frame: a phone held up usually hides the face, and
+    the most serious problem in a frame is reported (phone before "no face").
+  - **Background learning at calibration:** anything phone-like already in view (low bar 0.15)
+    is background, e.g. a PC tower with RGB fans that scored 0.31–0.56; **one flag per place**
+    after that, so furniture can never pile up flags.
   - **Loaded once** for all students (it used to be loaded per student).
 - **Validation:** on 211 real exam-hall frames from 42 students, raw single-frame hits occurred,
   but **no flag** at low or medium sensitivity once the 2-of-3 rule applied; a calculator, a
@@ -549,7 +555,8 @@ applied with `ALTER TABLE … ADD COLUMN` at start-up, translated for PostgreSQL
 | Evidence / deleted-exam retention | 30 days each |
 | Integrity bands | High ≥ 80, Medium ≥ 50 |
 | Voice decision | 3 of 5 two-second windows; 60 s cooldown |
-| Phone decision | 2 of 3 checks |
+| Phone decision | 2 of 3 checks; thresholds 0.45 / 0.38 / 0.30 |
+| Identity flag | 2 mismatches in a row |
 | Tests | 436 |
 
 ---
@@ -584,6 +591,15 @@ Teachers had been silently losing temporary passwords on ~1 import in 32.
 scheduled the next frame at *send* time using the *previous* reply's `next_ms`; after a short
 "too early" reply it fired too soon again, alternating. Fixed by scheduling from the *reply*
 (with a fallback timer) and a 15% tolerance. *R:* Skips fell to 7%, judged frames +24%.
+
+**5b. Phone detection that missed a real phone (rehearsal).**
+*S:* In a rehearsal, holding a phone up to the webcam raised nothing, even on strict. *A:* Ran the
+real model on the screenshot: it saw the phone (0.47), so the model was fine. Found two logic bugs:
+the frame check returned early on "no face" before the phone check, and when both were due "no
+face" won. Also, real phones (0.32–0.47) and a lit PC tower in a hall photo (0.31–0.56) overlapped
+in score, so no threshold separates them. *R:* Phone check moved first with severity priority,
+thresholds lowered, background learned at calibration, one flag per place; the same phone frame
+is now caught at all three sensitivities and the hall photos stay clean at low.
 
 **5. Phone detection that would have flagged everyone.**
 *S:* The detector's watch list included keyboards and mice. *A:* On a computer-based exam those are

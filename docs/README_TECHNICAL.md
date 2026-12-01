@@ -756,8 +756,15 @@ and the *New exam* form says when no phone model is installed.
 416×416 with grey (114) padding, BGR, 0–255; the raw `[3549, 85]` output is decoded on the
 stride-8/16/32 grids, scored as objectness × class, and filtered with NMS. Keyboards, mice and
 laptops are deliberately not watched: on a computer-based exam they are always in view. The
-score thresholds are 0.55 / 0.45 / 0.35 for low / medium / high. The evidence image has the box
-drawn on it. Fetch the model with `scripts/download_models.py` (SHA-256 checked). On 211 real
+score thresholds are 0.45 / 0.38 / 0.30 for low / medium / high (a phone held up to a webcam
+scored 0.47 in a rehearsal). The check runs on **every** frame, before face detection, because a
+phone held up usually hides the face; when one frame shows several problems the most serious is
+reported (another person, then phone/book, then no face, then looking away). At **calibration**
+anything phone- or book-like already in view (scored with a low bar, 0.15) is remembered as
+background and later detections in the same place are ignored — a PC tower with lit RGB fans was
+the one real false alarm in hall photos — and the teacher gets an `object_at_start` note that does
+not affect the integrity score. **One flag per place:** something that has not moved since it was
+flagged is not flagged again; a phone that moves is. The evidence image has the box drawn on it. Fetch the model with `scripts/download_models.py` (SHA-256 checked). On 211 real
 exam-hall frames from 42 students it raised no flag at low or medium; a calculator, gamepad and
 headphones were never a phone.
 
@@ -809,7 +816,10 @@ everyone except staff.
 Before the paper opens, `/face/verify-exam` runs the full liveness + 1:1 match against the
 student's enrolment; a mismatch blocks the start and records a `face_mismatch_at_start` violation.
 During the exam, the page periodically sends a descriptor to `/face/exam-check`, which compares it
-with the enrolment at the swap-detection threshold and records `face_mismatch` violations.
+with the enrolment at the swap-detection threshold and records a `face_mismatch` violation only
+after **two mismatches in a row** (a hand or a phone briefly over the face gives one bad reading;
+a stand-in keeps giving them). The page's own comparison with the calibration photo only shows a
+"keep your face visible" reminder.
 Descriptors are compared, never stored.
 
 ### Evidence retention

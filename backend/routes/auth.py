@@ -768,6 +768,11 @@ def _flag_exam_identity(student_exam_id, violation_type, message):
         log.exception('Could not flag exam identity issue')
 
 
+# In-exam identity: consecutive mismatches per (user, attempt) before flagging
+EXAM_FACE_MISSES_TO_FLAG = 2
+_exam_face_misses = {}
+
+
 @auth_bp.route('/face/exam-check', methods=['POST'])
 @login_required
 def face_exam_check():
@@ -792,17 +797,27 @@ def face_exam_check():
     matched, distance, reason = face_service.verify_face(
         current_user, probe, threshold=face_service.POSE_MATCH_THRESHOLD)
 
+    key = (current_user.id, str(payload.get('student_exam_id')))
     if not matched:
         _log_face(current_user.username, 'exam', user_id=current_user.id,
                   distance=distance, reason='in_exam_face_mismatch',
                   liveness_passed=None)
+        # A hand or a phone in front of the face gives one bad reading; a
+        # different person keeps giving them. Flag on the second in a row.
+        misses = _exam_face_misses[key] = _exam_face_misses.get(key, 0) + 1
+        if misses < EXAM_FACE_MISSES_TO_FLAG:
+            return jsonify({'success': True, 'checked': True, 'match': False, 'flagged': False,
+                            'distance': round(distance, 4) if distance else None,
+                            'message': 'Face not clear; checking again shortly.'})
+        _exam_face_misses[key] = 0
         _flag_exam_identity(payload.get('student_exam_id'), 'face_mismatch',
-                            f'In-exam face does not match the registered student '
-                            f'(distance {distance:.2f}).')
-        return jsonify({'success': True, 'checked': True, 'match': False,
+                            f'In-exam face did not match the registered student in '
+                            f'{EXAM_FACE_MISSES_TO_FLAG} checks in a row (distance {distance:.2f}).')
+        return jsonify({'success': True, 'checked': True, 'match': False, 'flagged': True,
                         'distance': round(distance, 4) if distance else None,
                         'message': 'Face does not match the registered student.'})
 
+    _exam_face_misses.pop(key, None)
     return jsonify({'success': True, 'checked': True, 'match': True,
                     'distance': round(distance, 4) if distance else None})
 

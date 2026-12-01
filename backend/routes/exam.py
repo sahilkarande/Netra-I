@@ -618,10 +618,19 @@ def handle_calibration_binary(data):
             return
         cfg = vision_config(student_exam, student_exam.exam)
         db.session.commit()                 # hold no database connection while the worker runs
-        if vision_pool.get_pool().calibrate(cfg, bytes(frame_buffer)):
+        ok, start_objects = vision_pool.get_pool().calibrate(cfg, bytes(frame_buffer))
+        if ok:
+            student_exam = StudentExam.query.get(student_exam.id)
             student_exam.calibration_completed = True
+            if start_objects:
+                # Logged for the teacher; not a violation and not in the integrity score
+                db.session.add(ActivityLog(
+                    student_exam_id=student_exam.id, activity_type='object_at_start', severity='low',
+                    description=('Already in view at calibration and treated as background: '
+                                 + ', '.join(sorted(set(k.replace('_', ' ') for k in start_objects))))))
             db.session.commit()
-            emit('calibration_result', {'success': True, 'message': 'Calibrated!'})
+            emit('calibration_result', {'success': True, 'message': 'Calibrated!',
+                                        'start_objects': start_objects})
         else:
             emit('calibration_result', {'success': False, 'message': 'Face error'})
     except Exception:

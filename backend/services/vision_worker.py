@@ -122,7 +122,7 @@ class Engines:
             if len(vision._detect_faces(frame)) != 1:
                 return {'ok': False}
             vision.calibrate([frame] * 5)
-            return {'ok': True}
+            return {'ok': True, 'start_objects': vision.learn_start_objects(frame)}
         if op == 'forget':
             self.instances.pop(req['attempt_id'], None)
             return {'ok': True}

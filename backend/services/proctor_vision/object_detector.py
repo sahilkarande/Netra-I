@@ -30,8 +30,15 @@ WATCHED = {
     73: ('Book', 'book'),
 }
 
-# Minimum score per exam sensitivity
-THRESHOLDS = {'low': 0.55, 'medium': 0.45, 'high': 0.35}
+# Minimum score per exam sensitivity. YOLOX-Nano scores a phone held up to a
+# webcam around 0.45-0.5, so 'low' must still reach that; one misread frame
+# is filtered by the 2-of-3 rule, not by a high threshold.
+THRESHOLDS = {'low': 0.45, 'medium': 0.38, 'high': 0.30}
+
+# Lower bar at calibration, when the student is looking at the screen with a
+# clear desk: anything even faintly phone-like then is background (a PC
+# tower's lit fans scored 0.31-0.56, intermittently, in a real hall).
+LEARN_THRESHOLD = 0.15
 
 INPUT_SIZE = 416
 NMS_IOU = 0.45
@@ -48,8 +55,9 @@ class Detector:
         self.name = name          # file name, shown to staff
         self._run = runner
 
-    def detect(self, frame_bgr, sensitivity='medium'):
-        threshold = THRESHOLDS.get(sensitivity, THRESHOLDS['medium'])
+    def detect(self, frame_bgr, sensitivity='medium', threshold=None):
+        if threshold is None:
+            threshold = THRESHOLDS.get(sensitivity, THRESHOLDS['medium'])
         try:
             found = self._run(frame_bgr, threshold)
         except Exception:

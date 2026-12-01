@@ -77,6 +77,25 @@ class Severity(str, Enum):
     CRITICAL = "critical"
 
 
+def _iou(a, b):
+    """Intersection over union of two (x1, y1, x2, y2) boxes."""
+    ix = max(0, min(a[2], b[2]) - max(a[0], b[0]))
+    iy = max(0, min(a[3], b[3]) - max(a[1], b[1]))
+    inter = ix * iy
+    union = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
+    return inter / union if union > 0 else 0.0
+
+
+# When one frame shows several problems, the first of these that is off
+# cooldown is reported.
+VIOLATION_PRIORITY = {
+    'multiple_faces': 0,
+    'mobile_phone': 1,
+    'book': 1,
+    'no_face': 2,
+    'looking_away': 3,
+}
+
 # Simple weights — only used for logging, NOT for rapid termination
 CHEATING_WEIGHTS: Dict[str, float] = {
     "no_face": 0.3,
@@ -113,6 +132,8 @@ class ProctorState:
 
     warning_count: int = 0
     object_history: list = field(default_factory=list)   # kinds seen in recent checks
+    start_objects: list = field(default_factory=list)    # phone/book-like things already in view at calibration
+    flagged_places: list = field(default_factory=list)   # (kind, box) already flagged once
     last_face_time: float = field(default_factory=time.time)
     terminated: bool = False
 
@@ -436,16 +457,41 @@ class OpenVINOProctor:
             return []
         return self.obj_detector.detect(frame_bgr, self.feature_flags.get('sensitivity', 'medium'))
 
+    def learn_start_objects(self, frame_bgr):
+        """At calibration (student looking at the screen, desk clear) remember
+        anything phone- or book-like already in view: usually background, such as
+        a PC tower with lit fans, which the detector can mistake for a phone.
+        Later detections in the same place are ignored; anything that appears
+        or moves is still caught. Returns the kinds noted, for the teacher."""
+        if self.obj_detector is None or not self.feature_flags.get('object_detection'):
+            return []
+        from backend.services.proctor_vision.object_detector import LEARN_THRESHOLD
+        try:
+            found = self.obj_detector.detect(frame_bgr, threshold=LEARN_THRESHOLD)
+        except TypeError:                                   # a detector without the threshold argument
+            found = self._detect_objects(frame_bgr)
+        self.state.start_objects = [(d['kind'], d['box']) for d in found]
+        return [d['kind'] for d in found]
+
     def _confirmed_objects(self, frame_bgr):
         """Objects seen in at least 2 of the last 3 checks, so one misread
-        frame (a dark wallet, a calculator) never raises anything."""
-        found = self._detect_objects(frame_bgr)
+        frame (a dark wallet, a calculator) never raises anything. Things that
+        were already in the same place at calibration are background."""
+        found = [d for d in self._detect_objects(frame_bgr)
+                 if not any(kind == d['kind'] and _iou(box, d['box']) >= 0.3
+                            for kind, box in self.state.start_objects)]
         history = self.state.object_history
         history.append({d['kind'] for d in found})
         del history[:-3]
         confirmed = []
         for d in sorted(found, key=lambda d: -d['score']):
             if sum(1 for seen in history if d['kind'] in seen) >= 2 and d['kind'] not in {c['kind'] for c in confirmed}:
+                # One flag per place: something that has not moved since it was
+                # flagged (furniture, or a phone left lying there) is not
+                # flagged again; a phone that moves is.
+                if any(kind == d['kind'] and _iou(box, d['box']) >= 0.5 for kind, box in self.state.flagged_places):
+                    continue
+                self.state.flagged_places.append((d['kind'], d['box']))
                 confirmed.append(d)
         return confirmed
 
@@ -644,44 +690,12 @@ class OpenVINOProctor:
         face_crop = None
 
         try:
-            # ── Check 1: Face Detection (if enabled) ──
-            if self.feature_flags.get('face_detection', True):
-                boxes = self._detect_faces(frame)
-
-                if not boxes:
-                    # Only warn after timeout
-                    if now - self.state.last_face_time > self.no_face_timeout:
-                        violations_found.append({
-                            "reason": "No face detected — please face the camera",
-                            "type": "no_face",
-                        })
-                    else:
-                        # Brief no-face, don't run other checks
-                        return "NO_FACE", {
-                            "message": "Face temporarily not visible",
-                            "faces_detected": 0,
-                        }
-                else:
-                    self.state.last_face_time = now
-                    faces_detected = len(boxes)
-
-                    # Multiple faces
-                    if faces_detected > 1:
-                        violations_found.append({
-                            "reason": f"Multiple faces detected ({faces_detected})",
-                            "type": "multiple_faces",
-                        })
-
-                    # Get largest face for further analysis
-                    box = max(boxes, key=lambda b: (b[2] - b[0]) * (b[3] - b[1]))
-                    x1, y1, x2, y2 = box
-                    face_crop = frame[y1:y2, x1:x2]
-                    if face_crop.size == 0:
-                        face_crop = None
-            else:
+            if not self.feature_flags.get('face_detection', True):
                 return "NORMAL", {"message": "Camera monitoring disabled", "faces_detected": 0}
 
-            # ── Check 2: Phone / book (if enabled), confirmed over 2 of 3 checks ──
+            # ── Phone / book first, on every frame ──
+            # A phone held up to the camera usually hides the face, so this
+            # must not depend on a face being found. Confirmed over 2 of 3 checks.
             if self.feature_flags.get('object_detection', False):
                 for obj in self._confirmed_objects(frame):
                     marked = frame.copy()
@@ -696,7 +710,41 @@ class OpenVINOProctor:
                     })
                     break  # One object warning per frame is enough
 
-            # ── Check 3: Head Pose (if enabled and we have a face) ──
+            # ── Face Detection ──
+            boxes = self._detect_faces(frame)
+
+            if not boxes:
+                # Only warn after timeout
+                if now - self.state.last_face_time > self.no_face_timeout:
+                    violations_found.append({
+                        "reason": "No face detected — please face the camera",
+                        "type": "no_face",
+                    })
+                elif not violations_found:
+                    # Brief no-face and nothing else: don't run other checks
+                    return "NO_FACE", {
+                        "message": "Face temporarily not visible",
+                        "faces_detected": 0,
+                    }
+            else:
+                self.state.last_face_time = now
+                faces_detected = len(boxes)
+
+                # Multiple faces
+                if faces_detected > 1:
+                    violations_found.append({
+                        "reason": f"Multiple faces detected ({faces_detected})",
+                        "type": "multiple_faces",
+                    })
+
+                # Get largest face for further analysis
+                box = max(boxes, key=lambda b: (b[2] - b[0]) * (b[3] - b[1]))
+                x1, y1, x2, y2 = box
+                face_crop = frame[y1:y2, x1:x2]
+                if face_crop.size == 0:
+                    face_crop = None
+
+            # ── Head Pose (if enabled and we have a face) ──
             if self.feature_flags.get('head_pose', False) and face_crop is not None:
                 try:
                     yaw, pitch, roll = self._estimate_head_pose(face_crop)
@@ -731,6 +779,9 @@ class OpenVINOProctor:
 
             # ── Process violations: issue the FIRST one that passes its per-type cooldown ──
             if violations_found:
+                # Most serious first: another person or a phone must never be
+                # hidden behind a 'no face' that the phone itself caused.
+                violations_found.sort(key=lambda v: VIOLATION_PRIORITY.get(v["type"], 5))
                 for v in violations_found:
                     if self._can_warn_type(v["type"]):
                         return self._issue_warning(
