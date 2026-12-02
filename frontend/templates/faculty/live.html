@@ -5,7 +5,7 @@
 {% block topbar_title %}<b>Live</b> · {{ exam.title }}{% endblock %}
 
 {% block content %}
-{% call ui.page_header(exam.title, 'Live console · updates every few seconds') %}
+{% call ui.page_header(exam.title, 'Live console · flags and snapshots appear as they happen') %}
   {{ ui.button('Exam page', href=url_for('faculty.view_exam', exam_id=exam.id), icon='arrow-left') }}
   {{ ui.button('Analytics', href=url_for('faculty.exam_analytics', exam_id=exam.id), icon='graph-up') }}
 {% endcall %}
@@ -13,7 +13,9 @@
 <div id="live" data-feed="{{ url_for('faculty.live_console_data', exam_id=exam.id) }}"
      data-action="{{ url_for('faculty.live_attempt_action', student_exam_id=0) }}"
      data-snapshot="{{ url_for('faculty.live_snapshot', student_exam_id=0) }}"
-     data-broadcast="{{ url_for('faculty.live_broadcast', exam_id=exam.id) }}">
+     data-broadcast="{{ url_for('faculty.live_broadcast', exam_id=exam.id) }}"
+     data-events="{{ url_for('faculty.proctor_status', student_exam_id=0) }}"
+     data-exam-id="{{ exam.id }}">
 
   <section class="nx-grid-stats" aria-label="Right now">
     {{ ui.stat('Writing', '—', icon='broadcast', i=1) }}
@@ -56,6 +58,21 @@
   </section>
 </div>
 
+{# Every flag of one student #}
+<dialog class="nx-dialog nx-dialog--wide" id="eventsDialog" aria-labelledby="eventsTitle">
+  <div class="nx-dialog__head">
+    <div>
+      <h2 class="nx-dialog__title" id="eventsTitle">Flags</h2>
+      <span class="nx-panel__sub" id="eventsSub"></span>
+    </div>
+    <button type="button" class="nx-btn nx-btn--ghost nx-btn--icon" data-events-close aria-label="Close"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
+  </div>
+  <div class="nx-dialog__body">
+    <p class="nx-help" id="eventsLoading">Loading…</p>
+    <div class="nx-events" id="eventsBody"></div>
+  </div>
+</dialog>
+
 {# One dialog for messages and pause reasons, to one student or everyone #}
 <dialog class="nx-dialog" id="liveDialog" aria-labelledby="liveDialogTitle">
   <form method="dialog" id="liveDialogForm" class="nx-dialog__form">
@@ -81,5 +98,7 @@
 {% endblock %}
 
 {% block extra_js %}
+<script src="{{ url_for('static', filename='vendor/socket.io/socket.io.min.js') }}"></script>
+<script src="{{ url_for('static', filename='js/attempt_events.js') }}"></script>
 <script src="{{ url_for('static', filename='js/pages/live_console.js') }}"></script>
 {% endblock %}

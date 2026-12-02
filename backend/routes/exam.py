@@ -221,9 +221,14 @@ def take_exam(exam_id):
                            report_reasons=_report_reasons(),
                            option_mapping=option_mapping,
                            needs_key=False,
-                           proctor_settings=exam.get_proctor_settings(),
+                           proctor_settings=_page_settings(exam),
                            frame_interval_ms=int(FRAME_INTERVAL_SEC * 1000),
                            time_remaining=time_remaining)
+
+def _page_settings(exam):
+    from backend.services import proctor_rules
+    return proctor_rules.settings_for(exam)
+
 
 def _apply_answers(student_exam, answers_dict):
     """Write an {question_id: answer} map onto an attempt (not committed).
@@ -468,8 +473,13 @@ def api_update_tabcount(student_exam_id):
     # The count only ever goes up — a student must not be able to reset it
     student_exam.tab_switch_count = max(student_exam.tab_switch_count or 0, new_count)
     db.session.commit()
+    live_console.changed(student_exam.exam_id, student_exam.id, 'tab_switch')
 
-    return jsonify({"status": "updated", "tab_switch_count": student_exam.tab_switch_count})
+    from backend.services import proctor_rules
+    limit = proctor_rules.tab_limit(proctor_rules.settings_for(student_exam.exam))
+    return jsonify({"status": "updated", "tab_switch_count": student_exam.tab_switch_count,
+                    "limit": limit,
+                    "limit_reached": bool(limit and student_exam.tab_switch_count >= limit)})
 
 @exam_bp.route('/api/log-activity/<int:student_exam_id>', methods=['POST'])
 @login_required
@@ -488,6 +498,12 @@ def api_log_activity(student_exam_id):
     if not attempt_device.is_current(student_exam):
         return _moved_response()
 
+    from backend.services import proctor_rules
+    case = proctor_rules.ACTIVITY_CASE.get(activity_type)
+    exam = student_exam.exam
+    if case and not proctor_rules.watched(proctor_rules.settings_for(exam), case):
+        return jsonify({"status": "ignored"})     # this exam allows it
+
     log = ActivityLog(
         student_exam_id=student_exam.id,
         activity_type=activity_type,
@@ -497,7 +513,14 @@ def api_log_activity(student_exam_id):
     db.session.add(log)
     db.session.commit()
 
-    return jsonify({"status": "logged"})
+    reply = {"status": "logged"}
+    if case:
+        counted, limit, reached = proctor_rules.after_flag(student_exam, exam, case)
+        db.session.commit()
+        reply.update(counted=counted, limit=limit, terminated=bool(reached))
+    if case or activity_type == 'tab_switch':
+        live_console.changed(exam.id, student_exam.id, activity_type)
+    return jsonify(reply)
 
 @exam_bp.route("/api/check-exam-status/<int:student_exam_id>")
 @login_required
@@ -608,6 +631,20 @@ def handle_join_exam(data):
     join_room(attempt_room(attempt.id))
 
 
+@socketio.on('join_live')
+def handle_join_live(data):
+    """A staff live-console page subscribes to pushes for one exam."""
+    if not current_user.is_authenticated or current_user.role not in ('faculty', 'admin'):
+        return
+    try:
+        exam = Exam.query.get(int((data or {}).get('exam_id')))
+    except (TypeError, ValueError):
+        return
+    if exam and _staff_can_access(exam):
+        join_room(live_console.live_room(exam.id))
+        emit('live_joined', {'exam_id': exam.id})
+
+
 @socketio.on('calibrationBinary')
 def handle_calibration_binary(data):
     try:
@@ -635,6 +672,52 @@ def handle_calibration_binary(data):
             emit('calibration_result', {'success': False, 'message': 'Face error'})
     except Exception:
         log.exception('Calibration failed')
+
+
+def _record_flag(student_exam, exam, violation_type, message, evidence=None, severity='medium'):
+    """Store one proctoring flag, apply the exam's auto-submit rule and tell
+    the staff pages. Returns the proctor_result payload for the student."""
+    from backend.services import proctor_rules
+    student_exam.total_violations = (student_exam.total_violations or 0) + 1
+    log_proctor_event(student_exam.id, violation_type, severity, message, evidence_path=evidence)
+    case = proctor_rules.VIOLATION_CASE.get(violation_type, violation_type)
+    counted, limit, reached = proctor_rules.after_flag(student_exam, exam, case)
+    db.session.commit()
+    live_console.changed(exam.id, student_exam.id, violation_type)
+    return {
+        'success': False,
+        'message': message,
+        'violation': violation_type,
+        'count': student_exam.total_violations,
+        'total_violations': student_exam.total_violations,
+        'counted': counted,
+        'limit': limit,
+        'terminated': bool(reached),
+    }
+
+
+IDENTITY_MESSAGE = 'The face at the camera does not match the registered student.'
+
+
+def _check_identity(student_exam, cfg, descriptor_raw, frame_bytes):
+    """In-exam identity, on every frame that carries a face fingerprint
+    (services/identity_watch.py). Emits its own result when it flags."""
+    from backend.services import identity_watch
+    if descriptor_raw is None or not cfg['rules'].get('identity_check', True) \
+            or not cfg['rules'].get('camera_enabled', True):
+        return None
+    verdict = identity_watch.observe(student_exam.id, cfg['student_id'],
+                                     identity_watch.parse_descriptor(descriptor_raw))
+    if not verdict or not verdict['flag']:
+        return verdict
+    exam = student_exam.exam
+    evidence = save_evidence(student_exam, exam, frame_bytes, 'face_mismatch')
+    payload = _record_flag(student_exam, exam, 'face_mismatch',
+                           f"{IDENTITY_MESSAGE} (distance {verdict['distance']:.2f} in 2 of 3 checks)",
+                           evidence=evidence, severity='high')
+    payload['message'] = IDENTITY_MESSAGE + ' This has been reported to your invigilator.'
+    emit('proctor_result', payload)
+    return verdict
 
 
 @socketio.on('frameBinary')
@@ -665,49 +748,43 @@ def handle_frame_binary(data):
         _last_frame_processed[student_exam_id] = current_time
 
         frame_bytes = bytes(frame_buffer)
-        live_console.maybe_store_thumb(student_exam_id, frame_bytes)
+        exam_id = student_exam.exam_id
         if student_exam.paused_at is not None:
             # paused by staff: no flags while the clock is stopped
+            live_console.maybe_store_thumb(student_exam_id, frame_bytes)
             emit('proctor_result', {'success': True, 'skipped': True, 'next_ms': next_ms})
             return
 
         cfg = vision_config(student_exam, student_exam.exam)
+        identity = _check_identity(student_exam, cfg, data.get('face'), frame_bytes)
+
+        want_thumb = live_console.thumb_due(student_exam_id)
         db.session.commit()              # hold no database connection while the worker runs
-        result = vision_pool.get_pool().check_frame(cfg, frame_bytes)
+        result = vision_pool.get_pool().check_frame(cfg, frame_bytes, thumb=want_thumb)
         if result is None:
             # still analysing this student's last frame, or this one waited too
             # long behind everyone else's: skipped, not judged late
             emit('proctor_result', {'success': True, 'skipped': True, 'next_ms': next_ms})
             return
         status, details = result
+        thumb = details.pop('thumb', None)
+        if thumb:
+            live_console.store_thumb(student_exam_id, thumb, exam_id)
 
         if status in ("WARNING", "TERMINATE"):
             student_exam = StudentExam.query.get(student_exam_id)
             if not student_exam or student_exam.completed:
                 return
-            student_exam.total_violations = (student_exam.total_violations or 0) + 1
-            if status == "TERMINATE":
-                student_exam.proctoring_status = 'terminated'
-            log_proctor_event(
-                student_exam_id,
-                details.get('violation_type', 'unknown'),
-                'medium',
-                details.get('message'),
-                evidence_path=details.get('evidence_path'),
-            )
-            db.session.commit()
-            emit('proctor_result', {
-                'success': False,
-                'message': details.get('message'),
-                'violation': details.get('violation_type'),
-                'count': student_exam.total_violations,
-                'total_violations': student_exam.total_violations,
-                'terminated': status == "TERMINATE",
-                'next_ms': next_ms,
-            })
+            vtype = details.get('violation_type', 'unknown')
+            reason = details.get('reason') or details.get('message') or vtype.replace('_', ' ')
+            payload = _record_flag(student_exam, student_exam.exam, vtype, reason,
+                                   evidence=details.get('evidence_path'))
+            payload['next_ms'] = next_ms
+            emit('proctor_result', payload)
         else:
             emit('proctor_result', {'success': True, 'next_ms': next_ms,
-                                    'faces': details.get('faces_detected')})
+                                    'faces': details.get('faces_detected'),
+                                    'identity': (identity or {}).get('match')})
 
     except Exception:
         log.exception('Frame processing failed')
@@ -748,15 +825,9 @@ def handle_audio_level(data):
         if thumb:
             evidence = save_evidence(student_exam, exam, thumb[1], 'voice_detected')
 
-        message = 'Talking was picked up by your microphone. Please stay quiet.'
-        student_exam.total_violations = (student_exam.total_violations or 0) + 1
-        log_proctor_event(student_exam.id, 'voice_detected', 'medium',
-                          'Sustained talking detected (no audio recorded)', evidence_path=evidence)
-        db.session.commit()
-        emit('proctor_result', {
-            'success': False, 'message': message, 'violation': 'voice_detected',
-            'count': student_exam.total_violations,
-            'total_violations': student_exam.total_violations, 'terminated': False,
-        })
+        payload = _record_flag(student_exam, exam, 'voice_detected',
+                               'Sustained talking detected (no audio recorded)', evidence=evidence)
+        payload['message'] = 'Talking was picked up by your microphone. Please stay quiet.'
+        emit('proctor_result', payload)
     except Exception:
         log.exception('Voice check failed')

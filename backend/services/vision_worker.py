@@ -72,6 +72,22 @@ def _plain(value, check=False):
     return ok if check else value
 
 
+THUMB_WIDTH = 240
+
+
+def make_thumb(frame, width=THUMB_WIDTH):
+    """Small JPEG of a decoded frame for the live console, or None."""
+    import cv2
+    try:
+        h, w = frame.shape[:2]
+        if w > width:
+            frame = cv2.resize(frame, (width, max(1, int(h * width / w))), interpolation=cv2.INTER_AREA)
+        ok, buf = cv2.imencode('.jpg', frame, [int(cv2.IMWRITE_JPEG_QUALITY), 65])
+        return buf.tobytes() if ok else None
+    except Exception:
+        return None
+
+
 # ── The engines ─────────────────────────────────────────────────────────────
 
 class Engines:
@@ -113,7 +129,10 @@ class Engines:
             _, vision = self._get(req['cfg'])
             status, details = vision.check_frame(frame)
             details = {k: _plain(v) for k, v in (details or {}).items() if _plain(v, check=True)}
-            return {'status': status, 'details': details}
+            reply = {'status': status, 'details': details}
+            if req.get('thumb'):
+                reply['thumb'] = make_thumb(frame)     # the live console's snapshot, from the same decode
+            return reply
         if op == 'calibrate':
             frame = self._decode(req['jpeg'])
             if frame is None:

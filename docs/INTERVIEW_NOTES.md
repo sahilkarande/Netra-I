@@ -601,6 +601,19 @@ in score, so no threshold separates them. *R:* Phone check moved first with seve
 thresholds lowered, background learned at calibration, one flag per place; the same phone frame
 is now caught at all three sensitivities and the hall photos stay clean at low.
 
+**5c. "Slow" was three separate bottlenecks (second rehearsal).**
+*S:* On one laptop the live console lagged, a stand-in took long to catch, and the phone was
+"slow or never". *A:* Measured each part instead of guessing. The feed was fast (80 ms for 300
+students), so the lag was cadence: snapshots every 10 s and a 5 s poll; now the vision worker makes
+the snapshot from the frame it already decodes, and changes are **pushed** over Socket.IO (snapshot
+every 3.3 s, measured). Identity was a 45 s poll needing two misses (90 s); now the browser attaches
+the face fingerprint to every camera frame and the server judges 2 of the last 3 (6–9 s), with no
+extra request. For the phone, the frames were 320×240 at JPEG 60: the phone scored **0.33**, below
+every threshold, against **0.55** at 640×480 for the same CPU (the models resize anyway). A single
+global 30 s cooldown also let a "no face" warning hide a phone; cooldowns became per case. *R:* In
+an end-to-end run with the real model and workers the phone is flagged on the second check;
+rules (watch and auto-submit per case, limits 1–100 and 1–20) are now decided on the server.
+
 **5. Phone detection that would have flagged everyone.**
 *S:* The detector's watch list included keyboards and mice. *A:* On a computer-based exam those are
 always in view; reduced the list to phone and book, added 2-of-3 confirmation, and validated on

@@ -124,7 +124,7 @@ def test_phone_counts_in_integrity():
 def test_exam_form_says_when_no_model_is_installed(app, seed, as_user, monkeypatch):
     monkeypatch.setattr(od, 'find_model', lambda model_dir=None: None)
     html = as_user('faca').get('/faculty/exam/create').get_data(as_text=True)
-    assert 'no detection model is installed on this server' in html
+    assert 'no phone detection model is installed on this server' in html
     monkeypatch.setattr(od, 'find_model', lambda model_dir=None: ('yolox', '/x/yolox_nano.onnx'))
     html = as_user('faca').get('/faculty/exam/create').get_data(as_text=True)
     assert 'seen in 2 of 3 checks' in html
@@ -267,3 +267,65 @@ def test_identity_flag_needs_two_mismatches_in_a_row(app, seed, as_user):
     assert check(me)['match'] is True                            # face visible again: reset
     assert check(other)['flagged'] is False and flags() == 0
     assert check(other)['flagged'] is True and flags() == 1      # two in a row
+
+
+# ── December 2026, second rehearsal: phone "slow or never" ─────────────────
+
+def test_a_phone_put_away_and_shown_again_in_the_same_spot_is_flagged_again(engine):
+    engine.feature_flags['object_detection'] = True
+    spot = (100, 60, 160, 170)
+    # shown, put away for two checks, shown again in the very same place
+    engine.obj_detector = BoxDetector([spot, spot, None, None, spot, spot])
+    frame = np.zeros((240, 320, 3), np.uint8)
+    flagged = []
+    for _ in range(6):
+        engine.state._type_cooldowns = {}                  # cooldowns are tested separately
+        flagged.append(bool(engine._confirmed_objects(frame)))
+    assert flagged == [False, True, False, False, False, True]
+
+
+def test_a_phone_kept_in_view_is_flagged_again_after_a_while(engine, monkeypatch):
+    engine.feature_flags['object_detection'] = True
+    spot = (100, 60, 160, 170)
+    engine.obj_detector = BoxDetector([spot] * 4)
+    frame = np.zeros((240, 320, 3), np.uint8)
+    clock = [1000.0]
+    monkeypatch.setattr('backend.services.proctor_vision.openvino_vision.time.time', lambda: clock[0])
+    assert [bool(engine._confirmed_objects(frame)) for _ in range(3)] == [False, True, False]
+    clock[0] += engine.PLACE_REFLAG_SEC + 1
+    assert engine._confirmed_objects(frame)
+
+
+def test_a_no_face_warning_does_not_hold_back_a_phone(full_engine):
+    """There used to be one cooldown for every kind: a 'no face' warning hid
+    a phone shown right after it for up to 30 s."""
+    full_engine.warning_cooldown = 30
+    frame = np.zeros((240, 320, 3), np.uint8)
+    full_engine.no_face_timeout = 0
+    full_engine.obj_detector = FakeDetector([[], [], ['mobile_phone'], ['mobile_phone']])
+    assert full_engine.check_frame(frame)[1].get('violation_type') == 'no_face'
+    full_engine.check_frame(frame)                          # no_face on cooldown now
+    status, details = full_engine.check_frame(frame)
+    status, details = (status, details) if details.get('violation_type') else full_engine.check_frame(frame)
+    assert details.get('violation_type') == 'mobile_phone'
+
+
+def test_serious_cases_have_a_short_cooldown(full_engine):
+    full_engine.warning_cooldown = 30
+    assert full_engine._cooldown_for('mobile_phone') <= 8
+    assert full_engine._cooldown_for('multiple_faces') <= 8
+    assert full_engine._cooldown_for('looking_away') == 30
+
+
+def test_worker_never_ends_the_exam_itself(app, seed):
+    """The server applies the teacher's rules (proctor_rules.after_flag)."""
+    from backend.models import Exam, StudentExam
+    from backend.services.proctor_service import vision_config, _vision_configs
+    with app.app_context():
+        se = StudentExam(student_id=seed['s2'], exam_id=seed['exam'], status='started')
+        from backend.database import db
+        db.session.add(se)
+        db.session.commit()
+        cfg = vision_config(se, db.session.get(Exam, seed['exam']))
+        assert cfg['flags']['max_warnings'] >= 10 ** 6 and cfg['rules']['max_warnings'] <= 100
+        _vision_configs.pop(se.id, None)

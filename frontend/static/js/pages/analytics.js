@@ -110,7 +110,8 @@
     if (ig.score === null || ig.score === undefined) igBox.appendChild(el('b', null, 'N/A'));
     else igBox.appendChild(badge((ig.label || '') + ' ' + ig.score, ig.tone || 'neutral'));
     summary.appendChild(igBox);
-    [['Flags', String(data.total_violations || 0)],
+    [['Flags', String(data.flag_total !== undefined ? data.flag_total : (data.total_violations || 0))],
+     ['Tab switches', String(data.tab_switches || 0)],
      ['Proctoring', String(data.proctoring_status || 'active')],
      ['Calibration', data.calibration_completed ? 'Done' : 'Not done']].forEach(function (pair) {
       var box = el('div', 'nx-review-summary__item');
@@ -136,37 +137,14 @@
     });
     document.getElementById('reviewWhy').hidden = !(ig.reasons && ig.reasons.length);
 
-    var list = document.getElementById('reviewTimeline');
-    list.textContent = '';
-    var items = data.recent_violations || [];
-    document.getElementById('reviewEmpty').hidden = items.length > 0;
-    items.forEach(function (v) {
-      var li = el('li', 'nx-timeline__item nx-tone-' + (v.severity === 'high' ? 'danger' : 'warning'));
-      var head = el('div', 'nx-timeline__head');
-      head.appendChild(el('b', null, String(v.type || 'Flag').replace(/_/g, ' ')));
-      head.appendChild(el('span', 'nx-num nx-help', v.timestamp ? new Date(v.timestamp).toLocaleTimeString() : ''));
-      li.appendChild(head);
-      if (v.message) li.appendChild(el('p', 'nx-help', v.message));
-      if (v.evidence_url) {
-        var fig = el('div', 'nx-evidence');
-        var link = el('a'); link.href = v.evidence_url; link.target = '_blank'; link.rel = 'noopener';
-        var img = el('img'); img.src = v.evidence_url; img.alt = 'Evidence for ' + (v.type || 'flag'); img.loading = 'lazy';
-        link.appendChild(img); fig.appendChild(link);
-        var del = el('button', 'nx-btn nx-btn--ghost nx-btn--sm');
-        del.type = 'button';
-        del.setAttribute('data-nx-confirm', 'Delete image?');
-        del.innerHTML = '<i class="bi bi-trash3" aria-hidden="true"></i><span>Delete image</span>';
-        del.addEventListener('click', function () {
-          if (!confirmPress(del)) return;
-          del.disabled = true;
-          send(urlFor('data-evidence-url', Number(v.id)), 'DELETE')
-            .then(function () { fig.remove(); toast('Image deleted', 'success'); })
-            .catch(function (e) { del.disabled = false; toast(e.message, 'danger'); });
-        });
-        fig.appendChild(del);
-        li.appendChild(fig);
+    window.NetraEvents.render(document.getElementById('reviewEvents'), data, {
+      onDelete: function (v, fig, del) {
+        if (!confirmPress(del)) return;
+        del.disabled = true;
+        send(urlFor('data-evidence-url', Number(v.id)), 'DELETE')
+          .then(function () { fig.remove(); toast('Image deleted', 'success'); })
+          .catch(function (e) { del.disabled = false; toast(e.message, 'danger'); });
       }
-      list.appendChild(li);
     });
   }
 

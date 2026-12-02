@@ -51,6 +51,9 @@ class User(db.Model, UserMixin):
     # so the dashboard toggles are meaningful even before any exam exists.
     default_results_published = db.Column(db.Boolean, default=False)
     default_show_leaderboard = db.Column(db.Boolean, default=True)
+    # This faculty's own proctoring defaults for new exams (JSON, the same
+    # block as Exam.proctor_settings); empty means the standard defaults
+    proctor_defaults = db.Column(db.Text, nullable=True)
 
     # Staff member who created this (student) account — scopes which faculty
     # may manage it. NULL for self-registered and pre-existing accounts. Plain
@@ -190,6 +193,15 @@ class Exam(db.Model):
         'no_face_timeout_sec': 10,
         'warning_cooldown_sec': 15,
         'sensitivity': 'low',
+        # Rules per case (services/proctor_rules.py)
+        'identity_check': True,
+        'devtools_check': True,
+        'copy_paste_check': True,
+        'allow_multi_screen': False,
+        'allow_external_devices': False,
+        'warning_limit_on': True,
+        'tab_limit_on': True,
+        'max_tab_switches': 5,
     }
 
     def get_proctor_settings(self):

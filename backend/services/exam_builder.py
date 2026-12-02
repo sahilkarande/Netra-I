@@ -89,16 +89,20 @@ def build_proctor_settings(form: Dict) -> dict:
     field names are still honoured so a simpler caller — a script, a test, a
     future API — does not have to construct JSON.
     """
+    from backend.services import proctor_rules
+
     settings = dict(Exam.PROCTOR_DEFAULTS)
 
     raw = form.get('proctor_settings_json')
+    given = {}
     if raw:
         try:
             parsed = json.loads(raw)
             if isinstance(parsed, dict):
-                settings.update(parsed)
+                given = parsed
         except (ValueError, TypeError):
             pass
+    settings.update(given)
 
     for key in ('camera_enabled', 'face_detection', 'head_pose',
                 'object_detection', 'voice_detection', 'tab_switch'):
@@ -116,15 +120,32 @@ def build_proctor_settings(form: Dict) -> dict:
     if sensitivity not in SENSITIVITY_PRESETS:
         sensitivity = 'medium'
     settings['sensitivity'] = sensitivity
+    # The preset sets the timings unless the caller gave its own
     for key, value in SENSITIVITY_PRESETS[sensitivity].items():
-        settings.setdefault(key, value)
+        if key not in given:
+            settings[key] = value
 
-    settings['max_warnings'] = max(1, _as_int(
-        form.get('max_warnings', settings.get('max_warnings')), 25))
-    settings['max_tab_switches'] = max(0, _as_int(
-        form.get('max_tab_switches', settings.get('max_tab_switches')), 5))
+    for key in ('max_warnings', 'max_tab_switches'):
+        if key in form:
+            settings[key] = form.get(key)
+    return proctor_rules.normalise(settings)
 
-    return settings
+
+def proctor_errors(form: Dict) -> List[str]:
+    """Limits outside their range, checked before normalise() clamps them."""
+    from backend.services import proctor_rules
+    raw = {}
+    try:
+        parsed = json.loads(form.get('proctor_settings_json') or '{}')
+        raw = parsed if isinstance(parsed, dict) else {}
+    except (ValueError, TypeError):
+        pass
+    values = dict(raw)
+    values.update({
+        'max_warnings': form.get('max_warnings', raw.get('max_warnings', proctor_rules.WARNINGS_DEFAULT)),
+        'max_tab_switches': form.get('max_tab_switches', raw.get('max_tab_switches', proctor_rules.TABS_DEFAULT)),
+    })
+    return proctor_rules.range_errors(values)
 
 
 # ── Validation ──────────────────────────────────────────────────────────────
@@ -169,6 +190,8 @@ def validate(form: Dict) -> Tuple[List[str], dict]:
     ends_at = local_to_utc(_as_datetime(form.get('end_time')))
     if starts_at and ends_at and ends_at <= starts_at:
         errors.append('The exam window must end after it starts.')
+
+    errors.extend(proctor_errors(form))
 
     cleaned = {
         'title': title,

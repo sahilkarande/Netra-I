@@ -75,6 +75,7 @@ LATE_COLUMNS = {
         'default_results_published': 'BOOLEAN DEFAULT 0',
         'default_show_leaderboard': 'BOOLEAN DEFAULT 1',
         'created_by': 'INTEGER',
+        'proctor_defaults': 'TEXT',
     },
     'face_enrollment': {
         'is_locked': 'BOOLEAN DEFAULT 1',

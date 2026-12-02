@@ -1,6 +1,10 @@
 {% set uses_face = True %}
 {% set body_class = 'exam-mode' %}
 {% extends "layouts/exam.html" %}
+{# Limits that submit the exam automatically; none = switched off #}
+{% set _ps = proctor_settings or exam.get_proctor_settings() %}
+{% set tab_limit = _ps.max_tab_switches if (_ps.get('tab_limit_on', True) and _ps.get('tab_switch', True)) else none %}
+{% set warn_limit = _ps.max_warnings if _ps.get('warning_limit_on', True) else none %}
 {% block title %}{{ exam.title }}{% endblock %}
 
 {% block content %}
@@ -236,8 +240,14 @@ INSTRUCTIONS MODAL
         <ol class="instr-list">
           <li>The exam runs in full screen. Stay on this page until you submit.</li>
           {% if ps.get('tab_switch', True) %}
-          <li>Leaving full screen or switching to another tab or window is recorded. After
-            {{ exam.max_tab_switches or 3 }} times the exam is submitted automatically.</li>
+          <li>Leaving full screen or switching to another tab or window is recorded.{% if tab_limit %} After
+            {{ tab_limit }} time{{ 's' if tab_limit != 1 }} the exam is submitted automatically.{% endif %}</li>
+          {% endif %}
+          {% if not ps.get('allow_multi_screen') %}
+          <li>Use one screen only. Connecting a second monitor during the exam is recorded.</li>
+          {% endif %}
+          {% if not ps.get('allow_external_devices') %}
+          <li>Headsets and external or virtual cameras are not allowed.</li>
           {% endif %}
           <li>The timer is kept by the server. When it reaches zero your answers are submitted
             automatically; refreshing the page does not add time.</li>
@@ -299,7 +309,7 @@ MAIN EXAM UI (2-col: left nav + main)
     <div class="topbar-right">
       <div id="tab-counter">
         <i class="bi bi-arrow-left-right"></i>
-        <span id="tabNum">0</span>/{{ exam.max_tab_switches or 3 }}
+        <span id="tabNum">0</span>{% if tab_limit %}/{{ tab_limit }}{% endif %}
       </div>
       <div id="timer-box" role="timer" aria-label="Time remaining">--:--:--</div>
       {% if exam.allow_calculator %}
@@ -387,8 +397,7 @@ MAIN EXAM UI (2-col: left nav + main)
           <div class="proctor-live-label">
             <div class="live-dot-anim"></div> AI Monitoring Active
           </div>
-          <div class="exam-pw-row"><span class="pk">Tab Switches</span><span class="pv pv-warn" id="pwTabs">0/{{
-              exam.max_tab_switches or 3 }}</span></div>
+          <div class="exam-pw-row"><span class="pk">Tab Switches</span><span class="pv pv-warn" id="pwTabs">0{% if tab_limit %}/{{ tab_limit }}{% endif %}</span></div>
           <div class="exam-pw-row"><span class="pk">Violations</span><span class="pv pv-ok" id="pwViol">0</span></div>
           <div class="exam-pw-row"><span class="pk">Camera</span><span class="pv pv-ok" id="pwCam">Active</span></div>
           <div class="exam-pw-row"><span class="pk">Face</span><span class="pv pv-ok" id="pwFace">Detected</span></div>
@@ -525,10 +534,10 @@ DRAGGABLE FLOATING CAMERA WIDGET
     <div class="viol-row">
       <span class="viol-lbl">Reminders</span>
       <div class="viol-pips" id="violPips">
-        {% set mv = exam.max_violations if exam.max_violations else 25 %}
+        {% set mv = warn_limit or 0 %}
         {% for i in range(mv if mv <= 15 else 15) %}<div class="vpip" id="vp{{ i }}"></div>{% endfor %}
       </div>
-      <span class="viol-num" id="violNum">0/{{ mv }}</span>
+      <span class="viol-num" id="violNum">0{% if warn_limit %}/{{ warn_limit }}{% endif %}</span>
     </div>
     <div class="exam-log-card">
       <div class="exam-log-hd">Log <span id="logBadge">0</span></div>
@@ -756,8 +765,9 @@ DRAGGABLE FLOATING CAMERA WIDGET
     seId: {{ student_exam.id }},
     examId: {{ exam.id }},
     totalSec: {{ (time_remaining * 60) | int }},
-    maxTabs: {{ exam.max_tab_switches or 5 }},
-    maxViol: {{ exam.max_violations if exam.max_violations else 25 }},
+    /* Limits that submit the exam; null = switched off by the teacher */
+    maxTabs: {{ tab_limit|tojson }},
+    maxViol: {{ warn_limit|tojson }},
     examMode: "{{ exam.exam_mode or 'classroom' }}",
     /* Faculty-driven proctoring settings, merged with defaults server-side.
        Falls back to the exam's own getter if the view did not pass them in. */
@@ -1069,7 +1079,8 @@ DRAGGABLE FLOATING CAMERA WIDGET
         return;
       }
       if (!d.success) {
-        S.viol = d.total_violations ?? (S.viol + 1);
+        /* Toward the limit: only the cases the teacher ticked count */
+        S.viol = (typeof d.counted === 'number') ? d.counted : (d.total_violations ?? (S.viol + 1));
         updateViolUI();
 
         const v = d.violation;
@@ -1087,9 +1098,15 @@ DRAGGABLE FLOATING CAMERA WIDGET
           setFace(false, 'Facing Away', 'Face the screen');
           addLog('Head movement detected', 'lw');
           safeToast('Reminder', 'Please face the screen.', 'tw', 'looking_away');
-        } else if (v === 'cell_phone' || v === 'mobile_phone') {
-          addLog('Phone detected', 'lw');
-          safeToast('Reminder', 'A phone was detected — please keep it away.', 'tw', 'object');
+        } else if (v === 'cell_phone' || v === 'mobile_phone' || v === 'book') {
+          addLog(v === 'book' ? 'Book detected' : 'Phone detected', 'le');
+          /* Serious: shown straight away, not held back by the reminder spacing */
+          toast('Warning', v === 'book' ? 'A book was detected. Please put it away.'
+                                        : 'A mobile phone was detected. Please put it away.', 'td');
+        } else if (v === 'face_mismatch') {
+          addLog('Face does not match the registered student', 'le');
+          setFace(false, 'Identity', 'Not the registered student');
+          toast('Identity alert', d.message || 'The face at the camera does not match the registered student.', 'td');
         } else if (v === 'voice_detected') {
           addLog('Voice detected', 'lw');
           safeToast('Reminder', 'Please remain silent.', 'tw', 'voice');
@@ -1098,8 +1115,10 @@ DRAGGABLE FLOATING CAMERA WIDGET
           safeToast('Reminder', d.message || 'Please follow exam guidelines.', 'tw', v);
         }
 
-        /* Only auto-submit at the limit — no early termination */
-        if (S.viol >= CFG.maxViol) {
+        /* The server decides when the warning limit is reached */
+        if (d.terminated) {
+          addLog('Warning limit reached', 'le');
+          toast('Exam Submitted', 'The warning limit was reached. Your exam is being submitted.', 'td');
           setTimeout(() => autoSubmit('Warning limit reached'), 3000);
         }
       } else if (d.faces === 0) {
@@ -1407,6 +1426,7 @@ DRAGGABLE FLOATING CAMERA WIDGET
   }
 
   function startExam() {
+    S.examStarted = true;
     g('modal-instr').style.display = 'none';
     g('exam-ui').style.display = 'block';
     const showCam = CFG.proctor.camera_enabled !== false;
@@ -1772,12 +1792,32 @@ DRAGGABLE FLOATING CAMERA WIDGET
   }
 
   /* ══════════════════════════════════
-     FRAME LOOP (Enhanced: 1s interval for faster detection)
+     FRAME LOOP
+     One frame every few seconds (the server says when, next_ms). 640x480 so
+     a phone is big enough for the detector. With it goes the face
+     fingerprint (128 numbers from face-api.js, computed here), which the
+     server compares with the registered face: the identity check runs on
+     every frame instead of once every 45 s. No clear single face, no
+     fingerprint, so a hand or a phone in front of the face is never taken
+     for a different person.
   ══════════════════════════════════ */
+  const FRAME_W = 640, FRAME_H = 480;
+  const identityOn = CFG.proctor.identity_check !== false;
+  async function faceFingerprint(canvas) {
+    if (!identityOn || !window.faceapi || !faceapi.nets.faceRecognitionNet.isLoaded) return null;
+    try {
+      const opts = new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.5 });
+      /* One pass: every face with its fingerprint; use it only when exactly one is clear */
+      const all = await faceapi.detectAllFaces(canvas, opts).withFaceLandmarks(true).withFaceDescriptors();
+      if (all.length !== 1 || all[0].detection.score < 0.6 || !all[0].descriptor) return null;
+      return all[0].descriptor.buffer.slice(0);   /* Float32Array bytes */
+    } catch (_) { return null; }
+  }
+
   function startFrameLoop() {
     if (!S.stream || !S.socket) return;
     const vid = g('monitor-video');
-    const cvs = Object.assign(document.createElement('canvas'), { width: 320, height: 240 });
+    const cvs = Object.assign(document.createElement('canvas'), { width: FRAME_W, height: FRAME_H });
     const ctx = cvs.getContext('2d');
     /* Only send frames if camera is enabled by faculty */
     const cameraOn = CFG.proctor.camera_enabled !== false;
@@ -1788,11 +1828,17 @@ DRAGGABLE FLOATING CAMERA WIDGET
       S.frameDelay = CFG.frameIntervalMs;
       S.sendFrame = () => {
         if (S.done) return;
-        if (!S.paused) {
-          ctx.drawImage(vid, 0, 0, 320, 240);
-          cvs.toBlob(blob => blob && blob.arrayBuffer().then(buf =>
-            S.socket.emit('frameBinary', { studentExamId: CFG.seId, frame: buf })
-          ), 'image/jpeg', 0.6);
+        if (!S.paused && vid.readyState >= 2) {
+          ctx.drawImage(vid, 0, 0, FRAME_W, FRAME_H);
+          Promise.all([
+            new Promise(res => cvs.toBlob(b => res(b ? b.arrayBuffer() : null), 'image/jpeg', 0.7)),
+            faceFingerprint(cvs)
+          ]).then(([buf, face]) => {
+            if (!buf || S.done) return;
+            const msg = { studentExamId: CFG.seId, frame: buf };
+            if (face) msg.face = face;
+            S.socket.emit('frameBinary', msg);
+          });
         }
         /* Fallback only: the reply normally reschedules this (see proctor_result) */
         clearTimeout(S._frameT);
@@ -1874,7 +1920,7 @@ DRAGGABLE FLOATING CAMERA WIDGET
       document.addEventListener(ev, e => {
         e.preventDefault(); e.stopImmediatePropagation();
         if (S.done) return;
-        logAct('clipboard_attempt', `${ev} blocked`, 'medium');
+        if (CFG.proctor.copy_paste_check !== false) logAct('clipboard_attempt', `${ev} blocked`, 'medium');
         addLog(`${ev} attempt blocked`, 'lw');
         toast('Blocked', `${ev} is not allowed during the exam.`, 'tw');
       }, true);
@@ -1906,7 +1952,7 @@ DRAGGABLE FLOATING CAMERA WIDGET
         (e.metaKey && e.altKey && ['i', 'j', 'c'].includes(e.key.toLowerCase()));
       if (blocked) {
         e.preventDefault(); e.stopImmediatePropagation();
-        logAct('keyboard_shortcut', `Blocked: ${e.key}`, 'medium');
+        if (CFG.proctor.copy_paste_check !== false) logAct('keyboard_shortcut', `Blocked: ${e.key}`, 'medium');
         addLog(`Blocked shortcut: ${e.key}`, 'lw');
       }
     }, true);
@@ -1928,7 +1974,7 @@ DRAGGABLE FLOATING CAMERA WIDGET
 
         if ((widthDiff || heightDiff) && !devToolsOpen && !S.done) {
           devToolsOpen = true;
-          logAct('devtools_detected', 'Developer tools opened', 'high');
+          if (CFG.proctor.devtools_check !== false) logAct('devtools_detected', 'Developer tools opened', 'high');
           addLog('Developer tools detected', 'le');
           toast('Security Alert', 'Developer tools detected. This has been logged.', 'td');
           handleTabSwitch('Developer tools detected');
@@ -1945,7 +1991,7 @@ DRAGGABLE FLOATING CAMERA WIDGET
       Object.defineProperty(_devtoolsCheck, 'id', {
         get: function() {
           if (!S.done) {
-            logAct('devtools_console', 'Console access detected', 'high');
+            if (CFG.proctor.devtools_check !== false) logAct('devtools_console', 'Console access detected', 'high');
           }
         }
       });
@@ -1983,27 +2029,37 @@ DRAGGABLE FLOATING CAMERA WIDGET
   async function handleTabSwitch(reason) {
     if (S.paused) return;              /* students may move while paused */
     S.tabs++;
-    const max = CFG.maxTabs;
+    const max = CFG.maxTabs;            /* null: recorded, never submits */
+    const of = max ? `${S.tabs}/${max}` : String(S.tabs);
 
     const fl = g('tab-flash');
     fl.classList.remove('on'); void fl.offsetHeight; fl.classList.add('on');
 
     g('tabNum').textContent = S.tabs;
-    g('pwTabs').textContent = `${S.tabs}/${max}`;
+    g('pwTabs').textContent = of;
     const tb = g('tab-counter');
-    if (S.tabs >= max) tb.className = 'tab-counter danger';
-    else if (S.tabs >= Math.ceil(max / 2)) tb.className = 'tab-counter warn';
+    if (max && S.tabs >= max) tb.className = 'tab-counter danger';
+    else if (S.tabs >= Math.ceil((max || 6) / 2)) tb.className = 'tab-counter warn';
 
     addLog(`Tab switch #${S.tabs}: ${reason}`, 'le');
-    await fetch(CFG.urls.tabUpd, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tab_switch_count: S.tabs }) }).catch(() => { });
-    await logAct('tab_switch', `${reason} (${S.tabs}/${max})`, 'high');
+    const upd = await fetch(CFG.urls.tabUpd, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tab_switch_count: S.tabs }) })
+      .then(r => r.json()).catch(() => ({}));
+    await logAct('tab_switch', `${reason} (${of})`, 'high');
 
-    if (S.tabs >= max) { toast('Exam Submitted', `Tab switches reached the limit. Your exam has been submitted.`, 'td'); setTimeout(() => autoSubmit('Maximum tab switches exceeded'), 2000); }
-    else { toast('Reminder', `Tab switch ${S.tabs} of ${max}. Please stay in the exam window.`, 'tw'); }
+    if ((max && S.tabs >= max) || upd.limit_reached) { toast('Exam Submitted', `Tab switches reached the limit. Your exam has been submitted.`, 'td'); setTimeout(() => autoSubmit('Maximum tab switches exceeded'), 2000); }
+    else { toast('Reminder', max ? `Tab switch ${S.tabs} of ${max}. Please stay in the exam window.` : 'Leaving the exam window is recorded. Please stay in the exam window.', 'tw'); }
   }
 
   async function logAct(type, desc, sev) {
-    return fetch(CFG.urls.logAct, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ activity_type: type, description: desc, severity: sev }) }).catch(() => { });
+    const r = await fetch(CFG.urls.logAct, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ activity_type: type, description: desc, severity: sev }) })
+      .then(res => res.json()).catch(() => null);
+    if (r && typeof r.counted === 'number') { S.viol = r.counted; updateViolUI(); }
+    if (r && r.terminated && !S.done) {
+      addLog('Warning limit reached', 'le');
+      toast('Exam Submitted', 'The warning limit was reached. Your exam is being submitted.', 'td');
+      setTimeout(() => autoSubmit('Warning limit reached'), 3000);
+    }
+    return r;
   }
 
   /* ══════════════════════════════════
@@ -2140,11 +2196,11 @@ DRAGGABLE FLOATING CAMERA WIDGET
   }
 
   function updateViolUI() {
-    const n = S.viol, mx = CFG.maxViol;
-    g('violNum').textContent = `${n}/${mx}`;
+    const n = S.viol, mx = CFG.maxViol || Infinity;
+    g('violNum').textContent = CFG.maxViol ? `${n}/${CFG.maxViol}` : String(n);
     g('pwViol').textContent = n;
     g('pwViol').className = n === 0 ? 'pv pv-ok' : n < mx ? 'pv pv-warn' : 'pv pv-bad';
-    const pipsToShow = Math.min(mx, 15); // cap visual pips at 15
+    const pipsToShow = Math.min(CFG.maxViol || 0, 15); // cap visual pips at 15
     for (let i = 0; i < pipsToShow; i++) {
       const p = g(`vp${i}`);
       if (!p) continue;
@@ -2187,6 +2243,7 @@ DRAGGABLE FLOATING CAMERA WIDGET
     const P = CFG.proctor;
     const active = [];
     if (P.camera_enabled !== false) active.push('your face in view (camera)');
+    if (P.camera_enabled !== false && P.identity_check !== false) active.push('that you are the registered student');
     if (P.head_pose === true) active.push('looking away from the screen');
     if (P.object_detection === true) active.push('phones and books in view');
     if (P.voice_detection === true) active.push('talking (no audio is recorded)');
@@ -2195,8 +2252,8 @@ DRAGGABLE FLOATING CAMERA WIDGET
       el.textContent = 'No active monitoring for this exam.';
     } else {
       const list = active.join(', ');
-      el.textContent = 'This exam monitors: ' + list + '. You will get gentle reminders; after '
-        + CFG.maxViol + ' reminders the exam is submitted automatically.';
+      el.textContent = 'This exam monitors: ' + list + '. You will get reminders'
+        + (CFG.maxViol ? '; after ' + CFG.maxViol + ' warnings the exam is submitted automatically.' : '.');
     }
   }
 
@@ -2503,7 +2560,9 @@ DRAGGABLE FLOATING CAMERA WIDGET
 
       /* Extended / secondary display */
       const isExtended = window.screen && window.screen.isExtended;
-      if (isExtended) {
+      if (isExtended && CFG.proctor.allow_multi_screen === true) {
+        devTags += tag('Second screen allowed', 'st-info');
+      } else if (isExtended) {
         devTags += tag('External Monitor Connected', 'st-warn');
         issues.push('External monitor');
         devState = 'warn';
@@ -2771,65 +2830,6 @@ DRAGGABLE FLOATING CAMERA WIDGET
     }, 500);
   }
 
-  /* Server-side check against the student's REGISTERED face.
-     compareExamFace() below only compares against the reference captured at
-     calibration, which is self-referential — if a substitute sits down before
-     calibration they become their own reference. This closes that hole. */
-  async function verifyAgainstRegisteredFace() {
-    if (S.done || !window.faceapi || !S.stream) return;
-    try {
-      const v = g('monitor-video');
-      if (!v || v.readyState < 2 || !v.videoWidth) return;
-
-      const opts = new faceapi.TinyFaceDetectorOptions({ scoreThreshold: 0.4 });
-      const det = await detectFace(v, opts);
-      if (!det || !det.descriptor) return;
-
-      const res = await fetch("{{ url_for('auth.face_exam_check') }}", {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
-        body: JSON.stringify({ descriptor: Array.from(det.descriptor), student_exam_id: CFG.seId })
-      });
-      const data = await res.json();
-
-      /* The server flags only after two mismatches in a row, so a hand or a
-         phone briefly in front of the face does not count as a different person */
-      if (data.checked && data.match === false && data.flagged) {
-        addLog('Face does not match the registered student', 'le');
-        S.viol++; updateViolUI();
-        safeToast('Identity Alert',
-          'The face at the camera does not match the student registered for this account. '
-          + 'This has been reported to your instructor.',
-          'td', 'registered_face_mismatch');
-      } else if (data.checked && data.match === false) {
-        addLog('Face not clearly visible for the identity check', 'lw');
-        safeToast('Reminder', 'Please keep your face clearly visible to the camera.', 'tw', 'face_visible');
-      }
-    } catch (e) { /* network hiccup — the next tick retries */ }
-  }
-
-  /* Face identity comparison during exam — called every 30s */
-  async function compareExamFace() {
-    if (!S.refDescriptor || !window.faceapi || S.done) return;
-    try {
-      const v = g('monitor-video');
-      if (!v || v.readyState < 2 || !v.videoWidth) return;
-      const opts = new faceapi.TinyFaceDetectorOptions({ scoreThreshold: 0.4 });
-      const det = await detectFace(v, opts);
-      if (!det) return;
-      const dist = faceapi.euclideanDistance(S.refDescriptor, Array.from(det.descriptor));
-      console.log(`🔍 Face identity distance: ${dist.toFixed(3)}`);
-      /* Page-only comparison with the calibration photo: a reminder, never a
-         warning. The server-side check against the registered face decides. */
-      S._localFaceMiss = dist > 0.55 ? (S._localFaceMiss || 0) + 1 : 0;
-      if (S._localFaceMiss >= 2) {
-        S._localFaceMiss = 0;
-        addLog('Face not clearly visible', 'lw');
-        safeToast('Reminder', 'Please keep your face clearly visible to the camera.', 'tw', 'face_visible');
-      }
-    } catch (e) { console.warn('Face compare error:', e); }
-  }
-
   /* ══════════════════════════════════
      MICROPHONE METER (syscheck pre-exam test)
      Note: _audioCtx is already declared above by the exam audio monitor — reused here
@@ -2943,6 +2943,23 @@ DRAGGABLE FLOATING CAMERA WIDGET
   /* ══════════════════════════════════
      EXTERNAL DEVICE POLLING
   ══════════════════════════════════ */
+  /* Before the exam a second screen or an external device blocks the start;
+     during it, one appearing is recorded once (and again only after it was
+     removed). The teacher can allow either. */
+  const allowScreens = CFG.proctor.allow_multi_screen === true;
+  const allowDevices = CFG.proctor.allow_external_devices === true;
+  const _devSeen = { screen: false, device: false };
+  function examRunning() { return S.examStarted && !S.done; }
+  function noteDuringExam(kind, present, what) {
+    if (!examRunning()) { _devSeen[kind] = present; return; }
+    if (present && !_devSeen[kind]) {
+      addLog(what, 'le');
+      toast('Warning', what + '. This is not allowed and has been recorded.', 'td');
+      logAct(kind === 'screen' ? 'second_screen' : 'external_device', what, 'high');
+    }
+    _devSeen[kind] = present;
+  }
+
   async function pollExternalDevices() {
     try {
       const devices = await navigator.mediaDevices.enumerateDevices();
@@ -2954,8 +2971,14 @@ DRAGGABLE FLOATING CAMERA WIDGET
       const extMics = mics.filter(m => m.label && /bluetooth|airpod|headset|jabra|plantronics|sennheiser|corsair|steelseries|gaming/i.test(m.label));
       const isExtended = window.screen && window.screen.isExtended;
       const isBadResolution = window.screen.width > 2560;
+      const screenIssue = !allowScreens && !!(isExtended || isBadResolution);
+      const deviceIssue = !allowDevices && (extCams.length > 0 || extMics.length > 0);
 
-      if (isExtended || isBadResolution) {
+      noteDuringExam('screen', screenIssue, 'A second screen was connected');
+      noteDuringExam('device', deviceIssue, 'An external device was connected'
+        + (extCams.length || extMics.length ? ' (' + extCams.concat(extMics).map(d => d.label).join(', ').slice(0, 80) + ')' : ''));
+
+      if (screenIssue) {
         scBlock('ext_monitor', 'Disconnect external monitor to proceed');
         scSetStatus('devices', 'warn', null);
         scSetDesc('devices', `External monitor detected — please disconnect it<div class="sc-tag-row"><span class="sc-tag st-warn">External monitor</span><span class="sc-tag st-info">${window.screen.width}×${window.screen.height}</span></div>`);
@@ -2963,14 +2986,14 @@ DRAGGABLE FLOATING CAMERA WIDGET
       } else {
         scUnblock('ext_monitor');
       }
-      if (extCams.length > 0) {
+      if (!allowDevices && extCams.length > 0) {
         scBlock('ext_camera', 'Disconnect external camera to proceed');
         scSetDesc('devices', `External camera detected — please disconnect<div class="sc-tag-row">${extCams.map(c=>tag(c.label.slice(0,20), 'st-warn')).join('')}</div>`);
         return false;
       } else {
         scUnblock('ext_camera');
       }
-      if (extMics.length > 0) {
+      if (!allowDevices && extMics.length > 0) {
         scBlock('ext_mic', 'Disconnect external mic/headset to proceed');
         scSetDesc('devices', `External audio device — headsets not allowed<div class="sc-tag-row">${extMics.map(m=>tag(m.label.slice(0,20), 'st-warn')).join('')}</div>`);
         return false;
@@ -3150,9 +3173,8 @@ DRAGGABLE FLOATING CAMERA WIDGET
 
     /* ── Periodic background tasks ── */
     setInterval(() => { try { pollExternalDevices(); } catch(_){} }, 3000);
-    setInterval(() => { try { compareExamFace();    } catch(_){} }, 30000);
-    /* Registered-face check, offset so the two do not fire together */
-    setInterval(() => { try { verifyAgainstRegisteredFace(); } catch(_){} }, 45000);
+    /* Identity is checked with every camera frame: the frame loop attaches
+       the face fingerprint and the server compares it with the registered face */
   })();
 </script>
 

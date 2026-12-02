@@ -497,14 +497,15 @@ def face_enroll():
                         'message': 'That liveness check expired. Please start again.'}), 400
 
     live, reason, detail = face_service.process_liveness_sequence(
-        payload.get('steps'), challenge)
+        payload.get('steps'), challenge, require_full_face=True)
 
     if not live:
         _log_face(current_user.username, 'enroll', user_id=current_user.id,
                   reason=reason, liveness_passed=False, detail=detail)
         return jsonify({
             'success': False,
-            'spoof': True,
+            'spoof': not reason.startswith('partial_face'),
+            'partial_face': reason.startswith('partial_face'),
             'message': _liveness_message(reason),
             'reason': reason,
         }), 403
@@ -533,6 +534,8 @@ def face_enroll():
 
 def _liveness_message(reason: str) -> str:
     """Turn an internal reason code into something a student can act on."""
+    if reason.startswith('partial_face'):
+        return face_service.FULL_FACE_MESSAGE
     if reason.startswith('presentation_attack'):
         return ('This looks like a photo or a screen rather than a live person. '
                 'Please face the camera directly — do not hold up a phone or a printed photo.')

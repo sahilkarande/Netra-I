@@ -351,8 +351,8 @@ def create_exam():
             for message in errors:
                 flash(message, 'error')
             # Hand the submitted values back so nothing typed is lost.
-            return render_template('faculty/create_exam.html',
-                                   form=request.form), 400
+            return render_template('faculty/create_exam.html', form=request.form,
+                                   **_proctor_form_context(request.form)), 400
 
         try:
             db.session.add(new_exam)
@@ -361,8 +361,8 @@ def create_exam():
             db.session.rollback()
             current_app.logger.exception('create_exam failed')
             flash('Could not create the exam. Please try again.', 'error')
-            return render_template('faculty/create_exam.html',
-                                   form=request.form), 500
+            return render_template('faculty/create_exam.html', form=request.form,
+                                   **_proctor_form_context(request.form)), 500
 
         summary = exam_builder.summarise(new_exam)
         key_note = (f" Access key: {summary['access_key']}."
@@ -370,7 +370,71 @@ def create_exam():
         flash(f"Exam \"{new_exam.title}\" created.{key_note} Now add questions.", 'success')
         return redirect(url_for('faculty.upload_questions', exam_id=new_exam.id))
 
-    return render_template('faculty/create_exam.html', form={})
+    return render_template('faculty/create_exam.html', form={}, **_proctor_form_context({}))
+
+
+def _standard_proctor_settings():
+    from backend.services import proctor_rules
+    settings = dict(Exam.PROCTOR_DEFAULTS)
+    settings.update(sensitivity='medium', object_detection=True, head_pose=False)
+    return proctor_rules.normalise(settings)
+
+
+def _saved_proctor_defaults(user):
+    from backend.services import proctor_rules
+    try:
+        saved = json.loads(user.proctor_defaults or '') if user.proctor_defaults else None
+    except (ValueError, TypeError):
+        saved = None
+    if not isinstance(saved, dict):
+        return None
+    merged = _standard_proctor_settings()
+    merged.update(saved)
+    return proctor_rules.normalise(merged)
+
+
+def _proctor_form_context(form):
+    """Starting values for the proctoring panel: what was just submitted (on a
+    validation error), else this faculty's saved defaults, else the standard."""
+    from backend.services import proctor_rules
+    start = None
+    raw = form.get('proctor_settings_json') if form else None
+    if raw:
+        try:
+            start = json.loads(raw)
+        except (ValueError, TypeError):
+            start = None
+    saved = _saved_proctor_defaults(current_user)
+    standard = _standard_proctor_settings()
+    if not isinstance(start, dict):
+        start = saved or standard
+    return {'proctor_start': start, 'proctor_standard': standard,
+            'proctor_has_saved': saved is not None, 'proctor_cases': proctor_rules.CASES,
+            'proctor_limits': {'warnings': (proctor_rules.WARNINGS_MIN, proctor_rules.WARNINGS_MAX),
+                               'tabs': (proctor_rules.TABS_MIN, proctor_rules.TABS_MAX)}}
+
+
+@faculty_bp.route('/api/faculty/proctor-defaults', methods=['POST', 'DELETE'])
+@login_required
+@staff_required
+def save_proctor_defaults():
+    """Save (POST) or clear (DELETE) this faculty's default proctoring settings."""
+    from backend.services import proctor_rules
+    if request.method == 'DELETE':
+        current_user.proctor_defaults = None
+        db.session.commit()
+        return jsonify({'success': True, 'settings': _standard_proctor_settings()})
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'success': False, 'error': 'Send the settings as JSON.'}), 400
+    errors = proctor_rules.range_errors(data)
+    if errors:
+        return jsonify({'success': False, 'error': ' '.join(errors)}), 400
+    from backend.services.exam_builder import build_proctor_settings
+    settings = build_proctor_settings({'proctor_settings_json': json.dumps(data)})
+    current_user.proctor_defaults = json.dumps(settings)
+    db.session.commit()
+    return jsonify({'success': True, 'settings': settings})
 
 
 @faculty_bp.route('/faculty/import_students', methods=['POST'])
@@ -2188,8 +2252,19 @@ def proctor_status(student_exam_id):
                   .limit(100).all())
 
     from backend.services import integrity as integrity_service
+    from backend.services import attempt_events
+    everything = attempt_events.timeline(
+        se.id, evidence_url=lambda v: (url_for('faculty.violation_evidence', violation_id=v.id)
+                                       if _evidence_file(v) else None))
+    student = se.student
     return jsonify({
         "success": True,
+        "student": {"name": (student.full_name or student.username) if student else 'Removed student',
+                    "prn": (student.prn_number if student else None) or ''},
+        "tab_switches": se.tab_switch_count or 0,
+        "events": everything['events'],
+        "counts": everything['counts'],
+        "flag_total": everything['flags'],
         "integrity": integrity_service.assess(se).as_dict(),
         "total_violations": se.total_violations or 0,
         "proctoring_status": se.proctoring_status or 'active',

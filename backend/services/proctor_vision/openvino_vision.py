@@ -133,7 +133,8 @@ class ProctorState:
     warning_count: int = 0
     object_history: list = field(default_factory=list)   # kinds seen in recent checks
     start_objects: list = field(default_factory=list)    # phone/book-like things already in view at calibration
-    flagged_places: list = field(default_factory=list)   # (kind, box) already flagged once
+    flagged_places: list = field(default_factory=list)   # [kind, box, last check seen, time flagged]
+    object_checks: int = 0                               # phone/book checks so far
     last_face_time: float = field(default_factory=time.time)
     terminated: bool = False
 
@@ -473,26 +474,47 @@ class OpenVINOProctor:
         self.state.start_objects = [(d['kind'], d['box']) for d in found]
         return [d['kind'] for d in found]
 
+    # A flagged place is forgotten once nothing is seen there for this many
+    # checks in a row, so a phone put away and shown again in the same spot
+    # is flagged again; furniture that is always there is flagged only once.
+    PLACE_MEMORY_CHECKS = 2
+    # Something that stays in view is flagged again after this long
+    PLACE_REFLAG_SEC = 60.0
+
     def _confirmed_objects(self, frame_bgr):
         """Objects seen in at least 2 of the last 3 checks, so one misread
         frame (a dark wallet, a calculator) never raises anything. Things that
         were already in the same place at calibration are background."""
+        self.state.object_checks += 1
+        check = self.state.object_checks
         found = [d for d in self._detect_objects(frame_bgr)
                  if not any(kind == d['kind'] and _iou(box, d['box']) >= 0.3
                             for kind, box in self.state.start_objects)]
         history = self.state.object_history
         history.append({d['kind'] for d in found})
         del history[:-3]
+
+        # places: [kind, box, last check it was seen, time flagged]
+        now = time.time()
+        places = self.state.flagged_places
+        for d in found:
+            for place in places:
+                if place[0] == d['kind'] and _iou(place[1], d['box']) >= 0.5:
+                    place[2] = check
+        places[:] = [p for p in places if check - p[2] < self.PLACE_MEMORY_CHECKS]
+
         confirmed = []
         for d in sorted(found, key=lambda d: -d['score']):
             if sum(1 for seen in history if d['kind'] in seen) >= 2 and d['kind'] not in {c['kind'] for c in confirmed}:
-                # One flag per place: something that has not moved since it was
-                # flagged (furniture, or a phone left lying there) is not
-                # flagged again; a phone that moves is.
-                if any(kind == d['kind'] and _iou(box, d['box']) >= 0.5 for kind, box in self.state.flagged_places):
+                if not self._can_warn(d['kind']):
                     continue
-                self.state.flagged_places.append((d['kind'], d['box']))
-                confirmed.append(d)
+                # One flag per place while it stays there (see PLACE_MEMORY_CHECKS)
+                same = [p for p in places if p[0] == d['kind'] and _iou(p[1], d['box']) >= 0.5]
+                if same and now - max(p[3] for p in same) < self.PLACE_REFLAG_SEC:
+                    continue
+                place = [d['kind'], d['box'], check, now]
+                places.append(place)
+                confirmed.append(dict(d, place=place))
         return confirmed
 
     def _capture_evidence(self, frame: np.ndarray, violation_type: str) -> Optional[str]:
@@ -525,31 +547,30 @@ class OpenVINOProctor:
     # CORE: Per-type cooldowns — different violations don't block each other
     # ═══════════════════════════════════════════════════════════════════
 
-    def _can_warn(self):
-        """Check if enough time has passed since last warning (global)."""
-        now = time.time()
-        # Global minimum gap: based on sensitivity setting
-        if now - self.state.last_warning_time < self.warning_cooldown:
-            return False
-        return True
+    # Serious cases are never held back long: a phone or another person
+    # shown again after a warning must be caught again quickly.
+    SERIOUS = ('multiple_faces', 'mobile_phone', 'book')
+    SERIOUS_COOLDOWN = 8.0
 
-    def _can_warn_type(self, violation_type):
-        """Check per-type cooldown — so a face warning doesn't block object detection."""
-        now = time.time()
-        # Global minimum: based on sensitivity
-        if now - self.state.last_warning_time < self.warning_cooldown:
-            return False
-        # Per-type cooldown: same as global cooldown
+    def _cooldown_for(self, violation_type):
+        if violation_type in self.SERIOUS:
+            return min(self.warning_cooldown, self.SERIOUS_COOLDOWN)
+        return self.warning_cooldown
+
+    def _can_warn(self, violation_type="general"):
+        """Per-type cooldown only: a 'no face' warning must never hide a phone
+        or another person seen a moment later."""
         if not hasattr(self.state, '_type_cooldowns'):
             self.state._type_cooldowns = {}
         last_time = self.state._type_cooldowns.get(violation_type, 0)
-        if now - last_time < self.warning_cooldown:
-            return False
-        return True
+        return time.time() - last_time >= self._cooldown_for(violation_type)
+
+    def _can_warn_type(self, violation_type):
+        return self._can_warn(violation_type)
 
     def _issue_warning(self, reason, violation_type="general", frame=None):
         """Issue a single warning. Respects per-type cooldown. Captures evidence image."""
-        if not self._can_warn():
+        if not self._can_warn(violation_type):
             return "NORMAL", {"message": "Cooldown active", "faces_detected": 1}
 
         now = time.time()
@@ -567,6 +588,7 @@ class OpenVINOProctor:
 
         details = {
             "message": reason,
+            "reason": reason,
             "severity": "low",  # Keep severity low — don't scare students
             "violation_type": violation_type,
             "warning_count": self.state.warning_count,
@@ -707,6 +729,7 @@ class OpenVINOProctor:
                         "reason": f"{obj['label']} in view — please put it away",
                         "type": obj['kind'],
                         "frame": marked,
+                        "place": obj.get('place'),
                     })
                     break  # One object warning per frame is enough
 
@@ -784,6 +807,11 @@ class OpenVINOProctor:
                 violations_found.sort(key=lambda v: VIOLATION_PRIORITY.get(v["type"], 5))
                 for v in violations_found:
                     if self._can_warn_type(v["type"]):
+                        # An object not reported this time must not count as
+                        # flagged: forget its place so the next check can.
+                        for other in violations_found:
+                            if other is not v and other.get("place") in self.state.flagged_places:
+                                self.state.flagged_places.remove(other["place"])
                         return self._issue_warning(
                             v["reason"],
                             violation_type=v["type"],

@@ -332,8 +332,22 @@ teacher reads out in the hall, so nobody can start early or from home.
 | **Medium** | Balanced — the default | Most exams |
 | **High** | Small movements count; detects faces at low confidence | High-stakes, supervised halls |
 
-Faculty also choose individually whether camera, head-tracking, object detection, microphone
-monitoring and tab-switch counting are each on or off.
+Faculty also choose, case by case, what is watched and what counts toward the automatic submit:
+face not visible, another person, a different person (not the registered student), looking away,
+phone or book, talking, developer tools, copy and paste, a second screen and external devices
+(headsets, external cameras). A second screen or external devices can be **allowed** for an exam.
+
+| Limit | Allowed values | Default |
+|---|---|---|
+| Warnings before the exam is submitted | 1 to 100, or switched off | 25 |
+| Tab switches before the exam is submitted | 1 to 20, or switched off | 5 |
+
+A case that is watched but not ticked for auto-submit is still flagged and shown to staff; it
+just never ends the exam. Each faculty can save these settings as **their default** for new exams.
+
+**Seeing everything:** for every student, staff can open one list of everything flagged — tab
+switches, a different face, a phone, developer tools, copy and paste, a second screen — with the
+time and, for camera flags, the photo.
 
 **Live control while the exam runs:** the live console (above) — messages, pause and resume,
 extra time for one student — plus extending everyone's time and ending the exam for everybody.

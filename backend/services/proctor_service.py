@@ -37,7 +37,7 @@ HEARTBEAT_TIMEOUT = 30
 
 # How often a student's camera frame is actually inspected. The client is told
 # this same number, so it never uploads frames the server will only discard.
-FRAME_INTERVAL_SEC = float(os.getenv('NETRA_FRAME_INTERVAL_SEC', '4.0'))
+FRAME_INTERVAL_SEC = float(os.getenv('NETRA_FRAME_INTERVAL_SEC', '3.0'))
 
 # Shared face detector
 _FACE_CASCADE = None
@@ -138,9 +138,17 @@ def vision_config(student_exam, exam):
     (services/vision_worker.py). Built once per attempt and cached."""
     cfg = _vision_configs.get(student_exam.id)
     if cfg is None:
+        from backend.services import proctor_rules
+        rules = proctor_rules.normalise(safe_get_proctor_settings(exam))
+        # The worker only reports what it sees; whether the exam ends is
+        # decided here (proctor_rules.after_flag), so its own limit is off.
+        flags = dict(rules, max_warnings=10 ** 6)
         cfg = {
             'attempt_id': student_exam.id,
-            'flags': safe_get_proctor_settings(exam),
+            'exam_id': exam.id,
+            'student_id': student_exam.student_id,
+            'rules': rules,
+            'flags': flags,
             'evidence_dir': evidence_dir_for(student_exam, exam),
             # Engine state lives in memory; after a restart, carry on from the
             # warnings already recorded rather than starting at zero.
@@ -181,8 +189,10 @@ def cleanup_proctor_instance(student_exam_id: int):
     _last_frame_processed.pop(student_exam_id, None)
     from backend.services.live_console import drop_thumb
     from backend.services.voice_judge import forget
+    from backend.services import identity_watch
     drop_thumb(student_exam_id)
     forget(student_exam_id)
+    identity_watch.forget(student_exam_id)
 
 
 def log_proctor_event(student_exam_id: int, event_type: str, severity: str,

@@ -231,9 +231,37 @@ def _vision():
     return _VISION
 
 
+# ── Full face ───────────────────────────────────────────────────────────────
+
+# Registration needs the whole face: a face cut off at the frame edge, or
+# half hidden, gives a fingerprint that later fails to match the student.
+FULL_FACE_EDGE = 0.02        # face box must stay this far (share of the frame) from every edge
+FULL_FACE_MIN_WIDTH = 0.15   # and be at least this wide (share of the frame width)
+FULL_FACE_MIN_RATIO = 0.55   # width / height; a half face is a tall, narrow box
+
+FULL_FACE_MESSAGE = ('Your full face must be visible to register: forehead to chin, both eyes and '
+                     'your mouth, with nothing covering it. Sit back a little, keep your face in the '
+                     'middle of the frame, and try again.')
+
+
+def full_face_problem(frame, box):
+    """None when the whole face is in the frame, else a short reason code."""
+    h, w = frame.shape[:2]
+    x1, y1, x2, y2 = [float(v) for v in box]
+    ex, ey = w * FULL_FACE_EDGE, h * FULL_FACE_EDGE
+    if x1 < ex or y1 < ey or x2 > w - ex or y2 > h - ey:
+        return 'cut_off'
+    bw, bh = x2 - x1, y2 - y1
+    if bw < w * FULL_FACE_MIN_WIDTH:
+        return 'too_far'
+    if bh <= 0 or bw / bh < FULL_FACE_MIN_RATIO:
+        return 'half_face'
+    return None
+
+
 # ── The gate: liveness, then identity ──────────────────────────────────────
 
-def process_liveness_sequence(steps, challenge) -> Tuple[bool, str, dict]:
+def process_liveness_sequence(steps, challenge, require_full_face=False) -> Tuple[bool, str, dict]:
     """Validate a completed challenge and prove the subject is live.
 
     ``steps`` is the client's submission: one entry per challenge action, each
@@ -292,6 +320,10 @@ def process_liveness_sequence(steps, challenge) -> Tuple[bool, str, dict]:
 
         if action == LV.ACTION_CENTER:
             ref_yaw, ref_pitch = yaw, pitch
+            if require_full_face:
+                problem = full_face_problem(frame, (x1, y1, x2, y2))
+                if problem:
+                    return False, f'partial_face:{problem}', {}
 
         if ref_yaw is None:
             return False, 'no_center_reference', {}
@@ -346,6 +378,13 @@ def process_liveness_sequence(steps, challenge) -> Tuple[bool, str, dict]:
         return False, verdict_reason, detail
 
     return True, 'live', detail
+
+
+def _forget_cached_face(user_id):
+    """The in-exam identity check caches registered faces; drop a changed one."""
+    if user_id is not None:
+        from backend.services import identity_watch
+        identity_watch.forget_user(user_id)
 
 
 # ── Public API ──────────────────────────────────────────────────────────────
@@ -417,6 +456,7 @@ def enroll_face(user: User, samples: List[List[float]], actor=None,
             record.reset_by = getattr(actor, 'id', None)
             record.reset_at = datetime.utcnow()
         db.session.commit()
+        _forget_cached_face(user.id)
 
         audit(user.id, 'reset' if force else 'enrolled', actor=actor,
               sample_count=len(samples), liveness_score=liveness_score,
@@ -443,6 +483,7 @@ def reset_enrollment(subject: User, actor: User, reason: str = None,
 
         db.session.delete(record)
         db.session.commit()
+        _forget_cached_face(subject.id)
 
         audit(subject.id, 'reset_cleared', actor=actor, reason=reason,
               ip_address=ip_address)
@@ -502,6 +543,7 @@ def delete_enrollment(user: User, actor=None, ip_address=None) -> Tuple[bool, st
     try:
         db.session.delete(record)
         db.session.commit()
+        _forget_cached_face(user.id)
         audit(user.id, 'deleted', actor=actor, ip_address=ip_address)
         return True, 'Face data deleted.'
     except Exception:

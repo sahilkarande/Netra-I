@@ -361,14 +361,14 @@
           <button type="button" class="nx-btn nx-btn--secondary" data-decision="invalidate" data-nx-confirm="Invalidate this attempt?"><i class="bi bi-x-octagon" aria-hidden="true"></i><span>Invalidate</span></button>
         </div>
       </div>
-      <h3 class="nx-eyebrow nx-mt-4">Timeline</h3>
-      <ol class="nx-timeline" id="reviewTimeline"></ol>
-      <p class="nx-help" id="reviewEmpty" hidden>No flagged moments were stored for this attempt.</p>
+      <h3 class="nx-eyebrow nx-mt-4">Everything flagged</h3>
+      <div class="nx-events" id="reviewEvents"></div>
     </div>
   </div>
 </dialog>
 {% endblock %}
 
 {% block extra_js %}
+<script src="{{ url_for('static', filename='js/attempt_events.js') }}"></script>
 <script src="{{ url_for('static', filename='js/pages/analytics.js') }}"></script>
 {% endblock %}

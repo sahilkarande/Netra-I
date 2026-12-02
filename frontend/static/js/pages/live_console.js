@@ -1,6 +1,10 @@
 /*
  * Live console (faculty/live.html)
- *   - polls the live feed every few seconds (paused while the tab is hidden)
+ *   - pushed over Socket.IO: a new snapshot updates its tile at once; a flag,
+ *     tab switch or message refreshes the feed at once
+ *   - also polls the feed every few seconds for clocks and presence
+ *     (paused while the tab is hidden)
+ *   - per student: every flag so far (Flags), with evidence images
  *   - one tile per student writing: snapshot, time left, progress, integrity,
  *     flags, last flag, online state
  *   - per student: message, pause / resume, +5 min, end
@@ -116,6 +120,7 @@
       actions.appendChild(b);
       return b;
     }
+    action('events', 'list-ul', 'Flags');
     action('message', 'chat-left-text', 'Message');
     var pauseBtn = action('pause', 'pause-circle', 'Pause');
     action('time', 'plus-circle', '5 min', { 'data-nx-confirm': 'Add 5 min?', 'aria-label': 'Add 5 minutes' });
@@ -167,11 +172,8 @@
     pb.querySelector('i').className = 'bi bi-' + (st.paused ? 'play-circle' : 'pause-circle');
     pb.querySelector('span').textContent = st.paused ? 'Resume' : 'Pause';
 
-    if (st.thumb_at && st.thumb_at !== t.thumbAt) {
-      t.thumbAt = st.thumb_at;
-      t.img.src = urlFor('data-snapshot', st.id) + '?t=' + st.thumb_at;
-      t.img.hidden = false;
-      t.none.hidden = true;
+    if (st.thumb_at && (!t.thumbAt || st.thumb_at > t.thumbAt)) {
+      showThumb(t, st.id, st.thumb_at);
     } else if (!st.thumb_at) {
       t.img.hidden = true;
       t.none.hidden = false;
@@ -206,12 +208,43 @@
     document.getElementById('liveNoMatch').hidden = !students.length || shown > 0;
   }
 
+  function showThumb(t, id, at) {
+    if (!at || at === t.thumbAt) return;
+    t.thumbAt = at;
+    t.img.src = urlFor('data-snapshot', id) + '?t=' + at;
+    t.img.hidden = false;
+    t.none.hidden = true;
+  }
+
+  /* ── Push (Socket.IO) ──────────────────────────────────────── */
+  var soonT = null, lastPoll = 0;
+  function pollSoon() {
+    /* Many changes at once (a whole hall) still mean one refresh a second at most */
+    if (soonT) return;
+    var wait = Math.max(250, 1000 - (Date.now() - lastPoll));
+    soonT = setTimeout(function () { soonT = null; if (!document.hidden) poll(); }, wait);
+  }
+  if (window.io) {
+    var socket = window.io({ transports: ['websocket', 'polling'] });
+    var join = function () { socket.emit('join_live', { exam_id: Number(root.getAttribute('data-exam-id')) }); };
+    socket.on('connect', join);
+    socket.on('live_thumb', function (d) {
+      var t = tiles[d.id];
+      if (t && !document.hidden) showThumb(t, d.id, d.at);
+    });
+    socket.on('live_changed', function (d) {
+      pollSoon();
+      if (eventsFor && d.id === eventsFor.id) loadEvents();
+    });
+  }
+
   /* ── Feed ──────────────────────────────────────────────────── */
   var statValues = document.querySelectorAll('.nx-grid-stats .nx-stat__value');
   function setStat(i, v) { if (statValues[i]) statValues[i].textContent = String(v); }
 
   function poll() {
     clearTimeout(timer);
+    lastPoll = Date.now();
     fetch(root.getAttribute('data-feed'), { headers: { 'X-Requested-With': 'XMLHttpRequest' }, cache: 'no-store' })
       .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
       .then(function (d) {
@@ -314,11 +347,44 @@
     });
   });
 
+  /* ── Every flag of one student ─────────────────────────────── */
+  var evDialog = document.getElementById('eventsDialog');
+  var eventsFor = null;
+  function loadEvents() {
+    if (!eventsFor) return;
+    var id = eventsFor.id;
+    fetch(urlFor('data-events', id), { headers: { 'X-Requested-With': 'XMLHttpRequest' }, cache: 'no-store' })
+      .then(function (r) { if (!r.ok) throw new Error('Could not load the flags.'); return r.json(); })
+      .then(function (d) {
+        if (!eventsFor || eventsFor.id !== id) return;
+        document.getElementById('eventsLoading').hidden = true;
+        document.getElementById('eventsSub').textContent =
+          (d.flag_total || 0) + ' flag(s) · ' + (d.tab_switches || 0) + ' tab switch(es)';
+        window.NetraEvents.render(document.getElementById('eventsBody'), d);
+      })
+      .catch(function (e) { document.getElementById('eventsLoading').textContent = e.message; });
+  }
+  function openEvents(st) {
+    eventsFor = st;
+    document.getElementById('eventsTitle').textContent = 'Flags · ' + st.name;
+    document.getElementById('eventsSub').textContent = st.prn;
+    document.getElementById('eventsLoading').hidden = false;
+    document.getElementById('eventsLoading').textContent = 'Loading…';
+    document.getElementById('eventsBody').textContent = '';
+    if (evDialog.showModal) evDialog.showModal(); else evDialog.setAttribute('open', '');
+    loadEvents();
+  }
+  function closeEvents() { eventsFor = null; if (evDialog.close) evDialog.close(); else evDialog.removeAttribute('open'); }
+  document.querySelectorAll('[data-events-close]').forEach(function (b) { b.addEventListener('click', closeEvents); });
+  evDialog.addEventListener('close', function () { eventsFor = null; });
+  evDialog.addEventListener('click', function (e) { if (e.target === evDialog) closeEvents(); });
+
   /* ── Per-student actions ───────────────────────────────────── */
   function onAction(id, act, btn) {
     var st = tiles[id] && tiles[id].current;
     if (!st) return;
     if (act === 'message' || act === 'pause') { openDialog(act, st); return; }
+    if (act === 'events') { openEvents(st); return; }
     if ((act === 'time' || act === 'end') && !confirmPress(btn)) return;
     var body = { action: act };
     if (act === 'time') body.minutes = 5;

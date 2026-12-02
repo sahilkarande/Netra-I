@@ -235,17 +235,23 @@ class Student:
 
     def connect_socket(self):
         if self.transport == 'websocket':
+            # As a browser does: open over long-polling (where the server reads
+            # the signed-in session), then upgrade to a websocket. A websocket
+            # opened directly is not signed in, and every event is ignored.
             import simple_websocket            # ships with python-engineio, which the server needs
-            url = self.base.replace('http', 'ws', 1) + '/socket.io/?EIO=4&transport=websocket'
+            opened = self._eio('GET')
+            self.sid = json.loads(opened[1:].split('\x1e')[0])['sid']
+            self._eio('POST', '40')
+            if not self._eio('GET').startswith('40'):
+                raise RuntimeError('Socket.IO connect refused')
+            url = (self.base.replace('http', 'ws', 1)
+                   + f'/socket.io/?EIO=4&transport=websocket&sid={urllib.parse.quote(self.sid)}')
             cookie = '; '.join(f'{c.name}={c.value}' for c in self.jar)
             self.ws = simple_websocket.Client.connect(url, headers={'Cookie': cookie})
-            opened = self.ws.receive(timeout=30)
-            if not opened or not opened.startswith('0'):
-                raise RuntimeError('no Engine.IO handshake')
-            self._ws_send('40')
-            reply = self.ws.receive(timeout=30)
-            if not reply or not reply.startswith('40'):
-                raise RuntimeError('Socket.IO connect refused')
+            self.ws.send('2probe')
+            if self.ws.receive(timeout=30) != '3probe':
+                raise RuntimeError('websocket upgrade refused')
+            self.ws.send('5')
         else:
             opened = self._eio('GET')
             self.sid = json.loads(opened[1:].split('\x1e')[0])['sid']

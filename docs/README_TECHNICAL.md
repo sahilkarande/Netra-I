@@ -815,12 +815,20 @@ everyone except staff.
 
 Before the paper opens, `/face/verify-exam` runs the full liveness + 1:1 match against the
 student's enrolment; a mismatch blocks the start and records a `face_mismatch_at_start` violation.
-During the exam, the page periodically sends a descriptor to `/face/exam-check`, which compares it
-with the enrolment at the swap-detection threshold and records a `face_mismatch` violation only
-after **two mismatches in a row** (a hand or a phone briefly over the face gives one bad reading;
-a stand-in keeps giving them). The page's own comparison with the calibration photo only shows a
-"keep your face visible" reminder.
-Descriptors are compared, never stored.
+During the exam the check runs on **every camera frame** (`services/identity_watch.py`): the page
+computes the face descriptor of the frame it is about to send and attaches it to the
+`frameBinary` message (512 bytes); the server compares it in memory with the registered samples
+(cached per student for 5 minutes) at the swap threshold (0.68). It flags `face_mismatch`, with
+the frame as evidence, when **2 of the last 3** fingerprints mismatch, so a stand-in is caught
+in two checks (6–9 s, where it used to take two 45 s polls). A frame without one clear face
+(score ≥ 0.6) carries no fingerprint and counts neither way, so a hand or a phone over the face
+is never a "different person". After a flag the next needs a fresh 2 of 3 and 30 s.
+`/face/exam-check` remains for older pages. Descriptors are compared, never stored.
+
+At enrolment the frontal capture must show the **whole face**: the box at least 2% inside every
+edge, at least 15% of the frame wide, and not tall and narrow (width/height ≥ 0.55, a half-hidden
+face). The page refuses to capture a partial face and says why; the server checks the frontal
+frame again (`face_service.full_face_problem`) and answers with the same plain instruction.
 
 ### Evidence retention
 
@@ -860,14 +868,45 @@ evidence. Analytics sorts by it and explains each deduction in the review dialog
 "flagged for review" means Medium or Low and not yet reviewed. It is a triage aid, never a
 verdict.
 
+### Rules per case and the auto-submit limit
+
+`services/proctor_rules.py`. Each case can be watched or not and, separately, counted toward the
+automatic submit: face not visible, another person, different person, looking away, phone or book,
+talking, developer tools, copy/paste/shortcuts, second screen, external device. Screens and
+devices have **Allow** switches (`allow_multi_screen`, `allow_external_devices`): allowed means
+not blocked before the exam and not recorded during it.
+
+| Limit | Range | Default | Off |
+|---|---|---|---|
+| Warnings before auto-submit (`max_warnings`, `warning_limit_on`) | 1–100 | 25 | flags are kept, the exam never ends for them |
+| Tab switches before auto-submit (`max_tab_switches`, `tab_limit_on`) | 1–20 | 5 | switches are kept and counted |
+
+Out-of-range values are refused (form and server), never silently changed. The **server** decides:
+after every stored flag `after_flag()` counts the attempt's flags of the ticked cases and marks
+the attempt terminated at the limit; the reply carries `counted`, `limit`, `terminated` and the
+page submits. The vision worker no longer ends exams itself. A faculty can save the whole block
+as **their default** for new exams (`users.proctor_defaults`, `POST/DELETE
+/api/faculty/proctor-defaults`); *Reset to standard* clears it.
+
+Cooldowns are per case only: a "no face" warning no longer holds back a phone or another person
+(those wait at most 8 s between warnings). Detection strength now really sets the timings
+(the presets used to be hidden by fixed defaults).
+
 ### Live console
 
-`/faculty/exam/<id>/live` (`services/live_console.py`, `js/pages/live_console.js`) polls
-`/api/faculty/exam/<id>/live` every 5 s: one tile per student writing with a snapshot, online
-state (contact in the last 30 s, from heartbeats and device touches), time left, answered,
-flags, tab switches, integrity and last flag; students needing attention first. Snapshots are the
-newest frame shrunk to 160 px, kept **in memory only**, one per student, every
-`LIVE_THUMB_SECONDS` (10), never written to disk, dropped when the attempt ends.
+`/faculty/exam/<id>/live` (`services/live_console.py`, `js/pages/live_console.js`) shows one tile
+per student writing with a snapshot, online state (contact in the last 30 s, from heartbeats and
+device touches), time left, answered, flags, tab switches, integrity and last flag; students
+needing attention first.
+
+Updates are **pushed**: the page joins the Socket.IO room `live_<exam id>` (`join_live`, staff
+with access to the exam only). A new snapshot (`live_thumb`) replaces that tile's image at once;
+a flag, tab switch or browser event (`live_changed`) makes the page refresh the feed at once (at
+most once a second for a whole hall). It still polls every 5 s for clocks and presence; the feed
+takes about 80 ms for 300 students. Snapshots are the newest frame shrunk to 240 px, made by
+the vision worker from the frame it is already decoding (no image work in the web process),
+kept **in memory only**, one per student, every `LIVE_THUMB_SECONDS` (3), never written to disk,
+dropped when the attempt ends. **Flags** on a tile opens that student's full timeline (below).
 
 Actions per student (`POST /api/faculty/attempt/<se_id>/action`): `message`, `pause` (with a
 reason), `resume`, `time` (+minutes), `end`. For everyone (`POST /api/faculty/exam/<id>/broadcast`):
@@ -875,6 +914,16 @@ reason), `resume`, `time` (+minutes), `end`. For everyone (`POST /api/faculty/ex
 pushed over the socket; the status poll returns any the page missed (`?after=<id>`), and the page
 remembers which it showed. A paused page shows a full-screen notice; its clock, saving and flags
 stop.
+
+### Everything flagged, for staff
+
+`services/attempt_events.py` joins camera and identity flags (`exam_violation`, with evidence)
+and browser and staff events (`activity_log`: tab switches, developer tools, copy and paste,
+blocked shortcuts, second screen, external device, messages, pauses) into one timeline, newest
+first, with a count per kind; the `proctor_*` copies are left out so nothing appears twice.
+`GET /api/proctor/status/<se_id>` returns it (`events`, `counts`, `flag_total`); the analytics
+review dialog and the live console's **Flags** dialog show it (`js/attempt_events.js`), flags by
+default or everything.
 
 ### Browser-side guards
 
@@ -902,7 +951,8 @@ ignores the event unless the logged-in user owns an uncompleted attempt.
 |---|---|---|
 | `join_exam` | `{exam_id, student_exam_id}` | joins rooms `exam_<exam_id>` and `attempt_<se_id>` |
 | `calibrationBinary` | `{studentExamId, frame}` | sent to the student's vision worker: one face → `calibrate([frame] * 5)`, sets `calibration_completed` |
-| `frameBinary` | `{studentExamId, frame}` | the pipeline in §9 |
+| `frameBinary` | `{studentExamId, frame, face?}` | the pipeline in §9; `face` = 512-byte descriptor for the identity check |
+| `join_live` | `{exam_id}` | staff only: joins `live_<exam_id>` for live-console pushes |
 | `heartbeat` | `{studentExamId}` | records liveness in `_heartbeat_registry` (live console "online") |
 | `audioLevel` | `{studentExamId, voiced, mod, snr, peak}` | speech features every 2 s → `voice_judge` (only when the exam has voice detection on) |
 
@@ -911,7 +961,10 @@ ignores the event unless the logged-in user owns an uncompleted attempt.
 | Event | Payload | Sent to |
 |---|---|---|
 | `calibration_result` | `{success, message}` | caller |
-| `proctor_result` | `{success, message?, violation?, total_violations?, terminated?, faces?, skipped?, next_ms}` — one per frame | caller |
+| `proctor_result` | `{success, message?, violation?, total_violations?, counted?, limit?, terminated?, faces?, identity?, skipped?, next_ms}` — one per frame (plus one for an identity flag) | caller |
+| `live_joined` | `{exam_id}` | caller (staff) |
+| `live_thumb` | `{id, at}` — a new snapshot | room `live_<exam_id>` |
+| `live_changed` | `{id, what}` — a flag or browser event | room `live_<exam_id>` |
 | `attempt_paused` | `{student_exam_id, reason}` | room `attempt_<se_id>` |
 | `attempt_resumed` | `{student_exam_id, remaining_seconds}` | room `attempt_<se_id>` |
 | `staff_message` | `{id, text, from, at}` | room `attempt_<se_id>` |
@@ -1338,4 +1391,8 @@ against a live database; use the admin SQL console instead.
 | Voice | speech features in the browser, judged on the server, no audio | §9 *The detectors* |
 | Phone / book | shared YOLOX detector, 2-of-3 confirmation | §9 *The detectors* |
 | Scale | vision worker processes, pacing to capacity, 300 students on a busy laptop | §14 *Stage 2* |
+| Phone detection | 640×480 frames (a held phone scored 0.33 at 320×240, below every threshold; 0.55 now); one check every 3 s; a phone put away and shown again is flagged again; per-case cooldowns | §9 *The detectors*, *Rules per case* |
+| Identity | checked on every frame, flagged on 2 of 3 (6–9 s instead of 90 s); full face required at enrolment | §9 *Identity during the exam* |
+| Live console | pushed over Socket.IO; snapshots every 3 s made in the worker; full timeline per student | §9 *Live console* |
+| Exam rules | watch and auto-submit per case, allow screens/devices, limits 1–100 and 1–20 with on/off, saved defaults | §9 *Rules per case* |
 

@@ -192,27 +192,79 @@
             <span class="nx-panel__sub">Turn on only what you need. Fewer checks mean fewer false alerts.</span>
           </div>
         </div>
-        <div class="nx-panel__body">
-          {{ feature('ps_camera', 'camera-video', 'Camera', 'A face is visible and only one person is present', checked=True) }}
-          {{ feature('ps_head_pose', 'arrows-move', 'Head movement', 'Warn when a student looks away for too long', needs_camera=True) }}
+        <div class="nx-panel__body" id="cx-proctor"
+             data-start='{{ proctor_start|tojson }}' data-standard='{{ proctor_standard|tojson }}'
+             data-defaults-url="{{ url_for('faculty.save_proctor_defaults') }}">
+          {{ feature('ps_camera', 'camera-video', 'Camera', 'Needed for every face, identity and phone check', checked=True) }}
           {% set obj = object_detection_status() %}
-          {{ feature('ps_objects', 'phone', 'Phone or book',
-                     ('A phone or book seen in 2 of 3 checks in a row' if obj.available
-                      else 'Not available: no detection model is installed on this server. Ask your administrator.'),
-                     needs_camera=True) }}
-          {{ feature('ps_voice', 'mic', 'Voice', 'Sustained talking; no audio is recorded, only speech measurements') }}
-          {{ feature('ps_tabswitch', 'window-stack', 'Tab switches', 'Leaving the exam window is logged and warned', checked=True) }}
-          <div class="nx-form nx-mt-4">
+
+          <h3 class="cx-subhead" id="cases-title">What to watch</h3>
+          <p class="nx-help">Every case that is watched is flagged, shown to the student and listed for staff.
+            Tick <b>Auto-submit</b> for the cases that count toward the warning limit below.</p>
+          <div class="nx-table-wrap">
+            <table class="nx-table cx-cases" aria-labelledby="cases-title">
+              <thead><tr><th scope="col">Case</th><th scope="col" class="cx-cases__c">Watch</th><th scope="col" class="cx-cases__c">Auto-submit</th></tr></thead>
+              <tbody>
+              {% set camera_cases = ['no_face', 'multiple_faces', 'identity', 'looking_away', 'phone'] %}
+              {% for key, label, desc, flag in proctor_cases %}
+                {% set unavailable = key == 'phone' and not obj.available %}
+                <tr data-case="{{ key }}"{% if key in camera_cases %} data-needs-camera{% endif %}>
+                  <td>
+                    <b class="cx-cases__name" id="case-{{ key }}">{{ label }}</b>
+                    <span class="nx-help">{{ 'Not available: no phone detection model is installed on this server.' if unavailable else desc }}</span>
+                  </td>
+                  <td class="cx-cases__c">
+                    {% if key in ('no_face', 'multiple_faces') %}
+                      <span class="nx-help" data-fixed-watch>With camera</span>
+                    {% elif key in ('second_screen', 'external_device') %}
+                      <span class="nx-help" data-allow-state="{{ key }}">Watched</span>
+                    {% else %}
+                      <label class="nx-switch">
+                        <input type="checkbox" role="switch" id="ps_watch_{{ key }}" data-watch="{{ flag }}"
+                               aria-labelledby="case-{{ key }}"{% if unavailable %} disabled data-unavailable{% endif %}>
+                        <span class="nx-switch__track"></span>
+                      </label>
+                    {% endif %}
+                  </td>
+                  <td class="cx-cases__c">
+                    <input type="checkbox" class="cx-cases__auto" id="ps_auto_{{ key }}" data-auto="{{ key }}"
+                           aria-label="{{ label }} counts toward auto-submit">
+                  </td>
+                </tr>
+              {% endfor %}
+              </tbody>
+            </table>
+          </div>
+
+          <h3 class="cx-subhead">Screens and devices</h3>
+          <div class="nx-stack nx-stack--tight">
+            <label class="nx-check"><input type="checkbox" id="ps_allow_screens"> Allow more than one screen (extended or second monitor)</label>
+            <label class="nx-check"><input type="checkbox" id="ps_allow_devices"> Allow external devices (USB or Bluetooth headsets, external or virtual cameras)</label>
+          </div>
+
+          <h3 class="cx-subhead">Limits</h3>
+          <div class="nx-form">
             <div class="nx-form-row">
-              <div class="nx-field">
-                <label class="nx-label" for="ps_max_warnings">Warnings before auto-submit</label>
-                <input type="number" id="ps_max_warnings" class="nx-input" min="1" max="100" value="25">
+              <div class="nx-field" id="field-warn">
+                <div class="cx-limit">
+                  <label class="nx-switch"><input type="checkbox" role="switch" id="ps_warn_limit_on" aria-label="Auto-submit after a number of warnings"><span class="nx-switch__track"></span></label>
+                  <label class="nx-label" for="ps_max_warnings">Warnings before auto-submit</label>
+                </div>
+                <input type="number" id="ps_max_warnings" class="nx-input" inputmode="numeric" step="1"
+                       min="{{ proctor_limits.warnings[0] }}" max="{{ proctor_limits.warnings[1] }}" value="25" aria-describedby="hint-warn">
+                <span class="nx-help" id="hint-warn">{{ proctor_limits.warnings[0] }} to {{ proctor_limits.warnings[1] }}. Counts the cases ticked Auto-submit.</span>
               </div>
-              <div class="nx-field">
-                <label class="nx-label" for="max_tab_switches">Tab switches before auto-submit</label>
-                <input type="number" name="max_tab_switches" id="max_tab_switches" class="nx-input" min="0" max="50" value="{{ form.get('max_tab_switches', '5') }}">
+              <div class="nx-field" id="field-tabs">
+                <div class="cx-limit">
+                  <label class="nx-switch"><input type="checkbox" role="switch" id="ps_tab_limit_on" aria-label="Auto-submit after a number of tab switches"><span class="nx-switch__track"></span></label>
+                  <label class="nx-label" for="max_tab_switches">Tab switches before auto-submit</label>
+                </div>
+                <input type="number" name="max_tab_switches" id="max_tab_switches" class="nx-input" inputmode="numeric" step="1"
+                       min="{{ proctor_limits.tabs[0] }}" max="{{ proctor_limits.tabs[1] }}" value="5" aria-describedby="hint-tabs">
+                <span class="nx-help" id="hint-tabs">{{ proctor_limits.tabs[0] }} to {{ proctor_limits.tabs[1] }}.</span>
               </div>
             </div>
+            <label class="nx-check"><input type="checkbox" id="ps_tabswitch"> Watch tab switches and leaving full screen</label>
             <div class="nx-field">
               <span class="nx-label">Detection strength</span>
               <div class="nx-choice nx-choice--row nx-choice--3" role="radiogroup" aria-label="Detection strength">
@@ -221,6 +273,14 @@
                 <label class="nx-choice__item"><input type="radio" name="ps_sensitivity" value="high"><span><b>Strict</b><small>Catches small movements</small></span></label>
               </div>
             </div>
+          </div>
+
+          <div class="cx-defaults">
+            <button type="button" class="nx-btn nx-btn--secondary nx-btn--sm" id="ps_save_default">
+              <i class="bi bi-bookmark-check" aria-hidden="true"></i><span>Save as my default</span></button>
+            <button type="button" class="nx-btn nx-btn--ghost nx-btn--sm" id="ps_reset_default">
+              <i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i><span>Reset to standard</span></button>
+            <span class="nx-help" id="ps_default_note">{{ 'Started from your saved default.' if proctor_has_saved else 'Using the standard settings.' }}</span>
           </div>
         </div>
       </section>

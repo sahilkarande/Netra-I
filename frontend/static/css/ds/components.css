@@ -872,6 +872,10 @@ a.nx-table__primary:hover { color: var(--accent); }
 .nx-integrity-why b { color: var(--danger); font-weight: 600; }
 .nx-review-decision { display: grid; gap: var(--space-3); padding: var(--space-4); border-radius: var(--radius-md); background: var(--bg-subtle); }
 
+.nx-events { display: grid; gap: var(--space-3); }
+.nx-events__sum { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.nx-events__sum .nx-badge b { margin-right: 2px; }
+.nx-events__filter { justify-self: start; }
 .nx-timeline { list-style: none; margin: var(--space-2) 0 0; padding: 0; display: grid; gap: var(--space-2); }
 .nx-timeline__item {
   position: relative; display: grid; gap: var(--space-2);
@@ -919,6 +923,17 @@ kbd {
 .nx-feature:has(input:checked) .nx-feature__icon { background: var(--accent-subtle); color: var(--accent); }
 .nx-feature.is-disabled { opacity: 0.5; }
 
+/* New exam: proctoring cases and limits */
+.cx-subhead { font-size: var(--text-sm); font-weight: 600; margin: var(--space-5) 0 var(--space-2); }
+.cx-cases td { vertical-align: middle; }
+.cx-cases td:first-child { display: grid; gap: 2px; }
+.cx-cases__name { font-weight: 500; }
+.cx-cases__c { text-align: center; width: 1%; white-space: nowrap; padding-left: var(--space-3); padding-right: var(--space-3); }
+.cx-cases__auto { width: 16px; height: 16px; accent-color: var(--accent); }
+.cx-cases tr.is-off td:first-child, .cx-cases tr.is-off .cx-cases__auto { opacity: 0.5; }
+.cx-limit { display: flex; align-items: center; gap: var(--space-2); }
+.cx-limit .nx-label { margin: 0; }
+.cx-defaults { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-top: var(--space-5); padding-top: var(--space-4); border-top: 1px solid var(--border); }
 .nx-brows { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
 .nx-brow { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto auto; align-items: center; gap: var(--space-2); }
 .nx-brow__num { font-size: var(--text-xs); color: var(--text-subtle); text-align: right; }

@@ -49,32 +49,158 @@
   });
 
   /* ── Proctoring ──────────────────────────────────────────── */
+  var proctorBox = $('cx-proctor');
+  var CAMERA_FLAGS = ['identity_check', 'head_pose', 'object_detection'];
+  function parseData(attr) {
+    try { return JSON.parse(proctorBox.getAttribute(attr) || '{}'); } catch (e) { return {}; }
+  }
+  var STANDARD = parseData('data-standard');
+  var LIMITS = {
+    warn: [Number($('ps_max_warnings').min), Number($('ps_max_warnings').max)],
+    tabs: [Number($('max_tab_switches').min), Number($('max_tab_switches').max)]
+  };
+
   function syncFeatures() {
     var camera = $('ps_camera').checked;
-    document.querySelectorAll('.nx-feature[data-needs-camera]').forEach(function (row) {
-      var input = row.querySelector('input');
-      input.disabled = !camera;
-      if (!camera) input.checked = false;
-      row.classList.toggle('is-disabled', !camera);
+    document.querySelectorAll('.cx-cases tr[data-needs-camera]').forEach(function (row) {
+      var sw = row.querySelector('[data-watch]');
+      if (sw && !sw.hasAttribute('data-unavailable')) {
+        sw.disabled = !camera;
+        if (!camera) sw.checked = false;
+      }
     });
+    document.querySelectorAll('.cx-cases tr[data-case]').forEach(function (row) {
+      var key = row.getAttribute('data-case');
+      var sw = row.querySelector('[data-watch]');
+      var on;
+      if (key === 'second_screen') on = !$('ps_allow_screens').checked;
+      else if (key === 'external_device') on = !$('ps_allow_devices').checked;
+      else if (sw) on = sw.checked;
+      else on = camera;                                   /* face missing, another person */
+      row.classList.toggle('is-off', !on);
+      row.querySelector('[data-auto]').disabled = !on;
+      var state = row.querySelector('[data-allow-state]');
+      if (state) state.textContent = on ? 'Watched' : 'Allowed';
+      var fixed = row.querySelector('[data-fixed-watch]');
+      if (fixed) fixed.textContent = camera ? 'With camera' : 'Off';
+    });
+    $('ps_max_warnings').disabled = !$('ps_warn_limit_on').checked;
+    var tabsOn = $('ps_tabswitch').checked;
+    $('ps_tab_limit_on').disabled = !tabsOn;
+    $('max_tab_switches').disabled = !tabsOn || !$('ps_tab_limit_on').checked;
   }
+
+  function applyProctor(p) {
+    p = p || {};
+    var camera = p.camera_enabled !== false;
+    $('ps_camera').checked = camera;
+    document.querySelectorAll('[data-watch]').forEach(function (sw) {
+      if (sw.hasAttribute('data-unavailable')) { sw.checked = false; return; }
+      var flag = sw.getAttribute('data-watch');
+      var on = p[flag] !== undefined ? !!p[flag] : true;
+      sw.checked = on && (CAMERA_FLAGS.indexOf(flag) === -1 || camera);
+    });
+    var auto = p.auto_submit || {};
+    document.querySelectorAll('[data-auto]').forEach(function (c) {
+      c.checked = auto[c.getAttribute('data-auto')] !== false;
+    });
+    $('ps_allow_screens').checked = !!p.allow_multi_screen;
+    $('ps_allow_devices').checked = !!p.allow_external_devices;
+    $('ps_warn_limit_on').checked = p.warning_limit_on !== false;
+    $('ps_max_warnings').value = p.max_warnings || 25;
+    $('ps_tabswitch').checked = p.tab_switch !== false;
+    $('ps_tab_limit_on').checked = p.tab_limit_on !== false;
+    $('max_tab_switches').value = p.max_tab_switches || 5;
+    var sens = form.querySelector('[name=ps_sensitivity][value="' + (p.sensitivity || 'medium') + '"]');
+    if (sens) sens.checked = true;
+    syncFeatures();
+  }
+
   function collectProctor() {
     var camera = $('ps_camera').checked;
     var sens = form.querySelector('[name=ps_sensitivity]:checked');
     var settings = {
       camera_enabled: camera,
       face_detection: camera,
-      head_pose: camera && $('ps_head_pose').checked,
-      object_detection: camera && $('ps_objects').checked,
-      voice_detection: $('ps_voice').checked,
       tab_switch: $('ps_tabswitch').checked,
+      allow_multi_screen: $('ps_allow_screens').checked,
+      allow_external_devices: $('ps_allow_devices').checked,
+      warning_limit_on: $('ps_warn_limit_on').checked,
+      max_warnings: parseInt($('ps_max_warnings').value, 10),
+      tab_limit_on: $('ps_tab_limit_on').checked,
+      max_tab_switches: parseInt($('max_tab_switches').value, 10),
       sensitivity: sens ? sens.value : 'medium',
-      max_warnings: parseInt($('ps_max_warnings').value || '25', 10),
-      max_tab_switches: parseInt($('max_tab_switches').value || '5', 10)
+      auto_submit: {}
     };
+    document.querySelectorAll('[data-watch]').forEach(function (sw) {
+      settings[sw.getAttribute('data-watch')] = sw.checked && (CAMERA_FLAGS.indexOf(sw.getAttribute('data-watch')) === -1 || camera);
+    });
+    document.querySelectorAll('[data-auto]').forEach(function (c) {
+      settings.auto_submit[c.getAttribute('data-auto')] = c.checked;
+    });
     $('proctor_json').value = JSON.stringify(settings);
     return settings;
   }
+
+  /* Whole numbers inside the range only; anything else is an error, not silently changed */
+  function limitError(input, range, what) {
+    if (input.disabled) return '';
+    var raw = String(input.value).trim();
+    var ok = /^\d+$/.test(raw) && Number(raw) >= range[0] && Number(raw) <= range[1];
+    return ok ? '' : what + ' must be a whole number from ' + range[0] + ' to ' + range[1] + '.';
+  }
+  function markLimit(fieldId, helpId, message) {
+    var help = $(helpId);
+    if (!help.hasAttribute('data-default')) help.setAttribute('data-default', help.textContent);
+    $(fieldId).classList.toggle('is-invalid', !!message);
+    help.textContent = message || help.getAttribute('data-default');
+    help.classList.toggle('nx-text-danger', !!message);
+    return !message;
+  }
+  function validateLimits() {
+    var a = markLimit('field-warn', 'hint-warn', limitError($('ps_max_warnings'), LIMITS.warn, 'Warnings'));
+    var b = markLimit('field-tabs', 'hint-tabs', limitError($('max_tab_switches'), LIMITS.tabs, 'Tab switches'));
+    return a && b;
+  }
+
+  function sendDefaults(method, body) {
+    return fetch(proctorBox.getAttribute('data-defaults-url'), {
+      method: method,
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+      body: body ? JSON.stringify(body) : undefined
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (d) {
+        if (!r.ok || !d.success) throw new Error(d.error || 'Could not save.');
+        return d;
+      });
+    });
+  }
+  $('ps_save_default').addEventListener('click', function () {
+    if (!validateLimits()) { toast('Fix the limits first.', 'warning'); return; }
+    var btn = this;
+    btn.disabled = true;
+    sendDefaults('POST', collectProctor())
+      .then(function () {
+        $('ps_default_note').textContent = 'Saved. New exams start with these settings.';
+        toast('Saved as your default proctoring settings', 'success');
+      })
+      .catch(function (e) { toast(e.message, 'danger'); })
+      .then(function () { btn.disabled = false; });
+  });
+  $('ps_reset_default').addEventListener('click', function () {
+    var btn = this;
+    btn.disabled = true;
+    sendDefaults('DELETE')
+      .then(function (d) {
+        applyProctor(d.settings || STANDARD);
+        validateLimits();
+        updateSummary();
+        $('ps_default_note').textContent = 'Back to the standard settings; your saved default was cleared.';
+        toast('Reset to the standard settings', 'success');
+      })
+      .catch(function (e) { toast(e.message, 'danger'); })
+      .then(function () { btn.disabled = false; });
+  });
 
   /* ── Quick-pick chips ────────────────────────────────────── */
   function wireChips(attr, target) {
@@ -111,12 +237,14 @@
     $('sum-pass').textContent = ($('cx-pass').value || 40) + '%';
     var m = form.querySelector('[name=exam_mode]:checked');
     $('sum-mode').textContent = m && m.value === 'home' ? 'Home' : 'Classroom';
+    var p = collectProctor();
     var on = [];
-    if ($('ps_camera').checked) on.push('camera');
-    if ($('ps_head_pose').checked) on.push('head movement');
-    if ($('ps_objects').checked) on.push('objects');
-    if ($('ps_voice').checked) on.push('voice');
-    if ($('ps_tabswitch').checked) on.push('tab switches');
+    if (p.camera_enabled) on.push('camera');
+    if (p.identity_check) on.push('identity');
+    if (p.head_pose) on.push('head movement');
+    if (p.object_detection) on.push('phones');
+    if (p.voice_detection) on.push('voice');
+    if (p.tab_switch) on.push('tab switches');
     var text = on.join(', ');
     $('sum-proctor').textContent = text ? text.charAt(0).toUpperCase() + text.slice(1) : 'Off';
     $('sum-shuffle').textContent = $('opt-shuffle').checked ? 'Shuffled' : 'Fixed order';
@@ -150,6 +278,7 @@
       : (start || end) ? 'Students can only begin inside this window.'
       : 'Leave both blank to open as soon as the exam is active.';
     if (badWindow) ok = false;
+    if (s) ok = validateLimits() && ok;
     if (mode === 'single') {
       ok = mark('field-title', 'hint-title', s && !$('cx-title').value.trim() ? 'Give the exam a title.' : '') && ok;
     } else if (mode === 'batch') {
@@ -386,8 +515,11 @@
   });
 
   /* ── Wire up ─────────────────────────────────────────────── */
-  document.querySelectorAll('.nx-feature input').forEach(function (i) {
+  document.querySelectorAll('#cx-proctor input').forEach(function (i) {
     i.addEventListener('change', function () { syncFeatures(); updateSummary(); });
+  });
+  ['ps_max_warnings', 'max_tab_switches'].forEach(function (id) {
+    $(id).addEventListener('input', validateLimits);
   });
   form.addEventListener('input', function () { validate(false); updateSummary(); });
   form.addEventListener('change', function () { validate(false); updateSummary(); });
@@ -398,6 +530,7 @@
   wireChips('pass', $('cx-pass'));
 
   var start = new URLSearchParams(location.search).get('mode');
+  applyProctor(parseData('data-start'));
   setMode(PANELS[start] ? start : 'single');
   syncFeatures();
   updateSummary();

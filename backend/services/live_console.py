@@ -12,7 +12,14 @@ Snapshots
     The newest camera frame of each student, shrunk to a thumbnail, kept in
     memory only: one per student, replaced every LIVE_THUMB_SECONDS, never
     written to disk, dropped when the attempt ends or the server restarts.
-    Evidence images for flags are separate and unchanged.
+    The vision worker makes it from the frame it is already decoding, so the
+    web process does no image work. Evidence images for flags are separate.
+
+Push, not only poll
+    Staff pages join a room per exam (live_room). A new snapshot, flag, tab
+    switch or message is pushed there the moment it happens: snapshots
+    update that tile directly, anything else makes the page refresh its feed
+    at once. The page still polls every few seconds for clocks and presence.
 
 Messages
     Stored as activity rows (activity_type 'staff_message') so they reach a
@@ -32,8 +39,8 @@ from backend.models import ActivityLog, ExamViolation, Question, StudentAnswer, 
 
 log = logging.getLogger(__name__)
 
-LIVE_THUMB_SECONDS = float(os.getenv('LIVE_THUMB_SECONDS', '10'))
-THUMB_WIDTH = 160
+LIVE_THUMB_SECONDS = float(os.getenv('LIVE_THUMB_SECONDS', '3'))
+THUMB_WIDTH = 240
 ONLINE_WITHIN = 30            # seconds since the page last spoke to the server
 MESSAGE_MAX = 500
 PAUSE_REASON_MAX = 200
@@ -72,6 +79,20 @@ def maybe_store_thumb(attempt_id, frame):
             _thumbs[attempt_id] = (now, buf.tobytes())
 
 
+def thumb_due(attempt_id):
+    last = _thumbs.get(attempt_id)
+    return not last or time.time() - last[0] >= LIVE_THUMB_SECONDS
+
+
+def store_thumb(attempt_id, jpeg, exam_id=None):
+    """Keep a ready-made thumbnail and tell the staff pages watching."""
+    now = time.time()
+    with _thumbs_lock:
+        _thumbs[attempt_id] = (now, bytes(jpeg))
+    if exam_id is not None:
+        push(exam_id, 'live_thumb', {'id': attempt_id, 'at': int(now)})
+
+
 def get_thumb(attempt_id):
     return _thumbs.get(attempt_id)
 
@@ -79,6 +100,26 @@ def get_thumb(attempt_id):
 def drop_thumb(attempt_id):
     with _thumbs_lock:
         _thumbs.pop(attempt_id, None)
+
+
+# ── Push to staff ──────────────────────────────────────────────────────────
+
+def live_room(exam_id):
+    return f'live_{exam_id}'
+
+
+def push(exam_id, event, payload):
+    """Tell the staff pages watching this exam; harmless if nobody is."""
+    try:
+        from backend.socket_io import socketio
+        socketio.emit(event, payload, to=live_room(exam_id))
+    except Exception:
+        log.debug('Live push failed', exc_info=True)
+
+
+def changed(exam_id, attempt_id, what):
+    """Something worth a fresh look happened (a flag, a tab switch, ...)."""
+    push(exam_id, 'live_changed', {'id': attempt_id, 'what': what})
 
 
 # ── Presence ───────────────────────────────────────────────────────────────

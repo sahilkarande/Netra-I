@@ -238,8 +238,9 @@ class VisionPool:
         needed = len(self._active) / (capacity * 0.85)                   # keep 15% headroom
         return min(MAX_FRAME_INTERVAL, max(base, needed))
 
-    def check_frame(self, cfg, jpeg):
-        """(status, details) for one frame, or None when it was dropped or skipped."""
+    def check_frame(self, cfg, jpeg, thumb=False):
+        """(status, details) for one frame, or None when it was dropped or skipped.
+        With thumb=True, details['thumb'] holds a small JPEG for the live console."""
         attempt_id = cfg['attempt_id']
         self._active[attempt_id] = time.time()
         if attempt_id in self._in_flight:
@@ -247,7 +248,7 @@ class VisionPool:
             return None
         self._in_flight.add(attempt_id)
         try:
-            reply = self.call(attempt_id, {'op': 'frame', 'cfg': cfg, 'jpeg': jpeg,
+            reply = self.call(attempt_id, {'op': 'frame', 'cfg': cfg, 'jpeg': jpeg, 'thumb': thumb,
                                            'sent_at': time.time(), 'max_age': MAX_FRAME_AGE})
         finally:
             self._in_flight.discard(attempt_id)
@@ -259,7 +260,10 @@ class VisionPool:
         if 'error' in reply:
             log.warning('Frame for attempt %s not analysed: %s', attempt_id, reply['error'])
             return 'ERROR', {'message': reply['error']}
-        return reply['status'], reply.get('details') or {}
+        details = reply.get('details') or {}
+        if reply.get('thumb'):
+            details['thumb'] = reply['thumb']
+        return reply['status'], details
 
     def _maybe_report(self, every=60):
         """Once a minute: how the camera checks are keeping up (for the log)."""
