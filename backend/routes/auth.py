@@ -836,3 +836,22 @@ def check_password_status():
         'password_changed': current_user.password_changed,
         'has_hint': bool(current_user.password_hint)
     })
+
+
+# ── Sidebar updates (services/notifications.py) ────────────────────────────
+
+@auth_bp.route('/api/notifications')
+@login_required
+def notifications_feed():
+    from backend.services import notifications
+    resp = jsonify(dict(notifications.feed(current_user), success=True))
+    resp.headers['Cache-Control'] = 'no-store'
+    return resp
+
+
+@auth_bp.route('/api/notifications/seen', methods=['POST'])
+@login_required
+def notifications_seen():
+    from backend.services import notifications
+    notifications.mark_seen(current_user, (request.get_json(silent=True) or {}).get('upto'))
+    return jsonify({'success': True})

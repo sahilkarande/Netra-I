@@ -439,6 +439,9 @@ def submit_exam(student_exam_id):
 
     if not already_done:
         calculate_student_score(student_exam_id)
+        from backend.services import notifications
+        auto = student_exam.proctoring_status == 'terminated' or request.form.get('auto') == '1'
+        notifications.attempt_submitted(student_exam, 'auto' if auto and is_owner else ('self' if is_owner else 'staff'))
     db.session.commit()
 
     # Free the per-attempt vision instance — otherwise it lives for the process lifetime

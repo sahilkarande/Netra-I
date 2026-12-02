@@ -54,6 +54,8 @@ class User(db.Model, UserMixin):
     # This faculty's own proctoring defaults for new exams (JSON, the same
     # block as Exam.proctor_settings); empty means the standard defaults
     proctor_defaults = db.Column(db.Text, nullable=True)
+    # Newest sidebar update this user has opened (services/notifications.py)
+    notifications_seen_id = db.Column(db.Integer, default=0)
 
     # Staff member who created this (student) account — scopes which faculty
     # may manage it. NULL for self-registered and pre-existing accounts. Plain
@@ -532,6 +534,22 @@ class ExamViolation(db.Model):
 
 # ===========================
 # 🚩 QUESTION REPORT
+# Short updates shown in the sidebar (services/notifications.py)
+# ===========================
+class Notification(db.Model):
+    """One update: to one user (user_id) or to everyone with a role (role)."""
+    __tablename__ = 'notification'
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='CASCADE'), nullable=True, index=True)
+    role = db.Column(db.String(20), nullable=True, index=True)
+    text = db.Column(db.String(300), nullable=False)
+    tone = db.Column(db.String(10), nullable=False, default='info')   # success | danger | info
+    link = db.Column(db.String(300), nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, index=True)
+
+
+# ===========================
 # A student saying "this question is wrong" during the exam
 # ===========================
 class QuestionReport(db.Model):

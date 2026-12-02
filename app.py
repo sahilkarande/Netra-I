@@ -76,6 +76,7 @@ LATE_COLUMNS = {
         'default_show_leaderboard': 'BOOLEAN DEFAULT 1',
         'created_by': 'INTEGER',
         'proctor_defaults': 'TEXT',
+        'notifications_seen_id': 'INTEGER DEFAULT 0',
     },
     'face_enrollment': {
         'is_locked': 'BOOLEAN DEFAULT 1',

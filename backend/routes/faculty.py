@@ -3,6 +3,7 @@ import csv
 import io
 import json
 import pandas as pd
+from backend.services import notifications
 import shutil
 import traceback
 from datetime import datetime
@@ -276,6 +277,8 @@ def faculty_set_results_visibility():
     visible = _parse_bool(raw)
 
     def _apply(exam):
+        if visible and not exam.results_published:
+            notifications.results_published(exam)
         exam.results_published = visible
         exam.results_published_at = datetime.utcnow() if visible else None
         exam.results_published_by = current_user.id if visible else None
@@ -356,6 +359,8 @@ def create_exam():
 
         try:
             db.session.add(new_exam)
+            db.session.flush()
+            notifications.exam_created(new_exam, current_user)
             db.session.commit()
         except Exception as e:
             db.session.rollback()
@@ -1089,9 +1094,12 @@ def faculty_publish_results(exam_id):
                         "error": f"{waiting} written answer{'s' if waiting != 1 else ''} still need marking. "
                                  "Mark them first, then publish."}), 409
 
+    first_time = not exam.results_published
     exam.results_published = True
     exam.results_published_at = datetime.utcnow()
     exam.results_published_by = current_user.id
+    if first_time:
+        notifications.results_published(exam)
     db.session.commit()
 
     from backend.services import retention
@@ -1756,6 +1764,7 @@ def batch_create_exams():
 
             db.session.add(new_exam)
             db.session.flush()              # need the id for question rows
+            notifications.exam_created(new_exam, current_user)
 
             questions_count = 0
             upload = request.files.get(f'file_{index}')
@@ -1969,6 +1978,7 @@ def faculty_force_end_exam(exam_id):
     # nobody can open a fresh attempt until the exam is reactivated.
     exam.force_ended = True
     exam.status = 'ended'
+    notifications.exam_force_ended(exam, active_exams)
     db.session.commit()
 
     from backend.routes.exam import exam_room
@@ -2208,6 +2218,7 @@ def _end_attempt(se):
     se.submitted_at = datetime.utcnow()
     calculate_student_score(se.id)
     cleanup_proctor_instance(se.id)
+    notifications.attempt_submitted(se, 'staff')
     db.session.commit()
     from backend.routes.exam import attempt_room
     socketio.emit('student_force_ended', {'student_exam_id': se.id}, to=attempt_room(se.id))
@@ -2300,6 +2311,8 @@ def review_exam(student_exam_id):
         if not note:
             return jsonify({"success": False,
                             "error": "Please give a reason for invalidating this attempt."}), 400
+        if not se.is_invalidated:
+            notifications.attempt_reviewed(se, invalidated=True)
         se.is_invalidated = True
     elif action == 'accept':
         se.is_invalidated = False

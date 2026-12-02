@@ -2084,6 +2084,11 @@ DRAGGABLE FLOATING CAMERA WIDGET
     const ans = document.createElement('input');
     ans.type = 'hidden'; ans.name = 'answers'; ans.value = JSON.stringify(answersPayload());
     form.appendChild(ans);
+    if (S.autoLimit) {
+      const auto = document.createElement('input');
+      auto.type = 'hidden'; auto.name = 'auto'; auto.value = '1';
+      form.appendChild(auto);
+    }
     clearJournal();
     document.body.appendChild(form); form.submit();
   }
@@ -2108,6 +2113,8 @@ DRAGGABLE FLOATING CAMERA WIDGET
 
   function autoSubmit(reason) {
     if (S.done) return;
+    /* A limit (warnings, tab switches) is recorded as an automatic submit */
+    if (/limit|Maximum/i.test(reason || '')) S.autoLimit = true;
     addLog(`Auto-submit: ${reason}`, 'le');
     toast('Auto-Submitting', reason, 'tw');
     setTimeout(doSubmit, 2000);

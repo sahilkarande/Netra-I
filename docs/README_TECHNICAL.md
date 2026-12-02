@@ -1395,4 +1395,5 @@ against a live database; use the admin SQL console instead.
 | Identity | checked on every frame, flagged on 2 of 3 (6–9 s instead of 90 s); full face required at enrolment | §9 *Identity during the exam* |
 | Live console | pushed over Socket.IO; snapshots every 3 s made in the worker; full timeline per student | §9 *Live console* |
 | Exam rules | watch and auto-submit per case, allow screens/devices, limits 1–100 and 1–20 with on/off, saved defaults | §9 *Rules per case* |
+| Updates | sidebar *Updates* for every role: exam created, submitted (auto-submits in red), time ran out, results out, exam ended, attempt invalidated; a short popup when one arrives (`services/notifications.py`, `js/ds/updates.js`, `GET /api/notifications`, `POST /api/notifications/seen`) | `notification` table, `users.notifications_seen_id` |
 

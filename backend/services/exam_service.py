@@ -314,6 +314,8 @@ def finalize_overdue_attempts(exam_ids=None, student_id=None, attempt_id=None, n
         se.completed = True
         se.status = 'submitted'
         se.submitted_at = se.submitted_at or deadline
+        from backend.services import notifications
+        notifications.attempt_submitted(se, 'time')
         db.session.commit()
         calculate_student_score(se.id)
         try:
