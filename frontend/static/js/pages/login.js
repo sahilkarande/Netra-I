@@ -101,6 +101,7 @@
   var msg = document.getElementById('faceMsg');
   var btn = document.getElementById('faceLoginBtn');
   var defaultMsg = msg.textContent;
+  var READY_MSG = 'Face sign-in is ready. Press “Sign in with my face” and follow the steps.';
   var liveness = null, busy = false, lastChecked = null;
 
   function say(text, tone) {
@@ -114,12 +115,13 @@
     lastChecked = id;
     if (!id || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.NetraFaceLiveness) {
       block.hidden = true;
+      say(id ? 'This browser cannot use the camera here. Sign in with your password.' : defaultMsg);
       return;
     }
     postJSON(urls.faceAvailable, { username: id })
       .then(function (d) {
         block.hidden = !d.available;
-        if (d.available) say(defaultMsg);
+        say(d.available ? READY_MSG : 'No face is registered for this account. Sign in with your password.');
       })
       .catch(function () { block.hidden = true; });
   }

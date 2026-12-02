@@ -3,62 +3,84 @@
 
 {% block title %}Sign in{% endblock %}
 
+{% block content_class %}nx-auth__content--login{% endblock %}
+
 {% block content %}
-<header class="nx-auth-head nx-enter">
-  <h1>Sign in</h1>
-  <p>Use your username, email or 12-digit PRN.</p>
-</header>
+<div class="nx-login">
+  {# ── Column 2: password sign-in, and the face button ── #}
+  <div class="nx-login__form">
+    <header class="nx-auth-head nx-enter">
+      <h1>Sign in</h1>
+      <p>Use your username, email or 12-digit PRN.</p>
+    </header>
 
-<form method="POST" class="nx-form nx-enter" style="--i: 1" id="loginForm" novalidate
-      data-hint-url="{{ url_for('auth.password_hint') }}"
-      data-face-available-url="{{ url_for('auth.face_available') }}"
-      data-face-challenge-url="{{ url_for('auth.face_challenge') }}"
-      data-face-login-url="{{ url_for('auth.face_login') }}">
+    <form method="POST" class="nx-form nx-enter" style="--i: 1" id="loginForm" novalidate
+          data-hint-url="{{ url_for('auth.password_hint') }}"
+          data-face-available-url="{{ url_for('auth.face_available') }}"
+          data-face-challenge-url="{{ url_for('auth.face_challenge') }}"
+          data-face-login-url="{{ url_for('auth.face_login') }}">
 
-  <div class="nx-field">
-    <label class="nx-label" for="username">Username, email or PRN</label>
-    <input type="text" id="username" name="username" class="nx-input nx-input--lg"
-           required autofocus autocomplete="username" spellcheck="false" autocapitalize="off">
-  </div>
+      <div class="nx-field">
+        <label class="nx-label" for="username">Username, email or PRN</label>
+        <input type="text" id="username" name="username" class="nx-input nx-input--lg"
+               required autofocus autocomplete="username" spellcheck="false" autocapitalize="off">
+      </div>
 
-  <div class="nx-field">
-    <label class="nx-label" for="password">
-      Password
-      <span class="nx-label__aside"><button type="button" class="nx-link-btn" id="showHintLink">Show my hint</button></span>
-    </label>
-    <div class="nx-input-wrap">
-      <input type="password" id="password" name="password" class="nx-input nx-input--lg"
-             required autocomplete="current-password">
-      <button type="button" class="nx-input-wrap__btn" id="togglePassword" aria-label="Show password" aria-pressed="false">
-        <i class="bi bi-eye" aria-hidden="true"></i>
+      <div class="nx-field">
+        <label class="nx-label" for="password">
+          Password
+          <span class="nx-label__aside"><button type="button" class="nx-link-btn" id="showHintLink">Show my hint</button></span>
+        </label>
+        <div class="nx-input-wrap">
+          <input type="password" id="password" name="password" class="nx-input nx-input--lg"
+                 required autocomplete="current-password">
+          <button type="button" class="nx-input-wrap__btn" id="togglePassword" aria-label="Show password" aria-pressed="false">
+            <i class="bi bi-eye" aria-hidden="true"></i>
+          </button>
+        </div>
+        <p class="nx-caps" id="capsWarning" hidden><i class="bi bi-capslock-fill" aria-hidden="true"></i>Caps Lock is on</p>
+      </div>
+
+      <div class="nx-alert nx-tone-accent" id="hintBox" role="status" hidden>
+        <i class="bi bi-lightbulb" aria-hidden="true"></i>
+        <span id="hintText"></span>
+      </div>
+
+      <button type="submit" class="nx-btn nx-btn--primary nx-btn--lg nx-btn--block" id="loginBtn">
+        <i class="bi bi-box-arrow-in-right" aria-hidden="true"></i><span>Sign in</span>
       </button>
+    </form>
+
+    <section class="nx-face nx-enter" style="--i: 2" id="faceBlock" hidden aria-labelledby="face-title">
+      <div class="nx-divider"><span id="face-title">Or sign in with your face</span></div>
+      <button type="button" class="nx-btn nx-btn--secondary nx-btn--lg nx-btn--block" id="faceLoginBtn">
+        <i class="bi bi-person-bounding-box" aria-hidden="true"></i><span>Sign in with my face</span>
+      </button>
+    </section>
+
+    <p class="nx-auth-alt nx-enter" style="--i: 3">Forgot your password? Ask your faculty or administrator to reset it.</p>
+  </div>
+
+  {# ── Column 3: the camera, and what to do ── #}
+  <section class="nx-login__cam nx-enter" style="--i: 2" aria-labelledby="cam-title">
+    <h2 class="nx-login__cam-title" id="cam-title">Face sign-in</h2>
+    <div class="nx-face__stage nx-login__stage" id="faceCamWrap">
+      <video id="faceLoginVideo" autoplay muted playsinline></video>
+      <div class="nx-face__oval" aria-hidden="true"></div>
+      <div class="nx-login__idle" aria-hidden="true">
+        <i class="bi bi-camera-video"></i>
+        <span>The camera starts when you choose<br>“Sign in with my face”.</span>
+      </div>
     </div>
-    <p class="nx-caps" id="capsWarning" hidden><i class="bi bi-capslock-fill" aria-hidden="true"></i>Caps Lock is on</p>
-  </div>
-
-  <div class="nx-alert nx-tone-accent" id="hintBox" role="status" hidden>
-    <i class="bi bi-lightbulb" aria-hidden="true"></i>
-    <span id="hintText"></span>
-  </div>
-
-  <button type="submit" class="nx-btn nx-btn--primary nx-btn--lg nx-btn--block" id="loginBtn">
-    <i class="bi bi-box-arrow-in-right" aria-hidden="true"></i><span>Sign in</span>
-  </button>
-</form>
-
-<section class="nx-face nx-enter" style="--i: 2" id="faceBlock" hidden aria-labelledby="face-title">
-  <div class="nx-divider"><span id="face-title">Or sign in with your face</span></div>
-  <div class="nx-face__stage" id="faceCamWrap">
-    <video id="faceLoginVideo" autoplay muted playsinline></video>
-    <div class="nx-face__oval" aria-hidden="true"></div>
-  </div>
-  <p class="nx-face__status" id="faceMsg" role="status">You'll be asked to follow a few random head movements. A photo or a phone screen will not pass.</p>
-  <button type="button" class="nx-btn nx-btn--secondary nx-btn--lg nx-btn--block" id="faceLoginBtn">
-    <i class="bi bi-person-bounding-box" aria-hidden="true"></i><span>Sign in with my face</span>
-  </button>
-</section>
-
-<p class="nx-auth-alt nx-enter" style="--i: 3">Forgot your password? Ask your faculty or administrator to reset it.</p>
+    <p class="nx-face__status" id="faceMsg" role="status">Enter your username, email or PRN. Face sign-in is offered if your face is registered.</p>
+    <ol class="nx-login__steps">
+      <li>Sit in good light, facing the screen, about an arm’s length away.</li>
+      <li>Keep your whole face inside the oval: forehead to chin, nothing covering it.</li>
+      <li>Follow the few head movements shown above, one at a time.</li>
+      <li>A photo or a phone screen will not pass. If it fails, use your password.</li>
+    </ol>
+  </section>
+</div>
 {% endblock %}
 
 {% block extra_js %}

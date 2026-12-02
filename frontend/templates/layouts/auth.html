@@ -73,7 +73,7 @@
         {% include 'partials/topbar_end.html' %}
       </div>
 
-      <main id="main" class="nx-auth__content" tabindex="-1">
+      <main id="main" class="nx-auth__content {% block content_class %}{% endblock %}" tabindex="-1">
         {% block content %}{% endblock %}
       </main>
     </div>
