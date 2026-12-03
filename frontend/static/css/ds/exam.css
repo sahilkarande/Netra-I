@@ -206,7 +206,7 @@ body.nx-exam { background: var(--bg-canvas); }
   position: fixed; inset: 0; z-index: 10000;
   display: flex; align-items: stretch; justify-content: center;
   background: var(--bg-canvas);
-  overflow-y: auto;
+  overflow: hidden;                 /* one screen: nothing to scroll */
 }
 .sc-bg-grid {
   position: fixed; inset: 0; pointer-events: none;
@@ -218,31 +218,51 @@ body.nx-exam { background: var(--bg-canvas); }
   mask-image: radial-gradient(ellipse at 30% 40%, black, transparent 70%);
   -webkit-mask-image: radial-gradient(ellipse at 30% 40%, black, transparent 70%);
 }
+/* Header across the top, then three equal steps: camera and mic, device
+   and connection, identity and go. Sized to the window. */
 .sc-layout {
   position: relative;
-  width: min(1180px, 100%);
-  margin: auto;
-  padding: var(--space-8) var(--space-6);
+  width: min(1440px, 100%);
+  height: 100vh; height: 100dvh;
+  margin: 0 auto;
+  padding: clamp(12px, 2.4vh, 28px) clamp(16px, 2.4vw, 32px);
   display: grid;
-  grid-template-columns: minmax(300px, 420px) minmax(0, 1fr);
-  gap: var(--space-5);
-  align-items: start;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: clamp(12px, 2vh, 24px) clamp(12px, 1.6vw, 24px);
 }
-.sc-cam-panel, .sc-right-panel {
+.sc-top {
+  grid-column: 1 / -1;
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center;
+  gap: var(--space-2) var(--space-6);
+}
+.sc-brand { display: flex; align-items: center; gap: var(--space-2); font: 700 var(--text-md)/1.2 var(--font-display); white-space: nowrap; }
+.sc-brand .bi { color: var(--accent); }
+.sc-brand .sc-cam-subtitle { margin-left: var(--space-2); }
+.sc-top .sc-header-info { min-width: 0; padding-left: var(--space-6); border-left: 1px solid var(--border); }
+.sc-top .sc-exam-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sc-top .sc-progress-bar { grid-column: 1 / -1; }
+
+.sc-col, .sc-cam-panel {
   background: var(--bg-surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-xs);
-  padding: var(--space-5);
-  display: grid; gap: var(--space-3);
-  min-width: 0;
+  padding: clamp(14px, 2.2vh, 24px);
+  display: flex; flex-direction: column; gap: clamp(8px, 1.4vh, 14px);
+  min-width: 0; min-height: 0;
+  overflow: auto;                   /* only on a very short window */
 }
-.sc-cam-section-title { display: flex; align-items: center; gap: var(--space-2); font: 700 var(--text-md)/1.2 var(--font-display); }
-.sc-cam-section-title .bi { color: var(--accent); }
+.sc-col-title { display: flex; align-items: center; gap: var(--space-2); font: 600 var(--text-md)/1.3 var(--font-display); }
+.sc-col-n {
+  width: 24px; height: 24px; flex: none; display: grid; place-items: center; border-radius: 50%;
+  background: var(--accent-subtle); color: var(--accent); font: 600 var(--text-xs)/1 var(--font-mono);
+}
 .sc-cam-subtitle { margin-left: auto; font: 500 var(--text-2xs)/1 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-subtle); }
 
 .sc-cam-wrap {
-  position: relative; aspect-ratio: 4 / 3; overflow: hidden;
+  position: relative; aspect-ratio: 4 / 3; overflow: hidden; flex: none;
+  width: 100%; max-height: 42vh; max-width: calc(42vh * 4 / 3); align-self: center;
   border-radius: var(--radius-md); background: var(--bg-subtle); border: 1px solid var(--border);
 }
 .sc-cam-wrap video, #sc-face-canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
@@ -297,7 +317,7 @@ body.nx-exam { background: var(--bg-canvas); }
 #calib-msg { font-size: var(--text-xs); color: var(--text-subtle); min-height: 1.3em; }
 #calib-msg.ok { color: var(--success); }
 
-.sc-audio-wrap { display: grid; gap: 6px; padding-top: var(--space-3); border-top: 1px solid var(--border); }
+.sc-audio-wrap { display: grid; gap: 6px; margin-top: auto; padding-top: var(--space-3); border-top: 1px solid var(--border); }
 .sc-audio-label { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-sm); color: var(--text-muted); }
 .sc-audio-label .bi { color: var(--accent); }
 .sc-audio-track { position: relative; height: 8px; border-radius: var(--radius-full); background: var(--bg-pressed); overflow: hidden; }
@@ -318,11 +338,11 @@ body.nx-exam { background: var(--bg-canvas); }
 .sc-progress-bar { height: 4px; border-radius: var(--radius-full); background: var(--bg-pressed); overflow: hidden; }
 .sc-progress-fill { height: 100%; background: var(--accent); border-radius: inherit; transition: width var(--duration-slow) var(--ease-out); }
 
-.sc-grid { display: grid; gap: var(--space-1); }
+.sc-grid { display: grid; gap: clamp(6px, 1.2vh, 10px); }
 .sc-group-label { padding: var(--space-3) 0 var(--space-1); font: 500 var(--text-2xs)/1 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-subtle); }
 .sc-item {
   display: flex; align-items: center; gap: var(--space-3);
-  padding: var(--space-2) var(--space-3);
+  padding: clamp(8px, 1.3vh, 12px) var(--space-3);
   border: 1px solid var(--border); border-radius: var(--radius-md);
   background: var(--bg-surface);
   transition: border-color var(--duration-base) var(--ease-out), background var(--duration-base) var(--ease-out);
@@ -333,7 +353,7 @@ body.nx-exam { background: var(--bg-canvas); }
 }
 .sc-item-body { flex: 1; min-width: 0; }
 .sc-item-name { font-size: var(--text-sm); font-weight: 500; }
-.sc-item-desc { font-size: var(--text-xs); color: var(--text-subtle); overflow-wrap: anywhere; }
+.sc-item-desc { font-size: var(--text-xs); color: var(--text-subtle); overflow-wrap: anywhere; line-height: 1.45; }
 .sc-item-status { flex: none; width: 22px; display: grid; place-items: center; font-size: 16px; }
 .sc-ico-ok { color: var(--success); }
 .sc-ico-warn { color: var(--warning); }
@@ -346,7 +366,13 @@ body.nx-exam { background: var(--bg-canvas); }
 @keyframes nx-spin { to { transform: rotate(360deg); } }
 
 .sc-item.sc-item-done { border-color: var(--border-strong); }
-.sc-tag-row { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.sc-tag-row {
+  display: flex; flex-wrap: nowrap; gap: 4px; margin-top: 4px; overflow: hidden;
+  /* long rows (several addresses) fade out instead of pushing the page down */
+  -webkit-mask-image: linear-gradient(90deg, black 85%, transparent);
+          mask-image: linear-gradient(90deg, black 85%, transparent);
+}
+.sc-tag { flex: none; }
 .sc-tag {
   display: inline-flex; align-items: center; height: 20px; padding: 0 6px;
   border-radius: var(--radius-sm); font: 500 var(--text-2xs)/1 var(--font-mono);
@@ -355,7 +381,7 @@ body.nx-exam { background: var(--bg-canvas); }
 .sc-tag.st-ok { color: var(--success); background: var(--success-subtle); border-color: transparent; }
 .sc-tag.st-warn { color: var(--warning); background: var(--warning-subtle); border-color: transparent; }
 
-.sc-footer { display: grid; gap: var(--space-3); padding-top: var(--space-3); border-top: 1px solid var(--border); }
+.sc-footer { display: grid; gap: var(--space-3); margin-top: auto; padding-top: var(--space-4); border-top: 1px solid var(--border); }
 .sc-notice { display: flex; align-items: flex-start; gap: var(--space-2); font-size: var(--text-xs); color: var(--text-muted); }
 .sc-notice .bi { color: var(--text-subtle); margin-top: 1px; }
 .sc-proceed-btn { width: 100%; background: var(--bg-pressed); color: var(--text-subtle); cursor: not-allowed; }
@@ -675,7 +701,12 @@ body.nx-exam { background: var(--bg-canvas); }
   .topbar-center .exam-prog-track { width: 120px; }
 }
 @media (max-width: 900px) {
-  .sc-layout { grid-template-columns: minmax(0, 1fr); padding: var(--space-4); }
+  #syscheck-overlay { overflow-y: auto; }
+  .sc-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; height: auto; padding: var(--space-4); }
+  .sc-top { grid-template-columns: minmax(0, 1fr) auto; }
+  .sc-brand { display: none; }
+  .sc-top .sc-header-info { padding-left: 0; border-left: 0; }
+  .sc-col, .sc-cam-panel { overflow: visible; }
   .exam-2col { grid-template-columns: minmax(0, 1fr); }
   #panel-left {
     position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--border);

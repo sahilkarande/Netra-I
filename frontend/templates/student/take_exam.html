@@ -28,14 +28,28 @@ SYSTEM CHECK OVERLAY — combined calibration, mic test, checks
   <div class="sc-bg-grid"></div>
   <div class="sc-layout">
 
-    <!-- ═══ LEFT PANEL: Live camera + Face guide + Audio meter ═══ -->
-    <div class="sc-cam-panel">
-
-      <div class="sc-cam-section-title">
-        <i class="bi bi-shield-check" aria-hidden="true"></i> Netra-I
-        <span class="sc-cam-subtitle">Pre-Exam Verification</span>
+    <!-- ═══ Header: what is being checked, overall state ═══ -->
+    <header class="sc-top">
+      <div class="sc-brand"><i class="bi bi-shield-check" aria-hidden="true"></i> Netra-I
+        <span class="sc-cam-subtitle">Pre-exam check</span></div>
+      <div class="sc-header-info">
+        <div class="sc-exam-name">{{ exam.title }}</div>
+        <div class="sc-subtitle">{{ questions|length }} questions · {{ exam.duration_minutes }} min{% if exam.passing_score is not none %} · pass {{ exam.passing_score|int }}%{% endif %}</div>
       </div>
+      <div class="sc-overall-badge" id="scOverallBadge">
+        <div class="sc-badge-ring" id="scBadgeRing">
+          <i class="bi bi-hourglass-split" id="scBadgeIco"></i>
+        </div>
+        <span id="scBadgeTxt">Checking…</span>
+      </div>
+      <div class="sc-progress-bar">
+        <div class="sc-progress-fill" id="scProgressFill" style="width:0%"></div>
+      </div>
+    </header>
 
+    <!-- ═══ 1 · Camera and microphone ═══ -->
+    <section class="sc-col sc-cam-panel" aria-labelledby="scCol1">
+      <h2 class="sc-col-title" id="scCol1"><span class="sc-col-n">1</span>Camera and microphone</h2>
       <!-- Live camera with face-api overlay canvas -->
       <div class="sc-cam-wrap" id="scCamWrap">
         <video id="calib-video" autoplay muted playsinline></video>
@@ -86,52 +100,12 @@ SYSTEM CHECK OVERLAY — combined calibration, mic test, checks
         <i id="calibBtnIco"></i><span id="calibBtnTxt"></span>
       </button>
 
-    </div>{# /sc-cam-panel #}
+    </section>
 
-    <!-- ═══ RIGHT PANEL: Header + Checks + Footer ═══ -->
-    <div class="sc-right-panel">
-
-      <!-- Header -->
-      <div class="sc-header">
-        <div class="sc-header-info">
-          <div class="sc-exam-name">{{ exam.title }}</div>
-          <div class="sc-subtitle">System Readiness Check</div>
-        </div>
-        <div class="sc-overall-badge" id="scOverallBadge">
-          <div class="sc-badge-ring" id="scBadgeRing">
-            <i class="bi bi-hourglass-split" id="scBadgeIco"></i>
-          </div>
-          <span id="scBadgeTxt">Checking…</span>
-        </div>
-      </div>
-
-      <!-- Progress track -->
-      <div class="sc-progress-bar">
-        <div class="sc-progress-fill" id="scProgressFill" style="width:0%"></div>
-      </div>
-
-      <!-- Check list, grouped so it reads as three short sections -->
+    <!-- ═══ 2 · This device and the connection ═══ -->
+    <section class="sc-col" aria-labelledby="scCol2">
+      <h2 class="sc-col-title" id="scCol2"><span class="sc-col-n">2</span>Device and connection</h2>
       <div class="sc-grid" id="scGrid">
-
-        <div class="sc-group-label">Connection</div>
-        <div class="sc-item" id="sci-network">
-          <div class="sc-item-icon-wrap si-blue"><i class="bi bi-globe2"></i></div>
-          <div class="sc-item-body">
-            <div class="sc-item-name">Network / Ports</div>
-            <div class="sc-item-desc" id="sci-network-desc">Checking VPN, proxy &amp; remote access tools…</div>
-          </div>
-          <div class="sc-item-status" id="sci-network-st"><div class="sc-spin"></div></div>
-        </div>
-        <div class="sc-item" id="sci-internet">
-          <div class="sc-item-icon-wrap si-cyan"><i class="bi bi-wifi"></i></div>
-          <div class="sc-item-body">
-            <div class="sc-item-name">Internet Stability</div>
-            <div class="sc-item-desc" id="sci-internet-desc">Measuring latency and connection quality…</div>
-          </div>
-          <div class="sc-item-status" id="sci-internet-st"><div class="sc-spin"></div></div>
-        </div>
-
-        <div class="sc-group-label">This device</div>
         <div class="sc-item" id="sci-camera">
           <div class="sc-item-icon-wrap si-green"><i class="bi bi-camera-video-fill"></i></div>
           <div class="sc-item-body">
@@ -156,8 +130,37 @@ SYSTEM CHECK OVERLAY — combined calibration, mic test, checks
           </div>
           <div class="sc-item-status" id="sci-devices-st"><div class="sc-spin"></div></div>
         </div>
+        <div class="sc-item" id="sci-network">
+          <div class="sc-item-icon-wrap si-blue"><i class="bi bi-globe2"></i></div>
+          <div class="sc-item-body">
+            <div class="sc-item-name">Network / Ports</div>
+            <div class="sc-item-desc" id="sci-network-desc">Checking VPN, proxy &amp; remote access tools…</div>
+          </div>
+          <div class="sc-item-status" id="sci-network-st"><div class="sc-spin"></div></div>
+        </div>
+        <div class="sc-item" id="sci-internet">
+          <div class="sc-item-icon-wrap si-cyan"><i class="bi bi-wifi"></i></div>
+          <div class="sc-item-body">
+            <div class="sc-item-name">Internet Stability</div>
+            <div class="sc-item-desc" id="sci-internet-desc">Measuring latency and connection quality…</div>
+          </div>
+          <div class="sc-item-status" id="sci-internet-st"><div class="sc-spin"></div></div>
+        </div>
+      </div>
+    </section>
 
-        <div class="sc-group-label">Monitored during the exam</div>
+    <!-- ═══ 3 · Identity, what is monitored, and go ═══ -->
+    <section class="sc-col" aria-labelledby="scCol3">
+      <h2 class="sc-col-title" id="scCol3"><span class="sc-col-n">3</span>Identity and exam monitoring</h2>
+      <div class="sc-grid">
+        <div class="sc-item" id="sci-identity">
+          <div class="sc-item-icon-wrap si-teal"><i class="bi bi-person-badge-fill"></i></div>
+          <div class="sc-item-body">
+            <div class="sc-item-name">Identity Verification</div>
+            <div class="sc-item-desc" id="sci-identity-desc">Liveness + match against your registered face…</div>
+          </div>
+          <div class="sc-item-status" id="sci-identity-st"><div class="sc-spin"></div></div>
+        </div>
         <div class="sc-item" id="sci-screen">
           <div class="sc-item-icon-wrap si-purple"><i class="bi bi-display-fill"></i></div>
           <div class="sc-item-body">
@@ -174,14 +177,6 @@ SYSTEM CHECK OVERLAY — combined calibration, mic test, checks
           </div>
           <div class="sc-item-status" id="sci-apps-st"><div class="sc-spin"></div></div>
         </div>
-        <div class="sc-item" id="sci-identity">
-          <div class="sc-item-icon-wrap si-teal"><i class="bi bi-person-badge-fill"></i></div>
-          <div class="sc-item-body">
-            <div class="sc-item-name">Identity Verification</div>
-            <div class="sc-item-desc" id="sci-identity-desc">Liveness + match against your registered face…</div>
-          </div>
-          <div class="sc-item-status" id="sci-identity-st"><div class="sc-spin"></div></div>
-        </div>
         <div class="sc-item" id="sci-behavior">
           <div class="sc-item-icon-wrap si-pink"><i class="bi bi-activity"></i></div>
           <div class="sc-item-body">
@@ -190,22 +185,20 @@ SYSTEM CHECK OVERLAY — combined calibration, mic test, checks
           </div>
           <div class="sc-item-status" id="sci-behavior-st"><div class="sc-spin"></div></div>
         </div>
-
-      </div>{# /sc-grid #}
+      </div>
 
       <!-- Footer / CTA -->
       <div class="sc-footer">
         <div class="sc-notice">
           <i class="bi bi-info-circle-fill"></i>
-          All checks logged. Circumventing AI monitoring may lead to disqualification.
+          All checks are logged. Trying to get around the monitoring may lead to disqualification.
         </div>
         <button class="sc-proceed-btn" id="scProceedBtn" disabled>
           <i class="bi bi-arrow-right-circle-fill" id="scProceedIco"></i>
           <span id="scProceedTxt">Verifying environment…</span>
         </button>
       </div>
-
-    </div>{# /sc-right-panel #}
+    </section>
   </div>{# /sc-layout #}
 </div>{# /syscheck-overlay #}
 
