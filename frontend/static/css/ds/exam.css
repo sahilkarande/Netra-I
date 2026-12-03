@@ -316,6 +316,8 @@ body.nx-exam { background: var(--bg-canvas); }
 .cs.cd { color: var(--success); border-color: transparent; background: var(--success-subtle); }
 #calib-msg { font-size: var(--text-xs); color: var(--text-subtle); min-height: 1.3em; }
 #calib-msg.ok { color: var(--success); }
+#camRetryBtn { justify-self: start; align-self: flex-start; }
+#camRetryBtn[hidden] { display: none; }
 
 .sc-audio-wrap { display: grid; gap: 6px; margin-top: auto; padding-top: var(--space-3); border-top: 1px solid var(--border); }
 .sc-audio-label { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-sm); color: var(--text-muted); }
@@ -665,6 +667,21 @@ body.nx-exam { background: var(--bg-canvas); }
 .as-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--success); }
 #as-pill.saving .as-dot { background: var(--accent); animation: nx-pulse 1s var(--ease-in-out) infinite; }
 #as-pill.saved { color: var(--success); }
+
+/* Connection banner: top centre, above the paper, never blocks clicks elsewhere */
+#net-bar {
+  position: fixed; top: var(--space-3); left: 50%; transform: translateX(-50%); z-index: 99997;
+  display: flex; align-items: center; gap: var(--space-2);
+  max-width: min(640px, calc(100vw - 2 * var(--space-4)));
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-full); border: 1px solid var(--success);
+  background: var(--success-subtle); color: var(--text);
+  font-size: var(--text-sm); box-shadow: var(--shadow-overlay);
+}
+#net-bar[hidden] { display: none; }
+#net-bar.is-down { border-color: var(--danger); background: var(--danger-subtle); }
+.net-dot { flex: none; width: 8px; height: 8px; border-radius: var(--radius-full); background: var(--success); }
+#net-bar.is-down .net-dot { background: var(--danger); animation: nx-pulse 1s var(--ease-in-out) infinite; }
 
 #tab-flash { position: fixed; inset: 0; z-index: 99998; pointer-events: none; opacity: 0; box-shadow: inset 0 0 0 4px var(--danger); }
 #tab-flash.on { animation: nx-flash 1.2s var(--ease-out); }

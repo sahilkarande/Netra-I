@@ -208,3 +208,33 @@ def test_exam_page_has_pause_and_message_ui(app, writing):
     html = writing['c'].get(f"/exam/{writing['exam']}/take").get_data(as_text=True)
     assert 'id="paused-overlay"' in html and 'id="modal-message"' in html
     assert "S.socket.on('attempt_paused'" in html and "S.socket.on('staff_message'" in html
+
+
+# ── Move to another computer ───────────────────────────────────────────────
+
+def test_release_lets_a_second_computer_take_over_at_once(app, writing, as_user):
+    other = as_user('stud2')                                     # a second browser for the same student
+    assert other.get(f"/exam/{writing['exam']}/take").status_code == 409     # first one still in use
+
+    assert _act(writing, 'release').get_json()['success']
+    assert _attempt(app, writing['se']).device_token is None
+
+    assert other.get(f"/exam/{writing['exam']}/take").status_code == 200     # no 60 s wait
+    # the old computer is now the one refused
+    r = writing['c'].post('/api/save-answer', json={'student_exam_id': writing['se'],
+                                                    'answers': {str(writing['q1']): 'A'}})
+    assert r.status_code == 409 and r.get_json()['moved']
+    with app.app_context():
+        notes = [a.activity_type for a in ActivityLog.query.filter_by(student_exam_id=writing['se'])]
+    assert 'staff_release_device' in notes
+
+
+def test_release_needs_a_running_attempt(app, writing):
+    assert _act(writing, 'end').get_json()['success']
+    r = _act(writing, 'release')
+    assert r.status_code == 409 and not r.get_json()['success']
+
+
+def test_exam_page_has_camera_retry_and_connection_banner(app, writing):
+    page = writing['c'].get(f"/exam/{writing['exam']}/take").get_data(as_text=True)
+    assert 'id="camRetryBtn"' in page and 'id="net-bar"' in page and "'attempt_released'" in page

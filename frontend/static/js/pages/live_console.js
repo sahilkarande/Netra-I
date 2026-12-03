@@ -124,6 +124,8 @@
     action('message', 'chat-left-text', 'Message');
     var pauseBtn = action('pause', 'pause-circle', 'Pause');
     action('time', 'plus-circle', '5 min', { 'data-nx-confirm': 'Add 5 min?', 'aria-label': 'Add 5 minutes' });
+    action('release', 'laptop', 'Move', { 'data-nx-confirm': 'Let them move to another computer?',
+      'aria-label': 'Let this student continue on another computer', title: 'Let this student continue on another computer now' });
     action('end', 'stop-circle', 'End', { 'data-nx-confirm': 'End this attempt?' });
 
     li.appendChild(shot); li.appendChild(who); li.appendChild(facts); li.appendChild(bar);
@@ -385,13 +387,14 @@
     if (!st) return;
     if (act === 'message' || act === 'pause') { openDialog(act, st); return; }
     if (act === 'events') { openEvents(st); return; }
-    if ((act === 'time' || act === 'end') && !confirmPress(btn)) return;
+    if ((act === 'time' || act === 'end' || act === 'release') && !confirmPress(btn)) return;
     var body = { action: act };
     if (act === 'time') body.minutes = 5;
     btn.disabled = true;
     send(urlFor('data-action', id), body)
       .then(function () {
-        toast({ resume: 'Resumed ', time: '5 minutes added for ', end: 'Ended the attempt of ' }[act] + st.name, 'success');
+        toast({ resume: 'Resumed ', time: '5 minutes added for ', end: 'Ended the attempt of ',
+                 release: 'Another computer may now open the exam for ' }[act] + st.name, 'success');
         poll();
       })
       .catch(function (err) { toast(err.message, 'danger'); })

@@ -163,6 +163,22 @@ def pause(attempt, actor, reason=None):
     return True
 
 
+def release_device(attempt, actor):
+    """Let the student open this attempt on another computer straight away
+    (camera broke, laptop froze) instead of waiting for the first one to go
+    quiet. The old device is told to save and stop; the next device to open
+    the paper claims it. Answers and time left are kept."""
+    if not is_running(attempt):
+        return False
+    from backend.services import attempt_device
+    attempt.device_token = None
+    attempt_device.forget(attempt.id)
+    _note(attempt, 'staff_release_device', f'Allowed to move to another device by {actor.username}', 'low')
+    db.session.commit()
+    _emit('attempt_released', {'student_exam_id': attempt.id}, attempt.id)
+    return True
+
+
 def resume(attempt, actor):
     """Restart the clock; the paused time is added to the deadline."""
     if attempt.paused_at is None:

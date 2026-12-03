@@ -79,6 +79,9 @@ SYSTEM CHECK OVERLAY — combined calibration, mic test, checks
         <div class="cs" id="cs3"><i class="bi bi-check2-circle"></i> Ready</div>
       </div>
       <div id="calib-msg" role="status"></div>
+      <button type="button" class="nx-btn nx-btn--secondary nx-btn--sm" id="camRetryBtn" hidden>
+        <i class="bi bi-arrow-clockwise" aria-hidden="true"></i><span>Try camera again</span>
+      </button>
 
       <!-- Microphone meter -->
       <div class="sc-audio-wrap">
@@ -542,6 +545,11 @@ DRAGGABLE FLOATING CAMERA WIDGET
 {# ── AUTOSAVE PILL ── #}
 <div id="as-pill">
   <div class="as-dot"></div><span id="asTxt">All changes saved</span>
+</div>
+
+{# ── CONNECTION BANNER ── #}
+<div id="net-bar" role="status" aria-live="polite" hidden>
+  <span class="net-dot" aria-hidden="true"></span><span id="netTxt"></span>
 </div>
 
 {# ── TAB FLASH BORDER ── #}
@@ -1028,6 +1036,10 @@ DRAGGABLE FLOATING CAMERA WIDGET
   function initSocket() {
     S.socket = io();
 
+    /* Connection banner: shown only if the link stays down for a few seconds */
+    S.socket.on('disconnect', () => netDown());
+    S.socket.on('connect', () => netUp());
+
     /* Join rooms immediately on connect */
     S.socket.on('connect', () => {
       S.socket.emit('join_exam', {
@@ -1144,6 +1156,14 @@ DRAGGABLE FLOATING CAMERA WIDGET
 
     /* ── EXAM REACTIVATED ── */
     /* ── LIVE CONSOLE: pause, resume, messages ── */
+    /* ── LIVE CONSOLE: staff let this student move to another computer ── */
+    S.socket.on('attempt_released', async d => {
+      if (S.done || d.student_exam_id != CFG.seId) return;
+      try { await pushAnswers(); } catch (_) { }
+      g('movedTitle').textContent = 'You can continue on another computer';
+      g('movedSub').textContent = 'Your invigilator has let you move. Your answers are saved and your time is kept. Sign in on the other computer and open the exam there.';
+      movedAway();
+    });
     S.socket.on('attempt_paused', d => { if (d.student_exam_id == CFG.seId) setPaused(true, d.reason); });
     S.socket.on('attempt_resumed', d => {
       if (d.student_exam_id != CFG.seId) return;
@@ -1189,6 +1209,12 @@ DRAGGABLE FLOATING CAMERA WIDGET
   const MAX_CALIB_RETRIES = 5;
 
   async function initCam() {
+    if (S._camStarting) return;
+    S._camStarting = true;
+    const retry = g('camRetryBtn');
+    if (retry) retry.hidden = true;
+    if (S.stream) { S.stream.getTracks().forEach(t => t.stop()); S.stream = null; }
+    cstep(1, 'ca'); cstep(2, ''); cstep(3, ''); setFill(0);
     setChip('ca', 'Requesting Camera...');
     setCalibMsg('Please allow camera access when prompted.', false);
 
@@ -1305,24 +1331,36 @@ DRAGGABLE FLOATING CAMERA WIDGET
       }
 
       await wait(500);
+      S._camStarting = false;
+      S._camFailed = false;
       sendCalibFrame();
     } catch (e) {
+      S._camStarting = false;
+      S._camFailed = true;
+      try { scSetDesc('camera', 'Camera not working — follow the steps under the camera'); scSetStatus('camera', 'warn', null); } catch (_) { }
       console.error('❌ Camera init failed:', e.name, e.message);
       setChip('', 'No Camera');
 
       /* Show specific error messages */
       let errMsg = '';
-      if (e.name === 'NotAllowedError' || e.name === 'PermissionDeniedError') {
-        errMsg = 'Camera permission denied. Open the site settings from the address bar, allow the camera, then reload the page.';
+      let canRetry = true;
+      if (!window.isSecureContext || e.message.includes('Camera API not available')) {
+        errMsg = 'The camera only works on a secure page. The address must start with https:// — '
+               + 'you opened ' + location.protocol + '//' + location.host + '. Ask your invigilator for the correct address.';
+        canRetry = false;
+      } else if (e.name === 'NotAllowedError' || e.name === 'PermissionDeniedError') {
+        errMsg = 'The camera is blocked for this site. Click the camera or lock icon at the left of the address bar, '
+               + 'choose Allow for the camera and microphone, then press Try camera again.';
       } else if (e.name === 'NotFoundError' || e.name === 'DevicesNotFoundError') {
-        errMsg = 'No camera found. Please connect a camera and reload.';
-      } else if (e.name === 'NotReadableError' || e.name === 'TrackStartError') {
-        errMsg = 'Camera is in use by another app. Close other apps using your camera and reload.';
-      } else if (e.message.includes('Camera API not available')) {
-        errMsg = 'Camera requires a secure connection (HTTPS). Please contact your instructor.';
+        errMsg = 'No camera found. Plug in a camera (or switch it on), then press Try camera again.';
+      } else if (e.name === 'NotReadableError' || e.name === 'TrackStartError' || e.name === 'AbortError') {
+        errMsg = 'Another app or browser tab is using the camera. Close Zoom, Teams, the Camera app or other tabs, then press Try camera again.';
+      } else if (e.message.includes('timeout')) {
+        errMsg = 'The camera did not answer. Check for a permission pop-up near the address bar, then press Try camera again.';
       } else {
-        errMsg = 'Camera unavailable: ' + e.message;
+        errMsg = 'Camera unavailable (' + e.message + '). Press Try camera again, or tell your invigilator.';
       }
+      if (retry) retry.hidden = !canRetry;
 
       setCalibMsg(errMsg, false);
       const cm = g('calib-msg');
@@ -2298,6 +2336,37 @@ DRAGGABLE FLOATING CAMERA WIDGET
     g('logBadge').textContent = S.logs;
   }
 
+  /* ══════════════════════════════════
+     CONNECTION BANNER
+     Answers are kept on this computer (journal) and sent again when the
+     connection returns, so the student is told to carry on, not to reload.
+  ══════════════════════════════════ */
+  let _netDownT = null, _netWasDown = false;
+  function netShow(down) {
+    const bar = g('net-bar');
+    if (!bar) return;
+    bar.classList.toggle('is-down', down);
+    g('netTxt').textContent = down
+      ? 'Connection lost. Keep answering: your answers are kept on this computer and saved when it returns. Do not reload.'
+      : 'Back online. Your answers are being saved.';
+    bar.hidden = false;
+    if (!down) setTimeout(() => { if (!_netWasDown) bar.hidden = true; }, 4000);
+  }
+  function netDown() {
+    if (S.done || _netDownT) return;
+    _netDownT = setTimeout(() => { _netDownT = null; _netWasDown = true; netShow(true); addLog('Connection lost', 'lw'); }, 4000);
+  }
+  function netUp() {
+    clearTimeout(_netDownT); _netDownT = null;
+    if (!_netWasDown || S.done) return;
+    _netWasDown = false;
+    netShow(false);
+    addLog('Connection restored', 'lo');
+    if (S.unsaved && S.examStarted) pushAnswers();
+  }
+  window.addEventListener('offline', netDown);
+  window.addEventListener('online', netUp);
+
   function setAS(state, txt) {
     const pill = g('as-pill');
     pill.classList.remove('saving', 'saved');
@@ -2493,10 +2562,17 @@ DRAGGABLE FLOATING CAMERA WIDGET
     try {
       /* Try to get permission so labels are available */
       let allDevices = [];
-      try {
-        const tmpStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
-        tmpStream.getTracks().forEach(t => t.stop());
-      } catch (_) { /* permission not yet granted — labels may be blank */ }
+      /* The main camera start (initCam) asks for permission. Opening the
+         camera a second time while it is starting makes some laptops report
+         "camera in use", so wait for it and only open one ourselves if it
+         has finished without a camera. */
+      for (let i = 0; i < 100 && S._camStarting; i++) await wait(200);
+      if (!S.stream) {
+        try {
+          const tmpStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+          tmpStream.getTracks().forEach(t => t.stop());
+        } catch (_) { /* permission not yet granted — labels may be blank */ }
+      }
       allDevices = await navigator.mediaDevices.enumerateDevices();
       const cams = allDevices.filter(d => d.kind === 'videoinput');
       const count = cams.length;
@@ -2510,8 +2586,13 @@ DRAGGABLE FLOATING CAMERA WIDGET
       const msg = count === 0 ? 'No camera found — connect a camera'
                 : count === 1 ? '1 camera detected'
                 : `${count} cameras detected — external cameras flagged`;
-      scSetDesc('camera', `${msg}<div class="sc-tag-row">${camTags}</div>`);
-      scSetStatus('camera', state, null);
+      if (S._camFailed) {
+        scSetDesc('camera', 'Camera not working — follow the steps under the camera');
+        scSetStatus('camera', 'warn', null);
+      } else {
+        scSetDesc('camera', `${msg}<div class="sc-tag-row">${camTags}</div>`);
+        scSetStatus('camera', state, null);
+      }
     } catch {
       scSetDesc('camera', 'Camera permission will be requested on next step');
       scSetStatus('camera', 'info', null);
@@ -3138,6 +3219,14 @@ DRAGGABLE FLOATING CAMERA WIDGET
     /* ── Camera ── */
     const cameraEnabled = CFG.proctor.camera_enabled !== false;
     if (cameraEnabled) {
+      const camRetry = g('camRetryBtn');
+      if (camRetry) camRetry.addEventListener('click', async () => {
+        await initCam();
+        if (S.stream) {
+          scSetDesc('camera', 'Camera working');
+          scSetStatus('camera', 'ok', null);
+        }
+      });
       initCam()
         .then(() => {
           try { initScAudio(); }  catch(e){ console.error('initScAudio failed:', e); S._micReady=true; checkAllReady(); }

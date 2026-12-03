@@ -42,6 +42,7 @@ KINDS = {
     'staff_pause':            ('Paused by staff', 'staff'),
     'staff_resume':           ('Resumed by staff', 'staff'),
     'staff_extra_time':       ('Extra time given', 'staff'),
+    'staff_release_device':   ('Allowed to move to another device', 'staff'),
 }
 FLAG_GROUPS = ('identity', 'camera', 'audio', 'device', 'browser')
 GROUP_LABELS = {'identity': 'Identity', 'camera': 'Camera', 'audio': 'Microphone',

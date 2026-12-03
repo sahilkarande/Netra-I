@@ -2145,7 +2145,7 @@ def live_snapshot(student_exam_id):
 @login_required
 @staff_required
 def live_attempt_action(student_exam_id):
-    """One student: message, pause, resume, time (+minutes), end."""
+    """One student: message, pause, resume, time (+minutes), end, release (move device)."""
     se = _staff_attempt_or_none(student_exam_id)
     if not se:
         return jsonify({"success": False, "error": "Not found"}), 404
@@ -2168,6 +2168,8 @@ def live_attempt_action(student_exam_id):
         ok, err = live_console.add_time(se, current_user, minutes), 'Give between 1 and 600 minutes.'
     elif action == 'end':
         ok, err = _end_attempt(se), 'Already finished.'
+    elif action == 'release':
+        ok, err = live_console.release_device(se, current_user), 'This attempt is not running.'
     else:
         return jsonify({"success": False, "error": "Unknown action."}), 400
 

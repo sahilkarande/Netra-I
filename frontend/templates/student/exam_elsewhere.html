@@ -21,7 +21,7 @@
         <h1>{{ exam.title }}</h1>
         <p>Your exam is still running on another computer, so it can't be opened here as well. This attempt has been recorded for your invigilator.</p>
       </div>
-      <p class="nx-help">If you have moved to this computer, close the exam on the other one, or tell your invigilator. About {{ wait_seconds }} seconds after the other computer stops, it opens here, with your saved answers and the time you have left.</p>
+      <p class="nx-help">If you have moved to this computer, ask your invigilator to press <strong>Move</strong> for you, then press Try again. Or close the exam on the other one: about {{ wait_seconds }} seconds after the other computer stops, it opens here, with your saved answers and the time you have left.</p>
       <a class="nx-btn nx-btn--primary nx-btn--lg nx-btn--block" href="{{ url_for('exam.take_exam', exam_id=exam.id) }}">
         <i class="bi bi-arrow-clockwise" aria-hidden="true"></i><span>Try again</span>
       </a>
