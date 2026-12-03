@@ -625,6 +625,8 @@ def upload_questions(exam_id):
 
         filename = secure_filename(file.filename or '').lower()
         questions, errors = validate_questions(filename, file.read())
+        if not errors:
+            errors = _prepare_sql_questions(questions)
         if errors:
             # All-or-nothing: a paper is never half-uploaded
             shown = errors[:8]
@@ -648,6 +650,7 @@ def upload_questions(exam_id):
                     section=q.get('section'),
                     question_type=q.get('type') or 'mcq',
                     accepted_answers=json.dumps(q['accepted']) if q.get('accepted') else None,
+                    sql_spec=json.dumps(q['sql_spec']) if q.get('sql_spec') else None,
                     points=q['points'],
                     order_number=next_order + i,
                 ))
@@ -662,6 +665,24 @@ def upload_questions(exam_id):
         return redirect(url_for('faculty.view_exam', exam_id=exam_id))
 
     return render_template('faculty/upload_questions.html', exam=exam)
+
+def _prepare_sql_questions(questions):
+    """Run each SQL question's correct query on its test cases and keep the
+    expected results, as saving one in the editor does. Returns errors."""
+    from backend.services import sql_judge, sql_pool
+    errors = []
+    for n, q in enumerate(questions, start=1):
+        if q.get('type') != 'sql':
+            continue
+        try:
+            spec, problems = sql_judge.prepare(q['sql_spec'], sql_pool.run)
+        except RuntimeError as exc:
+            return [f'The SQL checker is not available right now ({exc}). Try again.']
+        if problems:
+            errors.extend(f'Question {n}: {p}' for p in problems)
+        q['sql_spec'] = spec
+    return errors
+
 
 @faculty_bp.route('/faculty/exam/<int:exam_id>')
 @login_required
@@ -1783,6 +1804,8 @@ def batch_create_exams():
             if upload and upload.filename:
                 questions, q_errors = question_splitter.validate_questions(
                     secure_filename(upload.filename), upload.read())
+                if not q_errors:
+                    q_errors = _prepare_sql_questions(questions)
                 if q_errors:
                     # Same rule as a single upload: no half-built paper
                     db.session.delete(new_exam)     # it was flushed for its id
@@ -1804,6 +1827,7 @@ def batch_create_exams():
                             section=q.get('section'),
                             question_type=q.get('type') or 'mcq',
                             accepted_answers=json.dumps(q['accepted']) if q.get('accepted') else None,
+                            sql_spec=json.dumps(q['sql_spec']) if q.get('sql_spec') else None,
                             points=q['points'],
                             order_number=order,
                         ))
@@ -1949,6 +1973,10 @@ def preview_questions(exam_id):
     from backend.services.question_splitter import validate_questions
     filename = secure_filename(file.filename or '').lower()
     questions, errors = validate_questions(filename, file.read())
+    if not errors:
+        errors = _prepare_sql_questions(questions)
+    for q in questions:
+        q.pop('sql_spec', None)          # the preview lists questions; the specs stay here
     return jsonify({
         "success": not errors,
         "total": len(questions),

@@ -284,3 +284,47 @@ def test_checker_down_means_waiting_not_zero_forever(app, seed, as_user, monkeyp
         rescore_exam(seed['exam'])
         assert StudentAnswer.query.filter_by(student_exam_id=se_id, question_id=qid).one().points_earned == 4
         assert awaiting_marking([se_id]) == {}
+
+
+# ── From a question file ───────────────────────────────────────────────────
+
+def _paper(**question):
+    q = {'type': 'sql', 'question': 'Average salary per department', 'points': 3, 'answer': SOLUTION}
+    q.update(question)
+    return json.dumps({'tables': SCHEMA,
+                       'test_cases': [{'name': 'Sample', 'data': SAMPLE}, {'name': 'Secret', 'data': HIDDEN}],
+                       'questions': [q, {'question': 'MCQ', 'option_a': 'a', 'option_b': 'b', 'correct_answer': 'A'}]})
+
+
+def test_sql_questions_upload_from_json_with_shared_tables(app, seed, as_user):
+    import io
+    f = as_user('faca')
+    r = f.post(f"/faculty/exam/{seed['exam']}/upload",
+               data={'file': (io.BytesIO(_paper().encode()), 'paper.json')}, content_type='multipart/form-data')
+    assert r.status_code == 302 and r.headers['Location'].endswith(f"/faculty/exam/{seed['exam']}")
+    with app.app_context():
+        q = Question.query.filter_by(exam_id=seed['exam'], question_type='sql').one()
+        spec = q.get_sql_spec()
+        assert q.points == 3 and len(spec['cases']) == 2 and len(spec['expected']) == 2
+        assert Question.query.filter_by(exam_id=seed['exam']).count() == 4      # 2 seeded + sql + mcq
+
+
+def test_bad_sql_in_a_file_uploads_nothing(app, seed, as_user):
+    import io
+    f = as_user('faca')
+    r = f.post(f"/faculty/exam/{seed['exam']}/preview_questions",
+               data={'file': (io.BytesIO(_paper(answer='SELECT nope FROM emp').encode()), 'p.json')},
+               content_type='multipart/form-data')
+    d = r.get_json()
+    assert not d['success'] and 'no such column' in d['errors'][0] and 'sql_spec' not in d['questions'][0]
+    f.post(f"/faculty/exam/{seed['exam']}/upload",
+           data={'file': (io.BytesIO(_paper(answer='SELECT nope FROM emp').encode()), 'p.json')},
+           content_type='multipart/form-data')
+    with app.app_context():
+        assert Question.query.filter_by(exam_id=seed['exam']).count() == 2
+
+
+def test_sql_rows_need_test_cases():
+    from backend.services.question_splitter import validate_questions
+    _, errors = validate_questions('p.csv', b'type,question,answer\nsql,Q,SELECT 1\n')
+    assert errors and 'test_cases' in errors[0]

@@ -53,7 +53,7 @@ def test_upload_reads_types_and_accepted_answers(app, seed, as_user):
     assert questions[0]['accepted'] == ['Paris', 'paris city'] and questions[1]['accepted'] == []
 
     bad, errs = question_splitter.validate_questions('q.csv', b'type,question\nquiz,Hmm?\n')
-    assert not bad and 'is not mcq, short or long' in errs[0]
+    assert not bad and 'is not mcq, short, long or sql' in errs[0]
 
     as_user('faca').post(f"/faculty/exam/{seed['exam']}/upload",
                          data={'file': (io.BytesIO(csv), 'q.csv')}, content_type='multipart/form-data')

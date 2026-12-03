@@ -47,6 +47,7 @@ TYPE_WORDS = {
     'mcq': 'mcq', 'multiple choice': 'mcq', 'choice': 'mcq', 'objective': 'mcq',
     'short': 'short', 'short answer': 'short', 'one word': 'short', 'fill': 'short', 'fill in the blank': 'short',
     'long': 'long', 'long answer': 'long', 'essay': 'long', 'written': 'long', 'descriptive': 'long', 'subjective': 'long',
+    'sql': 'sql', 'sql query': 'sql', 'query': 'sql',
 }
 TEXT_ANSWER_MAX = 200     # one accepted short answer
 
@@ -207,10 +208,16 @@ def _read_rows(filename: str, raw: bytes):
     name = (filename or '').lower()
     if name.endswith('.json'):
         data = json.loads(raw.decode('utf-8-sig'))
+        shared = {}
         if isinstance(data, dict):
+            # A paper may give its tables and test cases once, for every SQL
+            # question in it: {"tables": ..., "test_cases": [...], "questions": [...]}
+            shared = {k: data[k] for k in ('tables', 'schema', 'test_cases', 'cases') if k in data}
             data = data.get('questions') or data.get('data') or []
         if not isinstance(data, list):
             raise ValueError('JSON must be a list of question objects.')
+        if shared:
+            data = [dict(shared, **row) if isinstance(row, dict) else row for row in data]
         return data
     if name.endswith(('.xlsx', '.xls')):
         import pandas as pd
@@ -222,6 +229,47 @@ def _read_rows(filename: str, raw: bytes):
             text = raw.decode('latin-1')
         return list(csv.DictReader(io.StringIO(text, newline=None)))
     raise ValueError('Upload a CSV, JSON or Excel file.')
+
+
+def _flag(value):
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() in ('1', 'true', 'yes', 'y', 'on')
+
+
+def _sql_spec(row: dict):
+    """An SQL question from a JSON row (see services/sql_judge.py):
+    tables, test_cases (a list; the first is the sample), answer (the correct
+    query), optional mode ("select" / "modify"), check_tables and options.
+    Returns (spec, problems). The correct query is run on the test cases
+    later, when the file is uploaded."""
+    from backend.services import sql_judge
+    cases = row.get('test_cases', row.get('cases'))
+    if not isinstance(cases, list):
+        return None, ['an SQL question needs "test_cases", a list of INSERT statements '
+                      '(SQL questions can only come from a JSON file).']
+    mode = (_first(row, 'mode') or 'select').lower()
+    if mode in ('change', 'changes', 'dml', 'update'):
+        mode = 'modify'
+    if mode not in sql_judge.MODES:
+        return None, [f'mode "{mode[:20]}" is not select or modify.']
+    raw = {
+        'mode': mode,
+        'schema': row.get('tables', row.get('schema')),
+        'cases': [c if isinstance(c, dict) else {'data': c} for c in cases],
+        'solution': _first(row, 'answer', 'solution', 'correct_answer', 'correct_query'),
+        'check_tables': row.get('check_tables') or [],
+    }
+    for key in sql_judge.OPTION_DEFAULTS:
+        if key in row:
+            raw[key] = _flag(row[key])
+    if isinstance(raw['schema'], list):
+        raw['schema'] = '\n'.join(str(x) for x in raw['schema'])
+    for c in raw['cases']:
+        if isinstance(c.get('data'), list):
+            c['data'] = '\n'.join(str(x) for x in c['data'])
+    spec, problems = sql_judge.normalise_spec(raw)
+    return (None, problems) if problems else (spec, [])
 
 
 def validate_questions(filename: str, raw: bytes) -> Tuple[List[dict], List[str]]:
@@ -260,7 +308,7 @@ def validate_questions(filename: str, raw: bytes) -> Tuple[List[dict], List[str]
         kind = _type(row)
         if kind is None:
             errors.append(f'Row {n}: type "{str(_first(row, "type", "question_type", "kind"))[:20]}" '
-                          'is not mcq, short or long.')
+                          'is not mcq, short, long or sql.')
             continue
 
         raw_points = _first(row, 'points', 'score', 'marks')
@@ -271,6 +319,21 @@ def validate_questions(filename: str, raw: bytes) -> Tuple[List[dict], List[str]
             continue
         if not 0 < points <= 1000:
             errors.append(f'Row {n}: points must be greater than 0.')
+            continue
+
+        if kind == 'sql':
+            spec, problems = _sql_spec(row)
+            if problems:
+                errors.extend(f'Row {n}: {p}' for p in problems)
+                continue
+            questions.append({
+                'question': text, 'type': 'sql',
+                'option_a': '', 'option_b': '', 'option_c': None, 'option_d': None,
+                'correct_answer': '', 'accepted': [], 'sql_spec': spec,
+                'points': points, 'section': _section(row),
+            })
+            if len(questions) >= MAX_QUESTIONS:
+                break
             continue
 
         if kind != 'mcq':

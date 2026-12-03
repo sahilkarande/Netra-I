@@ -667,7 +667,7 @@ points and the feedback; states `Awaiting marking` and `Part marks`.
 
 ### SQL questions
 
-A question of type `sql` (made on `/faculty/exam/<id>/sql-question`, not from files) holds, in
+A question of type `sql` (made on `/faculty/exam/<id>/sql-question`, or uploaded in a JSON file) holds, in
 `question.sql_spec` (JSON): the tables (`CREATE TABLE`), up to 8 test cases (rows as `INSERT`s;
 the first is the sample students see, the rest are hidden), the correct query, and options
 (row order matters, column names matter, ignore case, part marks per test case, show the
@@ -678,6 +678,13 @@ An answer is right when its **result** equals the correct query's on every test 
 it is written. Values compare as SQL people expect: `2 == 2.0`, floats to 6 decimals, NULL
 equals NULL. Saving runs the correct query on every case and stores the expected results
 (`expected`), the sample's tables (`preview`) and a `version`; editing re-marks the exam.
+
+In a JSON question file, an SQL question is `{"type": "sql", "question", "points", "answer"
+(the correct query), "mode" ("select" / "modify"), "check_tables", options...}` with `"tables"`
+and `"test_cases"` (a list of `{name, data}`; the first is the sample). A paper may give
+`tables` and `test_cases` once at the top, `{"tables": ..., "test_cases": [...], "questions":
+[...]}`, for every question in it. Upload and preview run each correct query on its test cases;
+a failing one stops the whole file. Example: `docs/samples/sql_practical_set_1.json`.
 
 Where things run (`backend/services/sql_judge.py`, `sql_pool.py`, `sql_worker.py`):
 
