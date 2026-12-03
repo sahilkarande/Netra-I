@@ -665,6 +665,39 @@ to the next unmarked". Clearing a mark returns a short answer to automatic marki
 touched attempt is re-marked at once. Students see their text, the accepted answers, their
 points and the feedback; states `Awaiting marking` and `Part marks`.
 
+### SQL questions
+
+A question of type `sql` (made on `/faculty/exam/<id>/sql-question`, not from files) holds, in
+`question.sql_spec` (JSON): the tables (`CREATE TABLE`), up to 8 test cases (rows as `INSERT`s;
+the first is the sample students see, the rest are hidden), the correct query, and options
+(row order matters, column names matter, ignore case, part marks per test case, show the
+sample's expected result). Two kinds: **select** (one SELECT; its result table is compared) and
+**modify** (INSERT / UPDATE / DELETE; the named tables are compared afterwards).
+
+An answer is right when its **result** equals the correct query's on every test case, however
+it is written. Values compare as SQL people expect: `2 == 2.0`, floats to 6 decimals, NULL
+equals NULL. Saving runs the correct query on every case and stores the expected results
+(`expected`), the sample's tables (`preview`) and a `version`; editing re-marks the exam.
+
+Where things run (`backend/services/sql_judge.py`, `sql_pool.py`, `sql_worker.py`):
+
+| | Where | Why |
+|---|---|---|
+| Student's Run (sample only) | the browser: `js/sql_runner.js` in a Web Worker with sql.js (SQLite 3 in WebAssembly, `static/vendor/sql.js`, 700 KB), stopped after 3 s | no server load, instant |
+| Marks (every test case) | the server, at submit, in `NETRA_SQL_WORKERS` (default 2) worker processes | a browser can be tampered with; hidden cases never leave the server |
+| Teacher's Run / Mark this answer / Save | the server, same workers | same checker that marks |
+
+Each server run is a new in-memory SQLite database with a 2 s limit per query, size limits
+(values 1 MB, 64 MB of rows, 2000 result rows) and an authorizer: select questions may only
+read; modify questions may change rows; nobody may ATTACH, PRAGMA, load extensions or change
+the schema. Workers cap their own memory (`NETRA_SQL_MEMORY_MB`, 512) and talk JSON, not
+pickle. A query that times out is not run again on the other cases. The exam page receives
+only `student_view()`: schema, sample rows, the sample's expected result (column headers
+neutral unless names matter) and the number of hidden cases; never the hidden rows or the
+correct query. Each answer's per-case result is kept in `student_answer.auto_detail`; a mark a
+teacher gives on the marking page overrules it. If the checker is down at submit, the answer
+waits (counted as "to mark") and is marked on the next re-mark.
+
 ### Question reports
 
 During the exam a student can report a question (reason + optional note;
@@ -1387,6 +1420,7 @@ against a live database; use the admin SQL console instead.
 | Question reports | students report, faculty fix, every attempt re-marked | §8 *Question reports* |
 | Sections | grouped paper, shuffle within section, scores by section | §8 |
 | Written answers | short (auto or hand) and long answers, marking page, publish guard | §8 *Written answers and marking* |
+| SQL questions | tables + test cases + correct query; Run in the browser (sql.js), marks on the server by comparing results | §8 *SQL questions* |
 | Live console | snapshots, online state, pause, messages, extra time, end | §9 *Live console* |
 | Voice | speech features in the browser, judged on the server, no audio | §9 *The detectors* |
 | Phone / book | shared YOLOX detector, 2-of-3 confirmation | §9 *The detectors* |

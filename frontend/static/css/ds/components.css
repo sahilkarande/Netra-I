@@ -1214,3 +1214,50 @@ th[aria-sort="descending"] > .nx-sort:not(.nx-sort--mini)::after { content: " �
 .nx-live-tile__actions { display: flex; flex-wrap: wrap; gap: 2px; border-top: 1px solid var(--border); padding-top: var(--space-1); }
 .nx-live-tile__actions .nx-btn { flex: 1 1 auto; padding: 0 6px; }
 @media (max-width: 640px) { .nx-live-bar__note { margin-left: 0; text-align: left; } }
+
+/* ── SQL questions: result tables (teacher editor and exam page) ── */
+.nx-sqlt { display: grid; gap: 4px; min-width: 0; }
+.nx-sqlt__cap { font: 600 var(--text-xs)/1.3 var(--font-mono); color: var(--text-muted); }
+.nx-sqlt__scroll { max-height: 260px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg-surface); }
+.nx-sqlt__table { width: 100%; border-collapse: collapse; font: 400 var(--text-xs)/1.4 var(--font-mono); font-variant-numeric: tabular-nums; }
+.nx-sqlt__table th {
+  position: sticky; top: 0; padding: 6px 10px; text-align: left; white-space: nowrap;
+  background: var(--bg-subtle); border-bottom: 1px solid var(--border); color: var(--text); font-weight: 600;
+}
+.nx-sqlt__table th small { margin-left: 6px; font-weight: 400; color: var(--text-subtle); text-transform: uppercase; }
+.nx-sqlt__table td { padding: 5px 10px; border-bottom: 1px solid var(--border); white-space: nowrap; max-width: 320px; overflow: hidden; text-overflow: ellipsis; }
+.nx-sqlt__table tr:last-child td { border-bottom: 0; }
+.nx-sqlt__table td.is-null { color: var(--text-subtle); font-style: italic; }
+.nx-sqlt__table td.is-empty { color: var(--text-subtle); text-align: center; }
+.nx-sqlt__foot { font-size: var(--text-2xs); color: var(--text-subtle); }
+.nx-sqlt-list { display: grid; gap: var(--space-3); }
+
+/* ── SQL question editor ── */
+.nx-code-input { font: 400 var(--text-sm)/1.5 var(--font-mono); tab-size: 2; white-space: pre; overflow-wrap: normal; overflow-x: auto; }
+.nx-sqlq__row { display: grid; grid-template-columns: 120px 1fr; gap: var(--space-3); }
+.nx-sqlq__note { display: flex; gap: var(--space-2); align-items: flex-start; padding: var(--space-3) var(--space-4); border-radius: var(--radius-md); background: var(--warning-subtle); color: var(--text); font-size: var(--text-sm); }
+.nx-sqlq__note .bi { color: var(--warning); }
+.nx-sqlq__cases { display: grid; gap: var(--space-4); margin: 0; list-style: none; }
+.nx-sqlq__case { display: grid; gap: var(--space-2); }
+.nx-sqlq__case + .nx-sqlq__case { padding-top: var(--space-4); border-top: 1px dashed var(--border); }
+.nx-sqlq__case-head { display: flex; align-items: center; gap: var(--space-2); }
+.nx-sqlq__case-name { max-width: 220px; height: 32px; font-weight: 600; }
+.nx-sqlq__side { align-self: start; position: sticky; top: calc(var(--topbar-height) + var(--space-4)); }
+.nx-sqlq__out { display: grid; gap: var(--space-2); min-width: 0; }
+.nx-sqlq__res { border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-2) var(--space-3); display: grid; gap: var(--space-2); min-width: 0; }
+.nx-sqlq__res > summary { display: flex; align-items: center; gap: var(--space-2); cursor: pointer; font-size: var(--text-sm); }
+.nx-sqlq__res > summary .nx-badge { margin-left: auto; }
+.nx-sqlq__src > summary { cursor: pointer; font-size: var(--text-xs); color: var(--text-muted); }
+.nx-sqlq__src[open] > summary { margin-bottom: var(--space-2); }
+.nx-sqlq__verdict { margin: 0; padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); font-size: var(--text-sm); }
+.nx-sqlq__verdict.is-ok { background: var(--success-subtle); color: var(--success); }
+.nx-sqlq__verdict.is-bad { background: var(--danger-subtle); color: var(--danger); }
+.nx-sqlq__errors { margin: 0; padding: var(--space-2) var(--space-3) var(--space-2) var(--space-6); border-radius: var(--radius-md); background: var(--danger-subtle); color: var(--danger); font-size: var(--text-sm); display: grid; gap: 4px; }
+.nx-btn.is-busy { opacity: 0.6; cursor: progress; }
+[data-select-only][hidden] { display: none; }
+@media (max-width: 1000px) { .nx-sqlq__side { position: static; } }
+.nx-qlist__sql { margin: var(--space-2) 0 0; padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); background: var(--bg-subtle); font: 400 var(--text-xs)/1.5 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.nx-sql-cases { margin: 0; padding: 0; list-style: none; display: grid; gap: 2px; font-size: var(--text-xs); }
+.nx-sql-cases .is-ok { color: var(--success); }
+.nx-sql-cases .is-bad { color: var(--text-muted); }
+.nx-sql-cases .is-bad .bi { color: var(--danger); }

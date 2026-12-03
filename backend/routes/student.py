@@ -115,6 +115,19 @@ def student_exam_result(student_exam_id):
                            counts=counts)
 
 
+def _sql_summary(answer):
+    """How an SQL answer did, safe to show the student: pass/fail per test
+    case, but the reason only for the sample (a hidden case's message could
+    show its rows)."""
+    d = answer.get_auto_detail()
+    if 'error' in d or not d.get('total'):
+        return None
+    cases = [{'name': c.get('name'), 'ok': c.get('ok'),
+              'message': c.get('message') if c.get('visible') and not c.get('ok') else None}
+             for c in d.get('cases') or []]
+    return {'passed': d.get('passed', 0), 'total': d['total'], 'cases': cases}
+
+
 def _answer_review(student_exam):
     """Every question on the paper, in the order this student saw it, with
     their answer. Questions they skipped have no answer row, so they are
@@ -147,7 +160,7 @@ def _answer_review(student_exam):
             earned = (a.points_earned or 0) if a else 0
             if not text:
                 status = 'skipped'
-            elif a.marked_at is None and q.marked_by_hand:
+            elif a.marked_at is None and (q.marked_by_hand or (q.kind == 'sql' and 'error' in a.get_auto_detail())):
                 status = 'pending'
             elif a.is_correct:
                 status = 'correct'
@@ -160,7 +173,8 @@ def _answer_review(student_exam):
         review.append({'question': q, 'chosen': chosen, 'status': status, 'options': options,
                        'correct': (q.correct_answer or '').strip().upper(),
                        'earned': (a.points_earned or 0) if a else 0,
-                       'text': text, 'feedback': a.feedback if a else None})
+                       'text': text, 'feedback': a.feedback if a else None,
+                       'sql': _sql_summary(a) if q.kind == 'sql' and a else None})
     return review
 
 

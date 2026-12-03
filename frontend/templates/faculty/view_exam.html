@@ -40,6 +40,7 @@
   <div class="nx-page-header__actions">
     {{ ui.button('Live console', href=url_for('faculty.live_console_page', exam_id=exam.id), variant=('primary' if status == 'live' else 'secondary'), icon='broadcast') }}
     {{ ui.button('Add questions', href=url_for('faculty.upload_questions', exam_id=exam.id), icon='plus-lg') }}
+    {{ ui.button('Add SQL question', href=url_for('sql_questions.sql_question_page', exam_id=exam.id), icon='database-add') }}
     {{ ui.button('Analytics', href=url_for('faculty.exam_analytics', exam_id=exam.id), variant='primary', icon='graph-up') }}
   </div>
 </header>
@@ -178,11 +179,23 @@
             <span class="nx-review__num nx-num">Q{{ '%02d'|format(loop.index) }}</span>
             <div class="nx-qlist__body">
               <div class="nx-prose nx-qlist__text">{{ q.question_text|qtext }}</div>
+              {% if q.kind == 'sql' %}
+              {% set spec = q.get_sql_spec() %}
+              <p class="nx-help">
+                <span class="nx-badge nx-badge--accent nx-badge--plain"><i class="bi bi-database" aria-hidden="true"></i> SQL · {{ 'SELECT' if spec.get('mode') != 'modify' else 'changes data' }}</span>
+                {{ (spec.get('cases') or [])|length }} test case{{ 's' if (spec.get('cases') or [])|length != 1 }}
+                · <a href="{{ url_for('sql_questions.sql_question_page', exam_id=exam.id, question_id=q.id) }}">edit</a>
+              </p>
+              <pre class="nx-qlist__sql"><code>{{ spec.get('solution', '') }}</code></pre>
+              {% elif q.is_written %}
+              <p class="nx-help">{{ q.kind_label }}{% if q.get_accepted() %} · accepted: {{ q.get_accepted()|join(', ') }}{% endif %}</p>
+              {% else %}
               <ol class="nx-qlist__opts" type="A">
                 {% for letter, text in (('A', q.option_a), ('B', q.option_b), ('C', q.option_c), ('D', q.option_d)) if text %}
                 <li class="{{ 'is-correct' if letter == (q.correct_answer or '')|upper }}"><span class="nx-review__letter">{{ letter }}</span><span class="nx-prose">{{ text|qtext }}</span></li>
                 {% endfor %}
               </ol>
+              {% endif %}
             </div>
             <span class="nx-qlist__pts nx-num">{{ q.points or 1 }} pt{{ 's' if (q.points or 1) != 1 }}</span>
           </li>

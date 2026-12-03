@@ -435,7 +435,36 @@ MAIN EXAM UI (2-col: left nav + main)
               <div class="qnum-badge">Q{{ '%02d'|format(loop.index) }}</div>
             <div class="q-text" id="qtxt{{ loop.index0 }}" data-raw="{{ q.question_text|e }}"></div>
             </div>
-            {% if q.is_written %}
+            {% if q.kind == 'sql' %}
+            {# SQL: sample tables, an editor, and Run (in this browser, on the sample only).
+               Hidden test cases and the correct query are never sent here. #}
+            {% set limit = q.TEXT_LIMIT['sql'] %}
+            <div class="sql-answer" data-sql="{{ loop.index0 }}" data-qid="{{ q.id }}">
+              <script type="application/json" id="sqlView{{ loop.index0 }}">{{ sql_views.get(q.id, {})|tojson }}</script>
+              <details class="sql-tables" open>
+                <summary><i class="bi bi-table" aria-hidden="true"></i> Tables <small>sample rows</small></summary>
+                <div class="sql-tables__body" id="sqlTables{{ loop.index0 }}"></div>
+              </details>
+              <label class="sql-label" for="wa{{ loop.index0 }}">
+                Your {{ 'query' if sql_views.get(q.id, {}).get('mode') != 'modify' else 'statements (INSERT, UPDATE, DELETE)' }}
+              </label>
+              <textarea class="wa-input sql-editor" id="wa{{ loop.index0 }}" data-written="{{ loop.index0 }}" maxlength="{{ limit }}"
+                rows="7" autocomplete="off" autocapitalize="off" spellcheck="false" wrap="off"
+                placeholder="{{ 'SELECT ...' if sql_views.get(q.id, {}).get('mode') != 'modify' else 'UPDATE ...' }}">{{ existing_answers.get(q.id) or '' }}</textarea>
+              <div class="sql-bar">
+                <button type="button" class="sql-run" data-sql-run="{{ loop.index0 }}" disabled>
+                  <i class="bi bi-play-fill" aria-hidden="true"></i> <span>Run</span>
+                </button>
+                <span class="sql-hint">Ctrl + Enter · runs on the sample rows</span>
+                <span class="nx-num sql-count" id="waCount{{ loop.index0 }}">0 / {{ limit }}</span>
+              </div>
+              <div class="sql-out" id="sqlOut{{ loop.index0 }}" aria-live="polite"></div>
+              {% if sql_views.get(q.id, {}).get('hidden') %}
+              <p class="sql-note"><i class="bi bi-eye-slash" aria-hidden="true"></i>
+                {{ sql_views[q.id].hidden }} more hidden test case{{ 's' if sql_views[q.id].hidden != 1 }} with other rows will be checked when you submit. Write the query for any data, not just these rows.</p>
+              {% endif %}
+            </div>
+            {% elif q.is_written %}
             {# Written answer: typed only (paste is blocked during the exam) #}
             {% set limit = q.TEXT_LIMIT[q.kind] %}
             <div class="written-answer" data-qid="{{ q.id }}" data-idx="{{ loop.index0 }}">
@@ -725,6 +754,10 @@ DRAGGABLE FLOATING CAMERA WIDGET
 <script src="{{ url_for('static', filename='vendor/socket.io/socket.io.min.js') }}"></script>
 {% if exam.allow_calculator %}<script src="{{ url_for('static', filename='js/pages/exam_calculator.js') }}" defer></script>{% endif %}
 {% if (proctor_settings or {}).get('voice_detection') %}<script src="{{ url_for('static', filename='js/pages/exam_voice.js') }}"></script>{% endif %}
+{% if sql_views %}
+<script src="{{ url_for('static', filename='js/sql_table.js') }}"></script>
+<script src="{{ url_for('static', filename='js/pages/exam_sql.js') }}" data-sqljs="{{ url_for('static', filename='vendor/sql.js/') }}" data-runner="{{ url_for('static', filename='js/sql_runner.js') }}" defer></script>
+{% endif %}
 
 <script>
   /* ── utils (must be first) ── */

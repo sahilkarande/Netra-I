@@ -1,0 +1,148 @@
+{% extends "layouts/app.html" %}
+{% import 'components/ui.html' as ui %}
+
+{% set heading = 'Edit SQL question' if question else 'New SQL question' %}
+{% block title %}{{ heading }} · {{ exam.title }}{% endblock %}
+{% block topbar_title %}<b>{{ heading }}</b> · {{ exam.title }}{% endblock %}
+
+{% block content %}
+{% call ui.page_header(heading, exam.title) %}
+  {{ ui.button('Exam page', href=url_for('faculty.view_exam', exam_id=exam.id), icon='arrow-left') }}
+{% endcall %}
+
+<script type="application/json" id="sqlqData">{{ data|tojson }}</script>
+
+<div class="nx-grid-main nx-sqlq" id="sqlq"
+     data-save-url="{{ url_for('sql_questions.save_sql_question', exam_id=exam.id, question_id=question.id) if question else url_for('sql_questions.save_sql_question', exam_id=exam.id) }}"
+     data-check-url="{{ url_for('sql_questions.check_sql') }}"
+     {% if question %}data-delete-url="{{ url_for('sql_questions.delete_sql_question', exam_id=exam.id, question_id=question.id) }}"{% endif %}
+     data-max-cases="{{ limits.cases }}">
+  <div class="nx-stack">
+
+    {% if answered %}
+    <div class="nx-sqlq__note" role="note">
+      <i class="bi bi-exclamation-triangle" aria-hidden="true"></i>
+      <span>Students have answered this question. Saving a change re-marks everyone's answers to it.</span>
+    </div>
+    {% endif %}
+
+    <section class="nx-panel nx-enter" style="--i: 1" aria-labelledby="q-title">
+      <div class="nx-panel__head"><h2 class="nx-panel__title" id="q-title">1 · Question</h2></div>
+      <div class="nx-panel__body nx-form">
+        <div class="nx-field">
+          <label class="nx-label" for="sqText">What should the student do?</label>
+          <textarea id="sqText" class="nx-input nx-textarea" rows="3" maxlength="5000"
+                    placeholder="e.g. List each department with its average salary."></textarea>
+        </div>
+        <div class="nx-sqlq__row">
+          <div class="nx-field">
+            <label class="nx-label" for="sqPoints">Points</label>
+            <input id="sqPoints" class="nx-input" type="number" min="0.5" max="100" step="0.5">
+          </div>
+          <div class="nx-field">
+            <label class="nx-label" for="sqSection">Section <span class="nx-label__aside">optional</span></label>
+            <input id="sqSection" class="nx-input" maxlength="80" placeholder="e.g. SQL">
+          </div>
+        </div>
+        <div class="nx-field">
+          <span class="nx-label" id="sqModeLabel">The answer is</span>
+          <div class="nx-segmented" role="group" aria-labelledby="sqModeLabel">
+            <button type="button" data-mode="select" aria-pressed="true"><i class="bi bi-table" aria-hidden="true"></i>A SELECT query</button>
+            <button type="button" data-mode="modify" aria-pressed="false"><i class="bi bi-pencil-square" aria-hidden="true"></i>Changes to the data</button>
+          </div>
+          <p class="nx-help" id="sqModeHelp"></p>
+        </div>
+        <div class="nx-field" id="sqCheckField" hidden>
+          <label class="nx-label" for="sqCheckTables">Tables to compare afterwards <span class="nx-label__aside">comma separated · empty = all</span></label>
+          <input id="sqCheckTables" class="nx-input nx-mono" placeholder="e.g. emp">
+        </div>
+      </div>
+    </section>
+
+    <section class="nx-panel nx-enter" style="--i: 2" aria-labelledby="t-title">
+      <div class="nx-panel__head">
+        <div>
+          <h2 class="nx-panel__title" id="t-title">2 · Tables</h2>
+          <span class="nx-panel__sub">CREATE TABLE statements, the same for every test case. Runs on SQLite.</span>
+        </div>
+      </div>
+      <div class="nx-panel__body">
+        <label class="nx-visually-hidden" for="sqSchema">Table statements</label>
+        <textarea id="sqSchema" class="nx-input nx-textarea nx-code-input" rows="7" spellcheck="false"
+                  placeholder="CREATE TABLE emp (&#10;  id     INTEGER PRIMARY KEY,&#10;  name   TEXT,&#10;  dept   TEXT,&#10;  salary REAL&#10;);"></textarea>
+      </div>
+    </section>
+
+    <section class="nx-panel nx-enter" style="--i: 3" aria-labelledby="c-title">
+      <div class="nx-panel__head">
+        <div>
+          <h2 class="nx-panel__title" id="c-title">3 · Test cases</h2>
+          <span class="nx-panel__sub">Rows as INSERT statements. The first is the sample students see and try; the others are hidden and decide the marks with it.</span>
+        </div>
+        <div class="nx-panel__actions">
+          <button type="button" class="nx-btn nx-btn--secondary nx-btn--sm" id="sqAddCase"><i class="bi bi-plus-lg" aria-hidden="true"></i><span>Add hidden case</span></button>
+        </div>
+      </div>
+      <ol class="nx-panel__body nx-sqlq__cases" id="sqCases"></ol>
+    </section>
+
+    <section class="nx-panel nx-enter" style="--i: 4" aria-labelledby="s-title">
+      <div class="nx-panel__head">
+        <div>
+          <h2 class="nx-panel__title" id="s-title">4 · Correct answer</h2>
+          <span class="nx-panel__sub">Students pass when their result matches this one, however they write it.</span>
+        </div>
+      </div>
+      <div class="nx-panel__body nx-form">
+        <label class="nx-visually-hidden" for="sqSolution">Correct query</label>
+        <textarea id="sqSolution" class="nx-input nx-textarea nx-code-input" rows="5" spellcheck="false"
+                  placeholder="SELECT dept, AVG(salary) FROM emp GROUP BY dept;"></textarea>
+        <div class="nx-choice" role="group" aria-label="How answers are compared">
+          <label class="nx-choice__item" data-select-only><input type="checkbox" id="opt_order_matters"><span><b>Row order matters</b><small>For ORDER BY questions</small></span></label>
+          <label class="nx-choice__item" data-select-only><input type="checkbox" id="opt_names_matter"><span><b>Column names must match</b><small>Otherwise only the values count</small></span></label>
+          <label class="nx-choice__item"><input type="checkbox" id="opt_ignore_case"><span><b>Ignore upper/lower case</b><small>'Pune' counts as 'PUNE'</small></span></label>
+          <label class="nx-choice__item"><input type="checkbox" id="opt_partial"><span><b>Part marks</b><small>Per test case passed, else all or nothing</small></span></label>
+          <label class="nx-choice__item"><input type="checkbox" id="opt_show_expected"><span><b>Show the sample's expected result</b><small>Students compare as they try</small></span></label>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <aside class="nx-stack nx-sqlq__side">
+    <section class="nx-panel nx-enter" style="--i: 2" aria-labelledby="k-title">
+      <div class="nx-panel__head">
+        <div>
+          <h2 class="nx-panel__title" id="k-title">Check</h2>
+          <span class="nx-panel__sub">Runs on the server, the same way answers are marked.</span>
+        </div>
+      </div>
+      <div class="nx-panel__body nx-form">
+        <button type="button" class="nx-btn nx-btn--secondary" id="sqRun"><i class="bi bi-play-fill" aria-hidden="true"></i><span>Run the correct answer</span></button>
+        <div class="nx-field">
+          <label class="nx-label" for="sqTrial">Try a student's answer <span class="nx-label__aside">optional</span></label>
+          <textarea id="sqTrial" class="nx-input nx-textarea nx-code-input" rows="3" spellcheck="false"
+                    placeholder="A different (or wrong) query, to see how it would be marked"></textarea>
+        </div>
+        <button type="button" class="nx-btn nx-btn--ghost" id="sqTry"><i class="bi bi-clipboard-check" aria-hidden="true"></i><span>Mark this answer</span></button>
+        <div id="sqOut" class="nx-sqlq__out" aria-live="polite"></div>
+      </div>
+    </section>
+
+    <section class="nx-panel nx-enter" style="--i: 3">
+      <div class="nx-panel__body nx-form">
+        <ul class="nx-sqlq__errors" id="sqErrors" role="alert" hidden></ul>
+        <button type="button" class="nx-btn nx-btn--primary nx-btn--block" id="sqSave"><i class="bi bi-check2" aria-hidden="true"></i><span>Save question</span></button>
+        {% if question %}
+        <button type="button" class="nx-btn nx-btn--ghost nx-btn--block" id="sqDelete" data-nx-confirm="Delete this question?"><i class="bi bi-trash3" aria-hidden="true"></i><span>Delete question</span></button>
+        {% endif %}
+        <p class="nx-help">Saving runs the correct answer on every test case and keeps the results for marking.</p>
+      </div>
+    </section>
+  </aside>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{{ url_for('static', filename='js/sql_table.js') }}"></script>
+<script src="{{ url_for('static', filename='js/pages/sql_question.js') }}"></script>
+{% endblock %}

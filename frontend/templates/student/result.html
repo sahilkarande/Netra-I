@@ -96,7 +96,22 @@
         {% elif item.status == 'incorrect' %}{{ ui.badge('Incorrect', 'danger') }}
         {% else %}{{ ui.badge('Not answered', 'neutral') }}{% endif %}
       </div>
-      {% if q.is_written %}
+      {% if q.kind == 'sql' %}
+      <pre class="nx-review__written nx-qlist__sql"><code>{{ item.text or ('Not answered' if not is_staff else 'No answer') }}</code></pre>
+      {% if item.sql %}
+      <p class="nx-review__feedback">Passed {{ item.sql.passed }} of {{ item.sql.total }} test case{{ 's' if item.sql.total != 1 }}</p>
+      <ul class="nx-sql-cases">
+        {% for c in item.sql.cases %}
+        <li class="{{ 'is-ok' if c.ok else 'is-bad' }}"><i class="bi bi-{{ 'check-circle' if c.ok else 'x-circle' }}" aria-hidden="true"></i>
+          {{ c.name }}{% if c.message %} · {{ c.message }}{% endif %}</li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+      {% if item.status not in ('pending', 'dropped') %}
+      <p class="nx-review__feedback nx-num">{{ '%g'|format(item.earned) }} of {{ '%g'|format(q.points or 1) }} point{{ 's' if (q.points or 1) != 1 }}</p>
+      {% endif %}
+      {% if item.feedback %}<p class="nx-review__feedback"><b>Feedback:</b> {{ item.feedback }}</p>{% endif %}
+      {% elif q.is_written %}
       <div class="nx-review__written">{{ item.text or ('Not answered' if not is_staff else 'No answer') }}</div>
       {% if q.kind == 'short' and q.get_accepted() and item.status not in ('pending',) %}
       <p class="nx-review__feedback">Accepted: {% for a in q.get_accepted() %}<code>{{ a }}</code>{{ ', ' if not loop.last }}{% endfor %}</p>

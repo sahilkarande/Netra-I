@@ -183,7 +183,7 @@
           </div>
           <div class="nx-report__text nx-prose">{{ q.question_text|qtext }}</div>
           {% if q.is_written %}
-          <p class="nx-help">{{ 'Short answer' if q.kind == 'short' else 'Long answer' }}{% if q.get_accepted() %} · accepted: {{ q.get_accepted()|join(', ') }}{% endif %} · <a href="{{ url_for('faculty.mark_answers', exam_id=exam.id, question=q.id) }}">mark answers</a></p>
+          <p class="nx-help">{{ q.kind_label }}{% if q.get_accepted() %} · accepted: {{ q.get_accepted()|join(', ') }}{% endif %} · <a href="{{ url_for('faculty.mark_answers', exam_id=exam.id, question=q.id) }}">mark answers</a></p>
           {% endif %}
           <ol class="nx-report__options">
             {% for key in ['A', 'B', 'C', 'D'] %}{% set text = q['option_' ~ key|lower] %}{% if text %}

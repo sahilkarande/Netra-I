@@ -14,6 +14,7 @@ network with **no internet access**. Nothing in `frontend/templates` or
 | `xlsx/` | xlsx (SheetJS CE) | 0.18.5 | npm |
 | `socket.io/` | socket.io-client | 4.6.0 | npm (previously `static/js/`) |
 | `face-api/` | face-api.js | 0.22.2 | npm |
+| `sql.js/` | sql.js (`sql-wasm.js`, `sql-wasm.wasm`: SQLite in WebAssembly) | 1.10.3 | cdnjs.cloudflare.com (sha256 `558a72c3…` js, `d7e61b82…` wasm) |
 | `face-api/models/` | tiny_face_detector, face_landmark_68_tiny, face_recognition weights | 0.22.2 | github.com/justadudewhohacks/face-api.js `weights/` |
 | `fonts/` | @fontsource/outfit, @fontsource/plus-jakarta-sans | 5.3.0 | npm (latin, weights 300–700) |
 | `fonts/` (design system) | @fontsource/instrument-sans (500–700), @fontsource/ibm-plex-sans (400–600), @fontsource/ibm-plex-mono (400–500) | 5.3.0 | npm (latin) — loaded by `css/ds/fonts.css` |

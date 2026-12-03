@@ -793,3 +793,32 @@ body.nx-exam { background: var(--bg-canvas); }
 .wa-input:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent); }
 .wa-long { min-height: 180px; resize: vertical; }
 .wa-meta { display: flex; justify-content: space-between; gap: var(--space-2); font-size: var(--text-xs); color: var(--text-subtle); }
+
+/* SQL questions */
+.sql-answer { display: grid; gap: var(--space-3); min-width: 0; }
+.sql-tables { border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg-subtle); }
+.sql-tables > summary { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3); cursor: pointer; font-size: var(--text-sm); font-weight: 600; }
+.sql-tables > summary small { font-weight: 400; color: var(--text-subtle); }
+.sql-tables__body { padding: 0 var(--space-3) var(--space-3); }
+.sql-tables__body .nx-sqlt-list { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+.sql-tables__body .nx-sqlt__scroll { max-height: 200px; }
+.sql-label { font-size: var(--text-sm); font-weight: 600; }
+.sql-editor { min-height: 150px; resize: vertical; font: 400 var(--text-sm)/1.55 var(--font-mono); tab-size: 2; white-space: pre; overflow-x: auto; }
+.sql-bar { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
+.sql-run {
+  display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 var(--space-4);
+  border: 1px solid var(--accent); border-radius: var(--radius-md); background: var(--accent); color: var(--text-on-accent);
+  font: 600 var(--text-sm)/1 var(--font-body); cursor: pointer;
+}
+.sql-run:disabled { opacity: 0.6; cursor: progress; }
+.sql-hint { font-size: var(--text-xs); color: var(--text-subtle); }
+.sql-count { margin-left: auto; font-size: var(--text-xs); color: var(--text-subtle); }
+.sql-out { display: grid; gap: var(--space-2); min-width: 0; }
+.sql-out:empty { display: none; }
+.sql-out__grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--space-3); }
+.sql-verdict { margin: 0; padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); font-size: var(--text-sm); }
+.sql-verdict.is-ok { background: var(--success-subtle); color: var(--success); }
+.sql-verdict.is-bad { background: var(--warning-subtle); color: var(--text); }
+.sql-verdict.is-error { background: var(--danger-subtle); color: var(--danger); font-family: var(--font-mono); font-size: var(--text-xs); }
+.sql-verdict.is-info { background: var(--bg-subtle); color: var(--text-muted); }
+.sql-note { margin: 0; font-size: var(--text-xs); color: var(--text-subtle); }

@@ -4,6 +4,7 @@ from .admin import admin_bp
 from .faculty import faculty_bp
 from .student import student_bp
 from .exam import exam_bp
+from .sql_questions import sql_bp
 import logging
 
 log = logging.getLogger(__name__)
@@ -15,5 +16,6 @@ def register_blueprints(app: Flask):
     app.register_blueprint(faculty_bp)
     app.register_blueprint(student_bp)
     app.register_blueprint(exam_bp)
+    app.register_blueprint(sql_bp)
     
     log.info("All blueprints registered successfully!")

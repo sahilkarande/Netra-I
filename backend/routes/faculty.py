@@ -966,10 +966,16 @@ def mark_answers(exam_id):
                 continue                     # not answered: nothing to mark
             se = students[a.student_exam_id]
             auto = None
+            detail = None
             if question.kind == 'short' and question.get_accepted():
                 auto = answer_matches(text, question.get_accepted())
+            elif question.kind == 'sql':
+                detail = a.get_auto_detail()
+                auto = None if 'error' in detail or not detail.get('total') else detail['passed'] == detail['total']
+            pending = a.marked_at is None and (question.marked_by_hand or
+                                               (question.kind == 'sql' and 'error' in (detail or {})))
             rows.append({'answer': a, 'attempt': se, 'student': se.student, 'text': text, 'auto': auto,
-                         'pending': a.marked_at is None and question.marked_by_hand})
+                         'detail': detail, 'pending': pending})
     # Unmarked first, then by name
     rows.sort(key=lambda r: (not r['pending'], ((r['student'].full_name or r['student'].username) if r['student'] else '').lower()))
     unanswered = len(finished_ids) - len(rows)
@@ -984,16 +990,22 @@ def _pending_by_question(questions, attempt_ids):
     """{question id: answers a person still has to mark}."""
     if not attempt_ids:
         return {}
-    hand = {q.id for q in questions if q.marked_by_hand and (q.scoring or 'normal') == 'normal'}
-    if not hand:
+    normal = [q for q in questions if (q.scoring or 'normal') == 'normal']
+    hand = {q.id for q in normal if q.marked_by_hand}
+    sql = {q.id for q in normal if q.kind == 'sql'}      # waiting only if the checker could not mark them
+    if not hand and not sql:
         return {}
     out = {}
-    for qid, text in (db.session.query(StudentAnswer.question_id, StudentAnswer.answer_text)
-                      .filter(StudentAnswer.question_id.in_(hand),
-                              StudentAnswer.student_exam_id.in_(attempt_ids),
-                              StudentAnswer.marked_at.is_(None))):
-        if (text or '').strip():
-            out[qid] = out.get(qid, 0) + 1
+    for qid, text, detail in (db.session.query(StudentAnswer.question_id, StudentAnswer.answer_text,
+                                               StudentAnswer.auto_detail)
+                              .filter(StudentAnswer.question_id.in_(hand | sql),
+                                      StudentAnswer.student_exam_id.in_(attempt_ids),
+                                      StudentAnswer.marked_at.is_(None))):
+        if not (text or '').strip():
+            continue
+        if qid in sql and '"error"' not in (detail or ''):
+            continue
+        out[qid] = out.get(qid, 0) + 1
     return out
 
 

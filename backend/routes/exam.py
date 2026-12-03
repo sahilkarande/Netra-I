@@ -202,6 +202,10 @@ def take_exam(exam_id):
 
     existing_answers = {ans.question_id: (ans.answer_text if ans.answer_text is not None else ans.selected_answer)
                         for ans in student_exam.answers}
+    # SQL questions: the sample tables and rows only, for the Run button in the
+    # browser. Hidden test cases and the correct query stay on the server.
+    from backend.services import sql_judge
+    sql_views = {q.id: sql_judge.student_view(q.get_sql_spec()) for q in questions if q.kind == 'sql'}
 
     # Calculate remaining time in minutes
     left = remaining_seconds(student_exam)
@@ -212,6 +216,7 @@ def take_exam(exam_id):
                            student_exam=student_exam,
                            questions=questions,
                            existing_answers=existing_answers,
+                           sql_views=sql_views,
                            marked_ids=student_exam.get_marked(),
                            last_message_id=(db.session.query(db.func.max(ActivityLog.id))
                                             .filter_by(student_exam_id=student_exam.id,

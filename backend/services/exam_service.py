@@ -148,6 +148,8 @@ def _mark_written(question, answer, points):
         answer.points_earned = earned
         answer.is_correct = earned >= points
         return earned
+    if question.kind == 'sql':
+        return _mark_sql(question, answer, points)
     if question.marked_by_hand:
         answer.is_correct = False
         answer.points_earned = 0
@@ -158,21 +160,53 @@ def _mark_written(question, answer, points):
     return answer.points_earned
 
 
+def _mark_sql(question, answer, points):
+    """Run the answer on every test case (services/sql_judge.py). Marks per
+    test case passed, or all or nothing, as the teacher chose. If the checker
+    could not run, the answer waits (shown to the teacher as not marked yet)
+    and is tried again the next time the exam is marked."""
+    from backend.services import sql_judge, sql_pool
+    spec = question.get_sql_spec()
+    previous = answer.get_auto_detail()
+    if previous.get('key') == sql_judge.answer_key(spec, answer.answer_text) and 'error' not in previous:
+        detail = previous
+    else:
+        detail = sql_judge.grade(spec, answer.answer_text, sql_pool.run)
+        answer.auto_detail = json.dumps(detail)
+        if 'error' in detail:
+            log.warning('SQL answer %s not marked: %s', answer.id, detail['error'])
+    if 'error' in detail:
+        answer.is_correct = False
+        answer.points_earned = 0
+        return 0
+    earned = round(points * float(detail.get('fraction') or 0), 2)
+    answer.is_correct = bool(detail.get('total')) and detail.get('passed') == detail.get('total')
+    answer.points_earned = earned
+    return earned
+
+
+def sql_unmarked(answer):
+    """An SQL answer the checker could not mark (yet)."""
+    return 'error' in answer.get_auto_detail()
+
+
 def awaiting_marking(attempt_ids):
     """{attempt id: answers waiting for a person to mark} for these attempts."""
     if not attempt_ids:
         return {}
-    rows = (db.session.query(StudentAnswer.student_exam_id, StudentAnswer.answer_text, Question)
+    rows = (db.session.query(StudentAnswer, Question)
             .join(Question, StudentAnswer.question_id == Question.id)
             .filter(StudentAnswer.student_exam_id.in_(list(attempt_ids)),
                     StudentAnswer.marked_at.is_(None),
-                    Question.question_type.in_(('short', 'long')),
+                    Question.question_type.in_(('short', 'long', 'sql')),
                     db.or_(Question.scoring.is_(None), Question.scoring == 'normal'))
             .all())
     out = {}
-    for se_id, text, q in rows:
-        if (text or '').strip() and q.marked_by_hand:
-            out[se_id] = out.get(se_id, 0) + 1
+    for a, q in rows:
+        if not (a.answer_text or '').strip():
+            continue
+        if q.marked_by_hand or (q.kind == 'sql' and sql_unmarked(a)):
+            out[a.student_exam_id] = out.get(a.student_exam_id, 0) + 1
     return out
 
 

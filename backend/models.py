@@ -297,14 +297,19 @@ class Question(db.Model):
     # or 'dropped' (left out of the total). See exam_service.rescore_exam.
     scoring = db.Column(db.String(10), default='normal')
 
-    # 'mcq' (options A-D), 'short' (one line) or 'long' (paragraph).
-    # Written questions store '' in option_a/option_b/correct_answer.
+    # 'mcq' (options A-D), 'short' (one line), 'long' (paragraph) or 'sql'
+    # (a query, checked by running it: services/sql_judge.py).
+    # Written and SQL questions store '' in option_a/option_b/correct_answer.
     question_type = db.Column(db.String(10), default='mcq')
     # Short answers: JSON list of accepted answers. Empty = marked by hand.
     accepted_answers = db.Column(db.Text)
+    # SQL questions: tables, test cases, correct query, options and the
+    # expected results (JSON, see sql_judge.normalise_spec / prepare)
+    sql_spec = db.Column(db.Text)
 
-    TYPES = ('mcq', 'short', 'long')
-    TEXT_LIMIT = {'short': 200, 'long': 5000}
+    TYPES = ('mcq', 'short', 'long', 'sql')
+    TEXT_LIMIT = {'short': 200, 'long': 5000, 'sql': 5000}
+    KIND_LABELS = {'mcq': 'Multiple choice', 'short': 'Short answer', 'long': 'Long answer', 'sql': 'SQL query'}
 
     @property
     def kind(self):
@@ -312,7 +317,19 @@ class Question(db.Model):
 
     @property
     def is_written(self):
+        """Answered by typing (short, long, SQL), not by choosing an option."""
         return self.kind != 'mcq'
+
+    @property
+    def kind_label(self):
+        return self.KIND_LABELS[self.kind]
+
+    def get_sql_spec(self):
+        try:
+            data = json.loads(self.sql_spec or '{}')
+        except (TypeError, ValueError):
+            return {}
+        return data if isinstance(data, dict) else {}
 
     def get_accepted(self):
         try:
@@ -460,9 +477,18 @@ class StudentAnswer(db.Model):
 
     # Written questions
     answer_text = db.Column(db.Text)
+    # SQL questions: how the answer did on each test case (JSON, sql_judge.grade)
+    auto_detail = db.Column(db.Text)
     marked_by = db.Column(db.Integer, db.ForeignKey('users.id'))   # set when a person gave the mark
     marked_at = db.Column(db.DateTime)
     feedback = db.Column(db.String(1000))
+
+    def get_auto_detail(self):
+        try:
+            data = json.loads(self.auto_detail or '{}')
+        except (TypeError, ValueError):
+            return {}
+        return data if isinstance(data, dict) else {}
 
     def __repr__(self):
         return f"<StudentAnswer {self.id}>"
