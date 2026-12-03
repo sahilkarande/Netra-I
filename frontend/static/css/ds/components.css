@@ -1242,7 +1242,6 @@ th[aria-sort="descending"] > .nx-sort:not(.nx-sort--mini)::after { content: " â†
 .nx-sqlq__case + .nx-sqlq__case { padding-top: var(--space-4); border-top: 1px dashed var(--border); }
 .nx-sqlq__case-head { display: flex; align-items: center; gap: var(--space-2); }
 .nx-sqlq__case-name { max-width: 220px; height: 32px; font-weight: 600; }
-.nx-sqlq__side { align-self: start; position: sticky; top: calc(var(--topbar-height) + var(--space-4)); }
 .nx-sqlq__out { display: grid; gap: var(--space-2); min-width: 0; }
 .nx-sqlq__res { border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-2) var(--space-3); display: grid; gap: var(--space-2); min-width: 0; }
 .nx-sqlq__res > summary { display: flex; align-items: center; gap: var(--space-2); cursor: pointer; font-size: var(--text-sm); }
@@ -1255,7 +1254,61 @@ th[aria-sort="descending"] > .nx-sort:not(.nx-sort--mini)::after { content: " â†
 .nx-sqlq__errors { margin: 0; padding: var(--space-2) var(--space-3) var(--space-2) var(--space-6); border-radius: var(--radius-md); background: var(--danger-subtle); color: var(--danger); font-size: var(--text-sm); display: grid; gap: 4px; }
 .nx-btn.is-busy { opacity: 0.6; cursor: progress; }
 [data-select-only][hidden] { display: none; }
-@media (max-width: 1000px) { .nx-sqlq__side { position: static; } }
+
+/* SQL editor: steps, summary */
+.nx-sqlq { display: grid; gap: var(--space-4); }
+.nx-sqlq__steps ol { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
+.nx-sqlq__steps button {
+  width: 100%; display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg-surface); color: var(--text-muted);
+  font: 500 var(--text-sm)/1.2 var(--font-body); text-align: left; cursor: pointer;
+}
+.nx-sqlq__steps button:hover { border-color: var(--border-strong); color: var(--text); }
+.nx-sqlq__steps button[aria-current="step"] { border-color: var(--accent); color: var(--text); box-shadow: 0 0 0 3px var(--focus-ring); }
+.nx-sqlq__n {
+  flex: none; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 50%;
+  background: var(--bg-subtle); color: var(--text-muted); font: 600 var(--text-xs)/1 var(--font-mono);
+}
+.nx-sqlq__steps button[aria-current="step"] .nx-sqlq__n { background: var(--accent); color: var(--text-on-accent); }
+.nx-sqlq__steps button.is-done .nx-sqlq__n { background: var(--success-subtle); color: var(--success); }
+.nx-sqlq__layout { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: var(--space-4); align-items: start; }
+.nx-sqlq__main { display: grid; gap: var(--space-4); min-width: 0; }
+.nx-sqlq__subhead { border-top: 1px solid var(--border); }
+.nx-sqlq__modes { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); }
+.nx-sqlq__mode {
+  display: grid; grid-template-columns: auto 1fr; column-gap: var(--space-3); row-gap: 2px; align-items: center;
+  padding: var(--space-3) var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-md);
+  background: var(--bg-surface); color: var(--text); text-align: left; cursor: pointer; font: inherit;
+}
+.nx-sqlq__mode .bi { grid-row: span 2; font-size: 20px; color: var(--text-subtle); }
+.nx-sqlq__mode small { color: var(--text-subtle); font-size: var(--text-xs); }
+.nx-sqlq__mode:hover { border-color: var(--border-strong); }
+.nx-sqlq__mode[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-subtle); }
+.nx-sqlq__mode[aria-pressed="true"] .bi { color: var(--accent); }
+.nx-sqlq__opts { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+.nx-sqlq__check { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: var(--space-4); align-items: start; }
+.nx-sqlq__trial { padding: var(--space-3); border: 1px dashed var(--border-strong); border-radius: var(--radius-md); }
+.nx-sqlq__nav { display: flex; align-items: center; gap: var(--space-2); }
+.nx-sqlq__nav-gap { flex: 1; }
+.nx-sqlq__nav [hidden] { display: none; }
+.nx-sqlq__summary { position: sticky; top: calc(var(--topbar-height) + var(--space-4)); }
+.nx-sqlq__facts { display: grid; gap: var(--space-3); margin: 0; }
+.nx-sqlq__facts dt { font: 500 var(--text-2xs)/1.2 var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-subtle); }
+.nx-sqlq__facts dd { margin: 2px 0 0; font-size: var(--text-sm); overflow-wrap: anywhere; }
+.nx-sqlq__facts dd.nx-mono { font-size: var(--text-xs); white-space: pre-wrap; }
+.nx-sqlq__facts dd.is-muted { color: var(--text-subtle); }
+.nx-sqlq__tip { line-height: 1.5; }
+@media (max-width: 1100px) {
+  .nx-sqlq__layout { grid-template-columns: minmax(0, 1fr); }
+  .nx-sqlq__summary { position: static; }
+  .nx-sqlq__summary .nx-panel__body { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
+  .nx-sqlq__check { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 640px) {
+  .nx-sqlq__steps ol { grid-template-columns: repeat(4, auto); overflow-x: auto; }
+  .nx-sqlq__steps button span:not(.nx-sqlq__n) { display: none; }
+  .nx-sqlq__modes { grid-template-columns: 1fr; }
+}
 .nx-qlist__sql { margin: var(--space-2) 0 0; padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); background: var(--bg-subtle); font: 400 var(--text-xs)/1.5 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .nx-sql-cases { margin: 0; padding: 0; list-style: none; display: grid; gap: 2px; font-size: var(--text-xs); }
 .nx-sql-cases .is-ok { color: var(--success); }

@@ -445,6 +445,7 @@ MAIN EXAM UI (2-col: left nav + main)
                 <summary><i class="bi bi-table" aria-hidden="true"></i> Tables <small>sample rows</small></summary>
                 <div class="sql-tables__body" id="sqlTables{{ loop.index0 }}"></div>
               </details>
+              <div class="sql-work">
               <label class="sql-label" for="wa{{ loop.index0 }}">
                 Your {{ 'query' if sql_views.get(q.id, {}).get('mode') != 'modify' else 'statements (INSERT, UPDATE, DELETE)' }}
               </label>
@@ -463,6 +464,7 @@ MAIN EXAM UI (2-col: left nav + main)
               <p class="sql-note"><i class="bi bi-eye-slash" aria-hidden="true"></i>
                 {{ sql_views[q.id].hidden }} more hidden test case{{ 's' if sql_views[q.id].hidden != 1 }} with other rows will be checked when you submit. Write the query for any data, not just these rows.</p>
               {% endif %}
+              </div>
             </div>
             {% elif q.is_written %}
             {# Written answer: typed only (paste is blocked during the exam) #}

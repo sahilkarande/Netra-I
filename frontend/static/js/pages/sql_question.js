@@ -199,6 +199,81 @@
   $('sqRun').addEventListener('click', function () { check(false); });
   $('sqTry').addEventListener('click', function () { check(true); });
 
+  /* ── Steps ── */
+  var step = 1;
+  var TIPS = {
+    1: 'Say exactly what the result should contain (which columns, in what order if it matters). Students see this text, the tables and the sample rows.',
+    2: 'Keep the sample small (3–10 rows). Make each hidden case different: other values, NULLs, ties, a group with no rows. That is what catches answers that only fit the sample.',
+    3: 'Any correct way of writing it passes, so write the plainest query. Tick "Row order matters" only when the question asks for an order.',
+    4: 'Look at each test case\u2019s result. Paste a wrong or tricky answer under "Try a student\u2019s answer" to see how it would be marked.'
+  };
+  var NEEDS = {
+    1: function () { return $('sqText').value.trim() ? null : 'Write the question first.'; },
+    2: function () {
+      if (!$('sqSchema').value.trim()) return 'Write the CREATE TABLE statements.';
+      var first = cases.children[0] && cases.children[0].querySelector('textarea').value.trim();
+      return first ? null : 'Add the sample rows (INSERT statements) for the first test case.';
+    },
+    3: function () { return $('sqSolution').value.trim() ? null : 'Write the correct query.'; }
+  };
+  var steps = root.querySelectorAll('.nx-sqlq__step');
+  var stepBtns = root.querySelectorAll('[data-go]');
+
+  function go(n, opts) {
+    opts = opts || {};
+    if (n > step && !opts.force) {
+      for (var i = step; i < n; i++) {
+        var problem = NEEDS[i] && NEEDS[i]();
+        if (problem) { showErrors([problem]); if (i !== step) go(i, { force: true }); return; }
+      }
+    }
+    showErrors([]);
+    step = n;
+    steps.forEach(function (sec) { sec.hidden = parseInt(sec.getAttribute('data-step'), 10) !== n; });
+    stepBtns.forEach(function (b) {
+      var k = parseInt(b.getAttribute('data-go'), 10);
+      if (k === n) b.setAttribute('aria-current', 'step'); else b.removeAttribute('aria-current');
+      b.classList.toggle('is-done', k < n || (k !== n && !(NEEDS[k] && NEEDS[k]())));
+    });
+    $('sqBack').hidden = n === 1;
+    $('sqNext').hidden = n === 4;
+    $('sqSave').hidden = n !== 4;
+    $('sqTip').textContent = TIPS[n];
+    if (n === 4 && !opts.noRun) check(false);
+    var first = root.querySelector('.nx-sqlq__step[data-step="' + n + '"] textarea, .nx-sqlq__step[data-step="' + n + '"] input');
+    if (first && opts.focus !== false && n !== 4) first.focus({ preventScroll: true });
+    if (opts.scroll !== false) root.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  }
+  stepBtns.forEach(function (b) { b.addEventListener('click', function () { go(parseInt(b.getAttribute('data-go'), 10)); }); });
+  $('sqNext').addEventListener('click', function () { go(step + 1); });
+  $('sqBack').addEventListener('click', function () { go(step - 1); });
+
+  /* ── Summary ── */
+  function sum(key, text, muted) {
+    var dd = root.querySelector('[data-sum="' + key + '"]');
+    dd.textContent = text;
+    dd.classList.toggle('is-muted', !!muted);
+  }
+  function summary() {
+    var t = $('sqText').value.trim();
+    sum('text', t ? (t.length > 90 ? t.slice(0, 90) + '\u2026' : t) : 'Not written yet', !t);
+    sum('mode', mode === 'select' ? 'A SELECT query' : 'Changes to the data');
+    var names = [], re = /create\s+table\s+(?:if\s+not\s+exists\s+)?["`\[]?([\w$]+)/gi, m;
+    while ((m = re.exec($('sqSchema').value))) names.push(m[1]);
+    sum('tables', names.length ? names.join(', ') : 'None yet', !names.length);
+    var n = cases.children.length;
+    sum('cases', n ? '1 sample' + (n > 1 ? ' + ' + (n - 1) + ' hidden' : ' (add a hidden one)') : 'None', n < 2);
+    var pts = parseFloat($('sqPoints').value) || 1;
+    var partial = $('opt_partial').checked;
+    sum('points', pts + (partial && n > 1 ? ' \u00b7 part marks per case' : ' \u00b7 all or nothing'));
+    var sol = $('sqSolution').value.trim();
+    sum('solution', sol ? (sol.length > 120 ? sol.slice(0, 120) + '\u2026' : sol) : 'Not written yet', !sol);
+    root.querySelector('[data-sum="solution"]').classList.add('nx-mono');
+  }
+  root.addEventListener('input', summary);
+  root.addEventListener('change', summary);
+  root.addEventListener('click', function (e) { if (e.target.closest('[data-mode], #sqAddCase, .nx-sqlq__case-head button')) setTimeout(summary, 0); });
+
   /* ── Save / delete ── */
   $('sqSave').addEventListener('click', function () {
     var btn = $('sqSave');
@@ -213,6 +288,9 @@
       setTimeout(function () { location.href = d.redirect; }, 600);
     });
   });
+  summary();
+  go(1, { focus: false, noRun: true, scroll: false });
+
   var del = $('sqDelete');
   if (del) del.addEventListener('click', function () {
     if (window.nx && nx.confirmPress && !nx.confirmPress(del)) return;
