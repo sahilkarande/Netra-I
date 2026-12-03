@@ -45,8 +45,10 @@
     list.textContent = '';
     data.items.forEach(function (it) {
       var li = el('li');
-      var row = el(it.link ? 'a' : 'div', 'nx-updates__item' + (it.unread ? ' is-unread' : ''));
-      if (it.link) row.href = it.link;
+      /* Only links inside this site ("/..."), never "javascript:" or another host */
+      var link = typeof it.link === 'string' && /^\/(?![\/\\])/.test(it.link) ? it.link : null;
+      var row = el(link ? 'a' : 'div', 'nx-updates__item' + (it.unread ? ' is-unread' : ''));
+      if (link) row.href = link;
       row.appendChild(dot(it.tone));
       var body = el('span', null, it.text);
       body.appendChild(el('small', null, ago(it.at)));

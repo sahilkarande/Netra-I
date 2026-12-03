@@ -67,4 +67,18 @@ def init_csrf(app):
         if wants_json:
             return jsonify({'success': False, 'error': message, 'csrf': True}), 400
         flash(message, 'error')
-        return redirect(request.referrer or url_for('auth.index'))
+        return redirect(_same_site(request.referrer) or url_for('auth.index'))
+
+
+def _same_site(url):
+    """The referring page only if it is on this server: a forged request from
+    another site must not be bounced back to that site (audit VAPT-5)."""
+    if not url:
+        return None
+    from urllib.parse import urlsplit
+    ref = urlsplit(url)
+    if ref.netloc and ref.netloc != request.host:
+        return None
+    if ref.scheme and ref.scheme not in ('http', 'https'):
+        return None
+    return url

@@ -208,18 +208,27 @@ def login():
         login_input = (request.form.get('username') or '').strip()
         password = request.form.get('password') or ''
         
-        # Throttle password guessing per identifier
-        lock_key = f'pw:{login_input.lower()}'
-        locked, minutes = face_service.is_locked_out(lock_key)
-        if locked:
-            flash(f'Too many failed attempts. Try again in {minutes} minute(s).', 'error')
-            return render_template('login.html'), 429
+        # Throttle password guessing. Counted per account *and computer*, so a
+        # stranger typing wrong passwords for someone's PRN locks out only their
+        # own machine, never the real student at theirs; per computer, so one
+        # machine cannot spray guesses across a whole batch; and a loose
+        # per-account ceiling across all machines (audit VAPT-2).
+        name = login_input.lower()
+        ip = _client_ip()
+        lock_key = f'pw:{name}:{ip}'
+        limits = ((lock_key, PW_PER_ACCOUNT_AND_IP), (f'pw-ip:{ip}', PW_PER_IP),
+                  (f'pw-all:{name}', PW_PER_ACCOUNT))
+        for key, limit in limits:
+            locked, minutes = throttle.is_locked_out(key, limit, PW_WINDOW_MINUTES)
+            if locked:
+                flash(f'Too many failed attempts. Try again in {minutes} minute(s).', 'error')
+                return render_template('login.html'), 429
 
         # Support login by username, email, PRN, or roll ID
         user = _find_user_by_identifier(login_input)
         
         if user and check_password_hash(user.password_hash, password):
-            face_service.clear_failures(lock_key)
+            throttle.clear(lock_key)
             if not user.is_verified:
                 session['verify_email'] = user.email
                 flash('Please verify your email first.', 'warning')
@@ -244,7 +253,8 @@ def login():
                 return redirect(url_for('admin.admin_dashboard'))
             return redirect(url_for('auth.index'))
         else:
-            face_service.record_failure(lock_key)
+            for key, _ in limits:
+                throttle.record(key, PW_WINDOW_MINUTES)
             flash('Invalid username/email/PRN or password', 'error')
             
     return render_template('login.html')
@@ -375,6 +385,10 @@ def password_hint():
 
 # Lookup limits (per LOOKUP_WINDOW_MINUTES)
 LOOKUP_WINDOW_MINUTES = 10
+PW_WINDOW_MINUTES = 10
+PW_PER_ACCOUNT_AND_IP = 5     # wrong passwords for one account from one computer
+PW_PER_IP = 30                # wrong passwords from one computer, any accounts
+PW_PER_ACCOUNT = 50           # wrong passwords for one account from everywhere
 HINT_PER_ACCOUNT = 3
 HINT_PER_IP = 20
 FACE_AVAILABLE_PER_IP = 60

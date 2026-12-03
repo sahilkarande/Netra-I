@@ -12,6 +12,7 @@ from flask import Flask, render_template, request, jsonify, redirect, url_for, f
 from flask_login import login_required, current_user, logout_user
 import errno
 import os
+import posixpath
 import re
 import sys
 import socket
@@ -21,6 +22,7 @@ from sqlalchemy import text
 from backend.database import db, login_manager
 import traceback
 from datetime import timedelta
+from urllib.parse import unquote
 from backend.models import User, Exam, Question, StudentExam, StudentAnswer, ActivityLog
 
 # Load environment variables
@@ -324,7 +326,12 @@ def create_app():
         # No framing by other sites (clickjacking on the exam page), no MIME
         # sniffing, and no full URLs leaked to other origins.
         response.headers.setdefault('X-Frame-Options', 'SAMEORIGIN')
-        response.headers.setdefault('Content-Security-Policy', "frame-ancestors 'self'")
+        # No plugins, no <base> rewriting, forms post only to this server
+        # (audit VAPT-6). Scripts stay unrestricted for now: the pages still
+        # carry inline scripts.
+        response.headers.setdefault(
+            'Content-Security-Policy',
+            "frame-ancestors 'self'; object-src 'none'; base-uri 'self'; form-action 'self'")
         response.headers.setdefault('X-Content-Type-Options', 'nosniff')
         response.headers.setdefault('Referrer-Policy', 'same-origin')
 
@@ -436,12 +443,19 @@ def create_app():
         anyone on the network could fetch another student's webcam frames.
         Staff view them through faculty.violation_evidence, which also checks
         exam ownership.
+
+        Checked on the file the static route will actually serve, after
+        normalising: '/static/./violations/..' and '/static/js/../violations/..'
+        reach the same file and must be refused too. Nobody gets them from
+        /static, staff included: the evidence route also checks which exams a
+        teacher may see.
         """
-        if not request.path.startswith('/static/violations'):
+        if request.endpoint != 'static':
             return None
-        if current_user.is_authenticated and current_user.role in STAFF_ROLES:
-            return None
-        return 'Forbidden', 403
+        name = posixpath.normpath(unquote((request.view_args or {}).get('filename', '')).replace('\\', '/'))
+        if name.lstrip('/').lower().split('/', 1)[0] == 'violations':
+            return 'Forbidden', 403
+        return None
 
     @app.before_request
     def force_password_change():

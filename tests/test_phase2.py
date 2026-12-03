@@ -127,9 +127,10 @@ def test_p2_4_password_lockout_is_stored_in_the_database(app, seed):
     client = app.test_client()
     _fail_login(client, 'stud1', 5)
     with app.app_context():
-        row = db.session.get(LoginThrottle, 'pw:stud1')
+        row = db.session.get(LoginThrottle, 'pw:stud1:127.0.0.1')
         assert row and row.count == 5
-    # Nothing in memory to lose: a fresh client (or a restarted server) is still locked
+    # Nothing in memory to lose: a fresh client (or a restarted server) on the same
+    # computer is still locked (the key is per account and computer, audit VAPT-2)
     resp = app.test_client().post('/login', data={'username': 'stud1', 'password': 'Passw0rd!'})
     assert resp.status_code == 429
 
@@ -140,11 +141,11 @@ def test_p2_4_lockout_expires_and_success_clears(app, seed):
     client = app.test_client()
     _fail_login(client, 'stud1', 5)
     with app.app_context():
-        db.session.get(LoginThrottle, 'pw:stud1').window_start = datetime.utcnow() - timedelta(minutes=11)
+        db.session.get(LoginThrottle, 'pw:stud1:127.0.0.1').window_start = datetime.utcnow() - timedelta(minutes=11)
         db.session.commit()
     assert client.post('/login', data={'username': 'stud1', 'password': 'Passw0rd!'}).status_code == 302
     with app.app_context():
-        assert db.session.get(LoginThrottle, 'pw:stud1') is None
+        assert db.session.get(LoginThrottle, 'pw:stud1:127.0.0.1') is None
 
 
 def test_p2_4_purge_expired(app, seed):

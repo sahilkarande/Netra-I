@@ -1908,16 +1908,9 @@ def export_students():
     writer.writerow(['Full Name', 'Username', 'Email', 'PRN Number', 'Roll ID', 'Batch', 'Department', 'Verified'])
     
     for s in students:
-        writer.writerow([
-            s.full_name or '',
-            s.username or '',
-            s.email or '',
-            s.prn_number or '',
-            s.roll_id or '',
-            s.batch or '',
-            s.department or '',
-            'Yes' if s.is_verified else 'No'
-        ])
+        writer.writerow([account_service.csv_cell(v) for v in (
+            s.full_name, s.username, s.email, s.prn_number, s.roll_id, s.batch, s.department,
+        )] + ['Yes' if s.is_verified else 'No'])
         
     output.seek(0)
     return send_file(
