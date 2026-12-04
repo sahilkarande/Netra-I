@@ -7,7 +7,7 @@
 
 {% block content %}
 {% call ui.page_header(heading, exam.title) %}
-  {{ ui.button('Exam page', href=url_for('faculty.view_exam', exam_id=exam.id), icon='arrow-left') }}
+  {{ ui.button('Back to the questions' if exam.is_practical else 'Exam page', href=back, icon='arrow-left') }}
 {% endcall %}
 
 <script type="application/json" id="sqlqData">{{ data|tojson }}</script>
@@ -22,7 +22,7 @@
   <nav class="nx-sqlq__steps nx-enter" aria-label="Steps">
     <ol>
       <li><button type="button" data-go="1" aria-current="step"><span class="nx-sqlq__n">1</span><span>Question</span></button></li>
-      <li><button type="button" data-go="2"><span class="nx-sqlq__n">2</span><span>Tables &amp; test cases</span></button></li>
+      <li><button type="button" data-go="2"><span class="nx-sqlq__n">2</span><span>{% if exam.is_practical %}Database{% else %}Tables &amp; test cases{% endif %}</span></button></li>
       <li><button type="button" data-go="3"><span class="nx-sqlq__n">3</span><span>Correct answer</span></button></li>
       <li><button type="button" data-go="4"><span class="nx-sqlq__n">4</span><span>Check &amp; save</span></button></li>
     </ol>
@@ -83,6 +83,24 @@
 
       {# ── 2 · Tables and test cases ── #}
       <section class="nx-panel nx-sqlq__step" data-step="2" aria-labelledby="s2-title" hidden>
+        {% if exam.is_practical %}
+        <div class="nx-panel__body nx-sqlq__shared" id="sqSharedBox">
+          <div class="nx-sqlq__shared-on" id="sqSharedOn">
+            <i class="bi bi-database-check" aria-hidden="true"></i>
+            <div>
+              <b>Uses this exam's database</b>
+              <p class="nx-help" id="sqSharedInfo"></p>
+              <p class="nx-help">Change the tables or test cases for every question on the workspace's Database tab.</p>
+            </div>
+            <button type="button" class="nx-btn nx-btn--ghost nx-btn--sm" id="sqUnshare"><i class="bi bi-pencil" aria-hidden="true"></i><span>Use different tables for this question</span></button>
+          </div>
+          <div class="nx-sqlq__shared-off" id="sqSharedOff" hidden>
+            <span class="nx-help">This question has its own tables and test cases.</span>
+            <button type="button" class="nx-btn nx-btn--ghost nx-btn--sm" id="sqShare"><i class="bi bi-database" aria-hidden="true"></i><span>Use the exam's database again</span></button>
+          </div>
+        </div>
+        {% endif %}
+        <div class="nx-sqlq__own" id="sqOwn">
         <div class="nx-panel__head">
           <div>
             <h2 class="nx-panel__title" id="s2-title">Tables</h2>
@@ -104,6 +122,7 @@
           </div>
         </div>
         <ol class="nx-panel__body nx-sqlq__cases" id="sqCases"></ol>
+        </div>
       </section>
 
       {# ── 3 · Correct answer ── #}

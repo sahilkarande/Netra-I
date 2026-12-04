@@ -351,6 +351,8 @@ def normalise_spec(raw):
     if mode == 'modify':
         options['order_matters'] = options['names_matter'] = False
     spec = dict(mode=mode, schema=schema, cases=cases, solution=solution, check_tables=check_tables, **options)
+    # Practical exams: the question uses the exam's shared database
+    spec['shared'] = bool(raw.get('shared'))
     return spec, errors
 
 

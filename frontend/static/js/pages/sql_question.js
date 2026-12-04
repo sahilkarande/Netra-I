@@ -63,9 +63,39 @@
     });
     $('sqAddCase').disabled = cases.children.length >= maxCases;
   }
-  (spec.cases && spec.cases.length ? spec.cases : [{ name: 'Sample', data: '' }])
-    .forEach(function (c, i) { cases.appendChild(caseItem(c, i)); });
-  renumber();
+  function renderCases(list) {
+    cases.textContent = '';
+    (list && list.length ? list : [{ name: 'Sample', data: '' }])
+      .forEach(function (c, i) { cases.appendChild(caseItem(c, i)); });
+    renumber();
+  }
+  renderCases(spec.cases);
+
+  /* ── Practical exams: the exam's shared database ── */
+  var sharedDb = data.shared_db || null;
+  var shared = !!(sharedDb && spec.shared);
+  function setShared(on) {
+    if (!sharedDb) return;
+    shared = on;
+    if (on) {
+      $('sqSchema').value = sharedDb.tables || '';
+      renderCases(sharedDb.test_cases);
+    }
+    $('sqOwn').hidden = on;
+    $('sqSharedOn').hidden = !on;
+    $('sqSharedOff').hidden = on;
+    var names = [], re = /create\s+table\s+(?:if\s+not\s+exists\s+)?["`\[]?([\w$]+)/gi, m;
+    while ((m = re.exec(sharedDb.tables || ''))) names.push(m[1]);
+    var n = (sharedDb.test_cases || []).length;
+    $('sqSharedInfo').textContent = names.length
+      ? 'Tables: ' + names.join(', ') + ' \u00b7 ' + n + ' test case' + (n === 1 ? '' : 's') + ' (1 sample' + (n > 1 ? ', ' + (n - 1) + ' hidden' : '') + ')'
+      : 'The database is not set up yet. Set it up on the Database tab first.';
+  }
+  if (sharedDb) {
+    $('sqUnshare').addEventListener('click', function () { setShared(false); summary(); });
+    $('sqShare').addEventListener('click', function () { setShared(true); summary(); });
+    setShared(shared);
+  }
   $('sqAddCase').addEventListener('click', function () {
     var n = cases.children.length;
     if (n >= maxCases) return;
@@ -115,7 +145,8 @@
       check_tables: $('sqCheckTables').value.split(',').map(function (s) { return s.trim(); }).filter(Boolean),
       cases: Array.prototype.map.call(cases.children, function (li) {
         return { name: li.querySelector('.nx-sqlq__case-name').value, data: li.querySelector('textarea').value };
-      })
+      }),
+      shared: shared
     };
     OPTS.forEach(function (k) { out[k] = $('opt_' + k).checked; });
     return out;
@@ -210,6 +241,7 @@
   var NEEDS = {
     1: function () { return $('sqText').value.trim() ? null : 'Write the question first.'; },
     2: function () {
+      if (shared && !(sharedDb.tables || '').trim()) return 'Set up the exam\u2019s database first (Database tab of the workspace).';
       if (!$('sqSchema').value.trim()) return 'Write the CREATE TABLE statements.';
       var first = cases.children[0] && cases.children[0].querySelector('textarea').value.trim();
       return first ? null : 'Add the sample rows (INSERT statements) for the first test case.';

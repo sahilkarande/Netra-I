@@ -1,0 +1,102 @@
+{% extends "layouts/app.html" %}
+{% import 'components/ui.html' as ui %}
+
+{% block title %}New practical exam{% endblock %}
+{% block topbar_title %}<b>New practical exam</b>{% endblock %}
+
+{% block content %}
+{% call ui.page_header('New practical exam', 'Three things now; the database and questions come next, in the exam\'s workspace.') %}
+  {{ ui.button('Practical exams', href=url_for('practical.practical_list'), icon='arrow-left') }}
+{% endcall %}
+
+<div class="nx-prx-newwrap">
+<form method="POST" class="nx-prx-new" novalidate>
+  <div class="nx-stack">
+    <section class="nx-panel nx-enter" style="--i: 1" aria-labelledby="n1">
+      <div class="nx-panel__head"><h2 class="nx-panel__title" id="n1"><span class="nx-sqlq__n">1</span> The exam</h2></div>
+      <div class="nx-panel__body nx-form">
+        <div class="nx-field">
+          <label class="nx-label" for="pTitle">Title</label>
+          <input id="pTitle" name="title" class="nx-input" maxlength="200" required autofocus
+                 value="{{ form.get('title', '') }}" placeholder="e.g. DBMS Practical · Batch A">
+        </div>
+        <div class="nx-field">
+          <span class="nx-label" id="pLangLabel">Language</span>
+          <div class="nx-sqlq__modes" role="radiogroup" aria-labelledby="pLangLabel">
+            {% for key, label in languages.items() %}
+            {% set ok = key in available %}
+            <label class="nx-sqlq__mode nx-prx-radio{% if not ok %} is-off{% endif %}">
+              <input type="radio" name="language" value="{{ key }}" class="nx-visually-hidden"
+                     {% if not ok %}disabled{% elif form.get('language', 'sql') == key %}checked{% endif %}>
+              <i class="bi bi-{{ 'database' if key == 'sql' else 'filetype-py' }}" aria-hidden="true"></i>
+              <b>{{ label }}</b>
+              <small>{{ 'Queries on tables you set up' if ok else 'Coming next' }}</small>
+            </label>
+            {% endfor %}
+          </div>
+        </div>
+        <div class="nx-field">
+          <label class="nx-label" for="pDesc">Instructions for students <span class="nx-label__aside">optional</span></label>
+          <textarea id="pDesc" name="description" class="nx-input nx-textarea" rows="3"
+                    placeholder="e.g. Write one query per question. Run it on the sample rows before you submit.">{{ form.get('description', '') }}</textarea>
+        </div>
+      </div>
+    </section>
+
+    <section class="nx-panel nx-enter" style="--i: 2" aria-labelledby="n2">
+      <div class="nx-panel__head"><h2 class="nx-panel__title" id="n2"><span class="nx-sqlq__n">2</span> Timing and marks</h2></div>
+      <div class="nx-panel__body nx-form nx-prx-grid">
+        <div class="nx-field">
+          <label class="nx-label" for="pDur">Duration <span class="nx-label__aside">minutes</span></label>
+          <input id="pDur" name="duration_minutes" type="number" class="nx-input" min="1" max="600" value="{{ form.get('duration_minutes', '60') }}">
+        </div>
+        <div class="nx-field">
+          <label class="nx-label" for="pPass">Pass mark <span class="nx-label__aside">%</span></label>
+          <input id="pPass" name="passing_score" type="number" class="nx-input" min="0" max="100" value="{{ form.get('passing_score', '40') }}">
+        </div>
+        <div class="nx-field">
+          <label class="nx-label" for="pStart">Opens <span class="nx-label__aside">optional</span></label>
+          <input id="pStart" name="start_time" type="datetime-local" class="nx-input" value="{{ form.get('start_time', '') }}">
+        </div>
+        <div class="nx-field">
+          <label class="nx-label" for="pEnd">Closes <span class="nx-label__aside">optional</span></label>
+          <input id="pEnd" name="end_time" type="datetime-local" class="nx-input" value="{{ form.get('end_time', '') }}">
+        </div>
+      </div>
+    </section>
+
+    <section class="nx-panel nx-enter" style="--i: 3" aria-labelledby="n3">
+      <div class="nx-panel__head"><h2 class="nx-panel__title" id="n3"><span class="nx-sqlq__n">3</span> Proctoring</h2></div>
+      <div class="nx-panel__body">
+        <div class="nx-prx-presets" role="radiogroup" aria-labelledby="n3">
+          {% for key, p in presets.items() %}
+          <label class="nx-sqlq__mode nx-prx-radio">
+            <input type="radio" name="preset" value="{{ key }}" class="nx-visually-hidden" {% if form.get('preset', 'standard') == key %}checked{% endif %}>
+            <i class="bi bi-{{ {'standard': 'shield-check', 'strict': 'shield-lock', 'light': 'shield'}[key] }}" aria-hidden="true"></i>
+            <b>{{ p.label }}</b>
+            <small>{{ p.desc }}</small>
+          </label>
+          {% endfor %}
+        </div>
+      </div>
+    </section>
+
+    <div class="nx-sqlq__nav">
+      <span class="nx-help">It stays closed to students until you open it on the Publish tab.</span>
+      <span class="nx-sqlq__nav-gap"></span>
+      <button type="submit" class="nx-btn nx-btn--primary"><span>Create and set up the database</span><i class="bi bi-arrow-right" aria-hidden="true"></i></button>
+    </div>
+  </div>
+</form>
+
+<aside class="nx-panel nx-prx-how nx-enter" style="--i: 2" aria-labelledby="how-t">
+  <div class="nx-panel__head"><h2 class="nx-panel__title" id="how-t">How a practical exam is made</h2></div>
+  <ol class="nx-panel__body nx-prx-how__steps">
+    <li><span class="nx-sqlq__n">1</span><div><b>Database</b><small>Write the tables once, with sample rows students see and hidden rows that catch answers that only fit the sample.</small></div></li>
+    <li><span class="nx-sqlq__n">2</span><div><b>Questions</b><small>For each: the question and the correct query. Any query that gives the same result passes.</small></div></li>
+    <li><span class="nx-sqlq__n">3</span><div><b>Students &amp; publish</b><small>Choose who sits it, check the access key, and open it.</small></div></li>
+    <li><span class="nx-sqlq__n"><i class="bi bi-check2" aria-hidden="true"></i></span><div><b>During and after</b><small>Students run their queries in the browser on the sample. Marks are worked out on the server on every test case. Follow it in the live console; see per-test-case results.</small></div></li>
+  </ol>
+</aside>
+</div>
+{% endblock %}

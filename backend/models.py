@@ -177,6 +177,12 @@ class Exam(db.Model):
     post_exam_redirect = db.Column(db.String(20), default='results')
     status = db.Column(db.String(20), default='inactive')
     force_ended = db.Column(db.Boolean, default=False)
+    # 'mcq' (the usual paper) or 'practical' (SQL now, Python later), made in
+    # the Practical exams area (routes/practical.py)
+    kind = db.Column(db.String(20), default='mcq')
+    # Practical exams: the language and the database every question shares,
+    # JSON {language, tables, test_cases: [{name, data}]}
+    practical_spec = db.Column(db.Text)
 
     # Results publication
     results_published = db.Column(db.Boolean, default=False)
@@ -205,6 +211,21 @@ class Exam(db.Model):
         'tab_limit_on': True,
         'max_tab_switches': 5,
     }
+
+    @property
+    def is_practical(self):
+        return self.kind == 'practical'
+
+    def get_practical_spec(self):
+        try:
+            data = json.loads(self.practical_spec or '{}')
+        except (TypeError, ValueError):
+            data = {}
+        data = data if isinstance(data, dict) else {}
+        data.setdefault('language', 'sql')
+        data.setdefault('tables', '')
+        data.setdefault('test_cases', [{'name': 'Sample', 'data': ''}])
+        return data
 
     def get_proctor_settings(self):
         """Return proctoring settings dict, filled with defaults for missing keys."""

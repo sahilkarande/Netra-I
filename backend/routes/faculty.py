@@ -691,6 +691,9 @@ def view_exam(exam_id):
     exam = Exam.query.get_or_404(exam_id)
     if not _faculty_can_access_exam(exam):
         return redirect(url_for('faculty.faculty_dashboard'))
+    if exam.is_practical:
+        # Practical exams have their own workspace, apart from the MCQ pages
+        return redirect(url_for('practical.practical_workspace', exam_id=exam.id))
     finalize_overdue_attempts(exam_ids=[exam.id])
 
     from backend.services.dashboard_service import exam_status, STATUS_LABELS

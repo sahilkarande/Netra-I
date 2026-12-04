@@ -705,6 +705,25 @@ correct query. Each answer's per-case result is kept in `student_answer.auto_det
 teacher gives on the marking page overrules it. If the checker is down at submit, the answer
 waits (counted as "to mark") and is marked on the next re-mark.
 
+### Practical exams
+
+A separate area for hands-on exams (`backend/routes/practical.py`, sidebar "Practical exams"),
+apart from the MCQ pages. `exam.kind = 'practical'`; `exam.practical_spec` holds the language
+(SQL now; Python is shown as coming) and the exam's shared database (tables + test cases).
+
+| Page | What |
+|---|---|
+| `/faculty/practical` | the teacher's practical exams as cards: status (draft, open, closed, ended), questions, points, attempts |
+| `/faculty/practical/new` | short form: title, language, instructions, timing, pass mark, proctoring preset (Standard / Strict / Light). Created closed, with an access key |
+| `/faculty/practical/<id>` | workspace, three tabs: **Database** (tables, test cases, Check with a preview per case, Save), **Questions** (cards; add/edit opens the SQL question editor), **Students & publish** (timing, preset, all students or chosen batches, open/closed switch, access key, delete) |
+
+New questions use the exam's database (`sql_spec.shared`); the server always takes the saved
+database for them, never the page's copy, and the editor shows "Uses this exam's database" with an
+option to give one question its own tables. Saving the database re-checks every shared question's
+correct answer on the new data first and saves nothing if one fails; otherwise they all move onto
+it and the exam is re-marked. The MCQ exam page redirects practical exams to the workspace; live
+console, analytics and marking are shared.
+
 ### Question reports
 
 During the exam a student can report a question (reason + optional note;
@@ -1428,6 +1447,7 @@ against a live database; use the admin SQL console instead.
 | Sections | grouped paper, shuffle within section, scores by section | §8 |
 | Written answers | short (auto or hand) and long answers, marking page, publish guard | §8 *Written answers and marking* |
 | SQL questions | tables + test cases + correct query; Run in the browser (sql.js), marks on the server by comparing results | §8 *SQL questions* |
+| Practical exams | own list, short create form, workspace with Database / Questions / Publish tabs, shared database | §8 *Practical exams* |
 | Live console | snapshots, online state, pause, messages, extra time, end | §9 *Live console* |
 | Voice | speech features in the browser, judged on the server, no audio | §9 *The detectors* |
 | Phone / book | shared YOLOX detector, 2-of-3 confirmation | §9 *The detectors* |

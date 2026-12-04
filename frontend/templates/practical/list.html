@@ -1,0 +1,43 @@
+{% extends "layouts/app.html" %}
+{% import 'components/ui.html' as ui %}
+
+{% block title %}Practical exams{% endblock %}
+{% block topbar_title %}<b>Practical exams</b>{% endblock %}
+
+{% block content %}
+{% call ui.page_header('Practical exams', 'Hands-on exams where students write SQL (Python next). Each has its own database, questions and test cases.') %}
+  {{ ui.button('New practical exam', href=url_for('practical.practical_new'), variant='primary', icon='plus-lg') }}
+{% endcall %}
+
+{% if rows %}
+<ul class="nx-prx-list">
+  {% for r in rows %}
+  {% set e = r.exam %}
+  <li class="nx-panel nx-prx-card nx-enter" style="--i: {{ loop.index }}">
+    <a class="nx-prx-card__main" href="{{ url_for('practical.practical_workspace', exam_id=e.id) }}">
+      <span class="nx-prx-card__icon" aria-hidden="true"><i class="bi bi-{{ 'database' if r.language == 'SQL' else 'filetype-py' }}"></i></span>
+      <span class="nx-prx-card__text">
+        <b>{{ e.title }}</b>
+        <small>{{ r.language }} · {{ r.questions }} question{{ 's' if r.questions != 1 }} · {{ '%g'|format(r.points) }} points · {{ e.duration_minutes }} min{% if e.start_time %} · {{ e.start_time|localtime('%d %b, %H:%M') }}{% endif %}</small>
+      </span>
+      {{ ui.badge(r.status_label, r.tone, live=(r.status == 'open')) }}
+    </a>
+    <div class="nx-prx-card__foot">
+      <span class="nx-help">{{ r.attempts }} attempt{{ 's' if r.attempts != 1 }}</span>
+      <span class="nx-prx-card__links">
+        <a href="{{ url_for('practical.practical_workspace', exam_id=e.id, tab='questions') }}">Questions</a>
+        <a href="{{ url_for('faculty.live_console_page', exam_id=e.id) }}">Live</a>
+        <a href="{{ url_for('faculty.exam_analytics', exam_id=e.id) }}">Results</a>
+      </span>
+    </div>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<section class="nx-panel nx-enter">
+  {% call ui.empty_state('No practical exams yet', 'Create one: set up its database once, add questions with their correct answers, then open it to students.', icon='terminal') %}
+    {{ ui.button('New practical exam', href=url_for('practical.practical_new'), variant='primary', icon='plus-lg') }}
+  {% endcall %}
+</section>
+{% endif %}
+{% endblock %}

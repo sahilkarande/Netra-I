@@ -58,9 +58,24 @@ def sql_question_page(exam_id, question_id=None):
             'section': (question.section or '') if question else '', 'spec': question.get_sql_spec() if question else {}}
     for k in ('expected', 'preview', 'version'):
         data['spec'].pop(k, None)
+    shared_db = None
+    if exam.is_practical:
+        db_spec = exam.get_practical_spec()
+        shared_db = {'tables': db_spec.get('tables', ''), 'test_cases': db_spec.get('test_cases') or []}
+        if question is None:
+            # A new question starts on the exam's database
+            data['spec'] = {'shared': True, 'schema': shared_db['tables'], 'cases': shared_db['test_cases']}
+    data['shared_db'] = shared_db
     return render_template('faculty/sql_question.html', exam=exam, question=question, answered=answered,
-                           data=data, limits={'cases': sql_judge.MAX_CASES, 'query': sql_judge.MAX_QUERY,
-                                              'time': sql_judge.TIME_LIMIT})
+                           data=data, back=_back_url(exam),
+                           limits={'cases': sql_judge.MAX_CASES, 'query': sql_judge.MAX_QUERY,
+                                   'time': sql_judge.TIME_LIMIT})
+
+
+def _back_url(exam, tab='questions'):
+    if exam.is_practical:
+        return url_for('practical.practical_workspace', exam_id=exam.id, tab=tab)
+    return url_for('faculty.view_exam', exam_id=exam.id)
 
 
 def _errors(errors, status=400):
@@ -91,7 +106,16 @@ def save_sql_question(exam_id, question_id=None):
         points = 1
     section = str(payload.get('section') or '').strip()[:80] or None
 
-    spec, spec_errors = sql_judge.normalise_spec(payload.get('spec'))
+    raw_spec = payload.get('spec') if isinstance(payload.get('spec'), dict) else {}
+    if exam.is_practical and raw_spec.get('shared'):
+        # Shared questions always use the exam's database as saved, never a copy from the page
+        db_spec = exam.get_practical_spec()
+        raw_spec = dict(raw_spec, schema=db_spec.get('tables', ''), cases=db_spec.get('test_cases') or [])
+        if not (db_spec.get('tables') or '').strip():
+            return _errors(['Set up the exam\'s database first (Database tab).'])
+    elif not exam.is_practical:
+        raw_spec = dict(raw_spec, shared=False)
+    spec, spec_errors = sql_judge.normalise_spec(raw_spec)
     errors += spec_errors
     if errors:
         return _errors(errors)
@@ -120,8 +144,7 @@ def save_sql_question(exam_id, question_id=None):
         from backend.services.exam_service import rescore_exam
         remarked = rescore_exam(exam.id)
     current_app.logger.info('SQL question %s saved by %s (exam %s)', question.id, current_user.username, exam.id)
-    return jsonify({'success': True, 'id': question.id, 'remarked': remarked,
-                    'redirect': url_for('faculty.view_exam', exam_id=exam.id)})
+    return jsonify({'success': True, 'id': question.id, 'remarked': remarked, 'redirect': _back_url(exam)})
 
 
 @sql_bp.route('/api/faculty/exam/<int:exam_id>/sql-question/<int:question_id>/delete', methods=['POST'])
@@ -135,7 +158,7 @@ def delete_sql_question(exam_id, question_id):
                         'page to drop it from marking instead.'], 409)
     db.session.delete(question)
     db.session.commit()
-    return jsonify({'success': True, 'redirect': url_for('faculty.view_exam', exam_id=exam.id)})
+    return jsonify({'success': True, 'redirect': _back_url(exam)})
 
 
 @sql_bp.route('/api/faculty/sql/check', methods=['POST'])

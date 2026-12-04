@@ -25,6 +25,7 @@
   <nav class="nx-nav" aria-label="Faculty">
     {{ nav_item('Dashboard', 'grid-1x2', 'faculty.faculty_dashboard', also=('faculty.view_exam', 'faculty.exam_analytics', 'faculty.upload_questions')) }}
     {{ nav_item('New exam', 'plus-square', 'faculty.create_exam') }}
+    {{ nav_item('Practical exams', 'terminal', 'practical.practical_list', also=('practical.practical_new', 'practical.practical_workspace', 'sql_questions.sql_question_page')) }}
     {{ nav_item('Students', 'people', 'faculty.faculty_students', also=('faculty.faculty_edit_student', 'faculty.faculty_student_profile')) }}
     {{ nav_item('Reports', 'file-earmark-bar-graph', 'faculty.faculty_student_report') }}
     {{ nav_item('Leaderboard', 'trophy', 'student.global_leaderboard') }}

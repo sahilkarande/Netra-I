@@ -48,6 +48,8 @@ LATE_COLUMNS = {
     'exam': {
         'times_utc': 'BOOLEAN DEFAULT 0',
         'allow_calculator': 'BOOLEAN DEFAULT 0',
+        'kind': "VARCHAR(20) DEFAULT 'mcq'",
+        'practical_spec': 'TEXT',
     },
     'student_exam': {
         'device_token': 'VARCHAR(64)',
