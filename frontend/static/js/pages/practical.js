@@ -186,6 +186,17 @@
     });
   });
 
+  $('sAddTime').addEventListener('click', function () {
+    var btn = $('sAddTime');
+    if (window.nx && nx.confirmPress && !nx.confirmPress(btn)) return;
+    busy(btn, true);
+    post(root.getAttribute('data-time-url'), { minutes: $('sAddMin').value }).then(function (d) {
+      busy(btn, false);
+      if (d.success) toast($('sAddMin').value + ' min added for ' + d.extended + ' student(s) writing now.');
+      else toast(d.error || 'Could not add time.', 'danger');
+    });
+  });
+
   $('sNewKey').addEventListener('click', function () {
     var btn = $('sNewKey');
     busy(btn, true);

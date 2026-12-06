@@ -296,6 +296,7 @@ def practical_settings(exam_id):
     if errors:
         return jsonify({'success': False, 'errors': errors}), 400
 
+    duration_changed = clean['duration_minutes'] != exam.duration_minutes
     for key in ('title', 'description', 'duration_minutes', 'passing_score', 'start_time', 'end_time'):
         setattr(exam, key, clean[key])
     preset = p.get('preset') if p.get('preset') in PRESETS else _preset_of(exam)
@@ -311,9 +312,12 @@ def practical_settings(exam_id):
         exam.force_ended = False
         exam.status = 'active'
     db.session.commit()
+    from backend.routes.exam import exam_room
+    from backend.socket_io import socketio
     if open_it and not was_open:
-        from backend.routes.exam import exam_room
-        from backend.socket_io import socketio
         socketio.emit('exam_reactivated', {'exam_id': exam.id}, to=exam_room(exam.id))
+    if duration_changed:
+        # Open exam pages re-read their time now, not at their next check
+        socketio.emit('time_extended', {'exam_id': exam.id}, to=exam_room(exam.id))
     return jsonify({'success': True, 'open': open_it,
                     'students': None if access == 'all' else len(allowed_ids)})

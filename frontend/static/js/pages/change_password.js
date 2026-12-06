@@ -110,6 +110,21 @@
   var continueBtn = document.getElementById('continueBtn');
   var liveness = null, running = false;
 
+  /* While registering, the card sits at the top middle of the screen, right
+     under the webcam, with the instruction above the picture */
+  var prompt = document.createElement('div');
+  prompt.className = 'nx-login__prompt';
+  prompt.setAttribute('aria-live', 'assertive');
+  prompt.hidden = true;
+  prompt.innerHTML = '<small></small><b></b>';
+  stage.parentNode.insertBefore(prompt, stage);
+  function scanning(on) {
+    card.classList.toggle('nx-face-scan', on);
+    document.body.classList.toggle('nx-face-scanning', on);
+    prompt.hidden = !on;
+    if (on) { prompt.querySelector('small').textContent = ''; prompt.querySelector('b').textContent = 'Starting the camera\u2026'; }
+  }
+
   function say(text, tone) {
     statusEl.textContent = text;
     statusEl.className = 'nx-face__status' + (tone ? ' is-' + tone : '');
@@ -138,6 +153,7 @@
   function finish() {
     running = false;
     stage.classList.remove('is-on');
+    scanning(false);
     dots.hidden = true;
   }
 
@@ -165,9 +181,12 @@
     }
     running = true;
     stage.classList.add('is-on');
+    scanning(true);
     liveness = new window.NetraFaceLiveness({
       video: video,
       onPrompt: function (text, i, total) {
+        prompt.querySelector('small').textContent = total ? 'Step ' + (i + 1) + ' of ' + total : '';
+        prompt.querySelector('b').textContent = text;
         say(total ? 'Step ' + (i + 1) + ' of ' + total + ': ' + text : text);
         if (total) setDots(total, i);
       },

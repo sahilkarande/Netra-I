@@ -2109,22 +2109,20 @@ def faculty_extend_exam_time(exam_id):
         flash('Unauthorized', 'error')
         return redirect(url_for('faculty.faculty_dashboard'))
         
+    payload = request.get_json(silent=True) or request.form
     try:
-        minutes = int(request.form.get('minutes') or request.form.get('extra_minutes') or 0)
+        minutes = int(payload.get('minutes') or payload.get('extra_minutes') or 0)
     except (TypeError, ValueError):
         minutes = 0
-    if 0 < minutes <= 600:
-        # Extend for all currently active students
-        active_exams = StudentExam.query.filter_by(exam_id=exam_id, status='started').all()
-        # Note: If we don't have a per-student end_time, we might need to store it
-        # For now, let's just log it or update the exam duration if that's the intent
-        exam.duration_minutes += minutes
-        db.session.commit()
-        # Open exam pages re-read their remaining time from the server
-        from backend.routes.exam import exam_room
-        socketio.emit('time_extended', {'exam_id': exam.id, 'minutes': minutes}, to=exam_room(exam.id))
-        flash(f'Exam duration extended by {minutes} minutes.', 'success')
-        
+    from backend.services import live_console
+    extended = live_console.add_time_to_exam(exam, current_user, minutes)
+    if request.is_json:
+        if extended is None:
+            return jsonify({"success": False, "error": "Give between 1 and 600 minutes."}), 400
+        return jsonify({"success": True, "extended": extended})
+    if extended is not None:
+        flash(f'{minutes} minute(s) added for the {extended} student(s) writing now'
+              + (', and the closing time moved.' if exam.end_time else '.'), 'success')
     return redirect(url_for('faculty.view_exam', exam_id=exam_id))
 
 

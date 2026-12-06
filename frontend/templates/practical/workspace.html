@@ -26,6 +26,7 @@
      data-db-url="{{ url_for('practical.practical_database', exam_id=exam.id) }}"
      data-settings-url="{{ url_for('practical.practical_settings', exam_id=exam.id) }}"
      data-key-url="{{ url_for('faculty.generate_exam_key', exam_id=exam.id) }}"
+     data-time-url="{{ url_for('faculty.faculty_extend_exam_time', exam_id=exam.id) }}"
      data-max-cases="{{ limits.cases }}">
 
   <nav class="nx-prx-tabs nx-enter" role="tablist" aria-label="Workspace">
@@ -235,6 +236,15 @@
               <button type="button" class="nx-btn nx-btn--ghost nx-btn--sm" id="sNewKey"><i class="bi bi-arrow-repeat" aria-hidden="true"></i><span>New key</span></button>
             </div>
             <p class="nx-help">Students type it to start. Tell them in the hall.</p>
+          </div>
+          <div class="nx-prx-time">
+            <span class="nx-label">Extra time for everyone writing now</span>
+            <div class="nx-prx-key__row">
+              <input type="number" class="nx-input nx-prx-time__min" id="sAddMin" min="1" max="600" value="10" aria-label="Minutes to add">
+              <span class="nx-help">min</span>
+              <button type="button" class="nx-btn nx-btn--secondary nx-btn--sm" id="sAddTime" data-nx-confirm="Add to everyone?"><i class="bi bi-plus-lg" aria-hidden="true"></i><span>Add time</span></button>
+            </div>
+            <p class="nx-help">Their timers update at once; the closing time moves too. For one student, use the live console.</p>
           </div>
           <ul class="nx-sqlq__errors" id="sErrors" role="alert" hidden></ul>
           <button type="button" class="nx-btn nx-btn--primary nx-btn--block" id="sSave"><i class="bi bi-check2" aria-hidden="true"></i><span>Save</span></button>

@@ -343,6 +343,37 @@ a.nx-updates__item:hover { background: var(--bg-hover); }
 }
 .nx-login__idle .bi { font-size: 28px; color: var(--text-subtle); }
 .nx-login__stage.is-on .nx-login__idle { display: none; }
+/* Scanning: the panel moves to the top middle of the screen, under the webcam */
+.nx-login__prompt { display: grid; justify-items: center; gap: 2px; text-align: center; }
+.nx-login__prompt small { font: 600 var(--text-xs)/1.2 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.nx-login__prompt b { font-size: var(--text-xl); line-height: 1.3; }
+.nx-login__prompt[hidden], .nx-login__cancel[hidden] { display: none; }
+.nx-login__cam.is-scanning {
+  position: fixed; z-index: var(--z-toast); top: var(--space-3); left: 0; right: 0; margin-inline: auto;
+  width: min(560px, calc(100vw - 2 * var(--space-4)));
+  box-shadow: var(--shadow-overlay);
+  animation: none; transform: none;     /* centred with margins: the entrance animation must not move it */
+}
+.nx-login__cam.is-scanning .nx-login__cam-title,
+.nx-login__cam.is-scanning .nx-login__steps { display: none; }
+.nx-login__cam.is-scanning .nx-face__stage.nx-login__stage { max-width: calc(52vh * 4 / 3); }
+.nx-login__cam.is-scanning .nx-face__status { text-align: center; }
+.nx-login__cancel { justify-self: center; }
+.nx-face-scan {
+  position: fixed; z-index: var(--z-toast); top: var(--space-3); left: 0; right: 0; margin-inline: auto;
+  width: min(560px, calc(100vw - 2 * var(--space-4)));
+  animation: none; transform: none;
+  display: grid; gap: var(--space-3); padding: var(--space-5);
+  background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-overlay);
+}
+.nx-face-scan > .nx-divider, .nx-face-scan > .nx-help, .nx-face-scan > h2 { display: none; }
+.nx-face-scan .nx-face__stage { max-width: calc(52vh * 4 / 3); justify-self: center; width: 100%; }
+.nx-face-scan .nx-face__status, .nx-face-scan .nx-face__actions { text-align: center; justify-content: center; }
+body.nx-face-scanning::after {
+  content: ""; position: fixed; inset: 0; z-index: calc(var(--z-toast) - 1);
+  background: var(--bg-canvas); opacity: 0.82;
+}
 .nx-login__steps {
   margin: 0; padding-left: 1.25em;
   display: grid; gap: var(--space-1);

@@ -64,6 +64,12 @@
   {# ── Column 3: the camera, and what to do ── #}
   <section class="nx-login__cam nx-enter" style="--i: 2" aria-labelledby="cam-title">
     <h2 class="nx-login__cam-title" id="cam-title">Face sign-in</h2>
+    {# Shown while scanning, above the picture and just under the webcam,
+       so the student reads it without looking away from the camera #}
+    <div class="nx-login__prompt" id="facePrompt" aria-live="assertive" hidden>
+      <small id="faceStepNo"></small>
+      <b id="faceStepText"></b>
+    </div>
     <div class="nx-face__stage nx-login__stage" id="faceCamWrap">
       <video id="faceLoginVideo" autoplay muted playsinline></video>
       <div class="nx-face__oval" aria-hidden="true"></div>
@@ -73,6 +79,7 @@
       </div>
     </div>
     <p class="nx-face__status" id="faceMsg" role="status">Enter your username, email or PRN. Face sign-in is offered if your face is registered.</p>
+    <button type="button" class="nx-btn nx-btn--ghost nx-btn--sm nx-login__cancel" id="faceCancel" hidden><i class="bi bi-x-lg" aria-hidden="true"></i><span>Cancel and use my password</span></button>
     <ol class="nx-login__steps">
       <li>Sit in good light, facing the screen, about an arm’s length away.</li>
       <li>Keep your whole face inside the oval: forehead to chin, nothing covering it.</li>

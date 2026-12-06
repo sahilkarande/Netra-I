@@ -205,6 +205,28 @@ def add_time(attempt, actor, minutes):
     return True
 
 
+def add_time_to_exam(exam, actor, minutes):
+    """Extra time for everyone writing the exam now. Each running attempt
+    gets the minutes (and a note), and the exam's closing time, if it has
+    one, moves by the same amount so the window never cuts the extension
+    short. Students who start later get the normal duration. Returns the
+    number of attempts extended, or None if the minutes are out of range."""
+    from datetime import timedelta
+    if not 0 < minutes <= 600:
+        return None
+    running = [a for a in StudentExam.query.filter_by(exam_id=exam.id, status='started') if is_running(a)]
+    for a in running:
+        a.extra_seconds = (a.extra_seconds or 0) + int(minutes * 60)
+        _note(a, 'staff_extra_time', f'{minutes:g} min added for everyone by {actor.username}')
+    if exam.end_time:
+        exam.end_time = exam.end_time + timedelta(minutes=minutes)
+    db.session.commit()
+    from backend.routes.exam import exam_room
+    from backend.socket_io import socketio
+    socketio.emit('time_extended', {'exam_id': exam.id, 'minutes': minutes}, to=exam_room(exam.id))
+    return len(running)
+
+
 def send_message(attempt, actor, text):
     """Store and push a message. Returns the stored row, or None if empty."""
     text = ' '.join((text or '').split())[:MESSAGE_MAX]

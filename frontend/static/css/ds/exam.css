@@ -21,6 +21,7 @@
   --exam-border2: var(--border-strong);
   --exam-bar-h: 60px;
   --exam-panel-w: 264px;
+  --exam-cam-w: 300px;
 }
 
 body.nx-exam { background: var(--bg-canvas); }
@@ -515,8 +516,8 @@ body.nx-exam { background: var(--bg-canvas); }
 .pv-bad { color: var(--danger); }
 
 #panel-main { padding: var(--space-8) var(--space-6) var(--space-16); min-width: 0; }
-/* Keep the question clear of the floating camera on wide screens */
-@media (min-width: 901px) {
+/* Medium screens: the camera floats; keep the question clear of it */
+@media (min-width: 901px) and (max-width: 1199px) {
   #panel-main { padding-right: calc(236px + var(--space-8)); }
 }
 #panel-main .question-slide { max-width: 820px; margin: 0 auto; }
@@ -650,6 +651,49 @@ body.nx-exam { background: var(--bg-canvas); }
 .exam-log-hd { display: flex; justify-content: space-between; font: 500 var(--text-2xs)/1 var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-subtle); margin-bottom: 4px; }
 .exam-log-hd #logBadge { color: var(--accent); }
 .exam-log-scroll { max-height: 96px; overflow-y: auto; display: grid; gap: 2px; }
+
+/* Warnings (kept; toasts fade) */
+.cam-warns { display: grid; gap: 4px; }
+.cam-warns__list { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; max-height: 120px; overflow-y: auto; }
+.cam-warns__none { font-size: var(--text-2xs); color: var(--text-subtle); }
+.cam-warn {
+  display: grid; grid-template-columns: auto 1fr; column-gap: 6px; padding: 4px 6px;
+  border-left: 3px solid var(--warning); border-radius: var(--radius-sm); background: var(--warning-subtle);
+  font-size: var(--text-2xs); line-height: 1.35;
+}
+.cam-warn.is-bad { border-left-color: var(--danger); background: var(--danger-subtle); }
+.cam-warn__t { grid-row: span 2; font-family: var(--font-mono); color: var(--text-subtle); }
+.cam-warn b { font-weight: 600; }
+.cam-warn__m { color: var(--text-muted); }
+.cam-warn.is-new { animation: cam-warn-in 0.4s var(--ease-out); box-shadow: 0 0 0 2px var(--warning); }
+.cam-warn.is-bad.is-new { box-shadow: 0 0 0 2px var(--danger); }
+@keyframes cam-warn-in { from { opacity: 0; transform: translateX(10px); } to { opacity: 1; transform: none; } }
+.cam-dock-only, .cam-section-label { display: none; }
+#cam-widget.no-cam .cam-live, #cam-widget.no-cam .face-row { display: none; }
+
+/* ── Wide screens: three columns (questions | question | camera & warnings) ── */
+@media (min-width: 1200px) {
+  .exam-3col { grid-template-columns: var(--exam-panel-w) minmax(0, 1fr) var(--exam-cam-w); }
+  #cam-widget {
+    position: sticky; top: var(--exam-bar-h); right: auto; bottom: auto; left: auto !important; z-index: 1;
+    width: auto; height: calc(100vh - var(--exam-bar-h));
+    display: flex !important; flex-direction: column;
+    border: 0; border-left: 1px solid var(--border); border-radius: 0; box-shadow: none;
+    background: var(--bg-surface); overflow-y: auto;
+  }
+  #cam-widget-bar { cursor: default; padding: var(--space-3) var(--space-4); }
+  #cam-widget-toggle { display: none; }
+  #cam-widget-body { display: flex !important; flex-direction: column; gap: var(--space-3); padding: var(--space-3) var(--space-4) var(--space-4); flex: 1; }
+  #cam-widget .face-row .face-main { font-size: var(--text-sm); }
+  .cam-dock-only { display: grid; gap: var(--space-2); }
+  .cam-section-label { display: block; }
+  .cam-warns { flex: 1 1 auto; min-height: 120px; }
+  .cam-warns__list { max-height: none; }
+  .cam-warn { font-size: var(--text-xs); padding: 6px 8px; }
+  .exam-log-card .exam-log-scroll { max-height: 140px; }
+}
+/* Narrow screens without a camera: nothing to float */
+@media (max-width: 1199px) { #cam-widget.no-cam { display: none !important; } }
 .log-item { display: flex; gap: 6px; font-size: var(--text-2xs); line-height: 1.4; color: var(--text-muted); }
 .log-item .lt { font-family: var(--font-mono); color: var(--text-subtle); flex: none; }
 .log-item.le .lm { color: var(--danger); }
@@ -832,3 +876,6 @@ body.nx-exam { background: var(--bg-canvas); }
   .sql-tables__body .nx-sqlt-list { grid-template-columns: minmax(0, 1fr); }
   .sql-tables__body .nx-sqlt__scroll { max-height: 280px; }
 }
+
+/* Wide screens: toasts sit left of the camera column (after the base #toast-wrap rule) */
+@media (min-width: 1200px) { #toast-wrap { right: calc(var(--exam-cam-w) + var(--space-4)); } }

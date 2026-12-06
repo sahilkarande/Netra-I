@@ -322,7 +322,7 @@ MAIN EXAM UI (2-col: left nav + main)
 
   {# ── EXAM BODY: left sidebar + main ── #}
   <div id="exam-body-wrap">
-    <div class="exam-2col">
+    <div class="exam-2col exam-3col">
 
       {# ──── LEFT PANEL ──── #}
       <aside id="panel-left">
@@ -388,16 +388,6 @@ MAIN EXAM UI (2-col: left nav + main)
         {% endif %}
         <p class="q-nav-none" id="qNavNone" hidden>None</p>
 
-        <div class="panel-label">Proctoring</div>
-        <div class="proctor-info-box">
-          <div class="proctor-live-label">
-            <div class="live-dot-anim"></div> AI Monitoring Active
-          </div>
-          <div class="exam-pw-row"><span class="pk">Tab Switches</span><span class="pv pv-warn" id="pwTabs">0{% if tab_limit %}/{{ tab_limit }}{% endif %}</span></div>
-          <div class="exam-pw-row"><span class="pk">Violations</span><span class="pv pv-ok" id="pwViol">0</span></div>
-          <div class="exam-pw-row"><span class="pk">Camera</span><span class="pv pv-ok" id="pwCam">Active</span></div>
-          <div class="exam-pw-row"><span class="pk">Face</span><span class="pv pv-ok" id="pwFace">Detected</span></div>
-        </div>
 
       </aside>
 
@@ -515,63 +505,80 @@ MAIN EXAM UI (2-col: left nav + main)
 
       </main>
 
+      {# ──── RIGHT: CAMERA, PROCTORING, WARNINGS ────
+         A column of its own on wide screens; a small floating camera on
+         narrow ones (exam.css). #}
+      <div id="cam-widget" style="display:none;">
+        <div id="cam-widget-bar">
+          <div class="cam-bar-group">
+            <div class="live-dot-anim"></div>
+            <span>Camera</span>
+          </div>
+          <div class="cam-bar-group">
+            <div class="cam-badge-pill cbp-ok" id="camBadge">
+              <i class="bi bi-circle-fill" aria-hidden="true"></i> Active
+            </div>
+            <button id="cam-widget-toggle" title="Minimize/Restore camera" onclick="toggleCamWidget()">
+              <i class="bi bi-dash-lg" id="cam-widget-ico"></i>
+            </button>
+          </div>
+        </div>
+        <div id="cam-widget-body">
+          <div class="cam-live">
+            <video id="monitor-video" autoplay muted playsinline></video>
+            <div class="face-ring" id="monRing" {% if exam.exam_mode=='home' %} style="display:none;" {% endif %}></div>
+            <div class="rec-tag">
+              <div class="rec-pip"></div> REC
+            </div>
+          </div>
+          <div class="face-row">
+            <i id="faceIco" class="bi bi-person-check-fill" aria-hidden="true"></i>
+            <div>
+              <span class="face-main" id="faceMain">Face Detected</span>
+              <span class="face-sub" id="faceSub">Centered &amp; clear</span>
+            </div>
+          </div>
+          <!-- ── Active Monitoring Features (shows what faculty enabled) ── -->
+          <div id="activeFeatures" class="cam-features">
+            <div class="cam-features__label">Active monitoring</div>
+            <div id="featureBadges"></div>
+          </div>
+
+          <div class="viol-row">
+            <span class="viol-lbl">Reminders</span>
+            <div class="viol-pips" id="violPips">
+              {% set mv = warn_limit or 0 %}
+              {% for i in range(mv if mv <= 15 else 15) %}<div class="vpip" id="vp{{ i }}"></div>{% endfor %}
+            </div>
+            <span class="viol-num" id="violNum">0{% if warn_limit %}/{{ warn_limit }}{% endif %}</span>
+          </div>
+          <div class="cam-dock-only">
+                <div class="panel-label cam-section-label">Proctoring</div>
+                <div class="proctor-info-box">
+                  <div class="proctor-live-label">
+                    <div class="live-dot-anim"></div> AI Monitoring Active
+                  </div>
+                  <div class="exam-pw-row"><span class="pk">Tab Switches</span><span class="pv pv-warn" id="pwTabs">0{% if tab_limit %}/{{ tab_limit }}{% endif %}</span></div>
+                  <div class="exam-pw-row"><span class="pk">Violations</span><span class="pv pv-ok" id="pwViol">0</span></div>
+                  <div class="exam-pw-row"><span class="pk">Camera</span><span class="pv pv-ok" id="pwCam">Active</span></div>
+                  <div class="exam-pw-row"><span class="pk">Face</span><span class="pv pv-ok" id="pwFace">Detected</span></div>
+                </div>
+          </div>
+          <div class="cam-warns" id="camWarns">
+            <div class="exam-log-hd">Warnings <span id="warnBadge">0</span></div>
+            <ol class="cam-warns__list" id="warnList" aria-live="polite"><li class="cam-warns__none">No warnings. Keep it that way.</li></ol>
+          </div>
+          <div class="exam-log-card">
+            <div class="exam-log-hd">Log <span id="logBadge">0</span></div>
+            <div class="exam-log-scroll" id="logScroll"></div>
+          </div>
+        </div>
+      </div>
+
     </div>
   </div>
 </div>{# /exam-ui #}
 
-{# ══════════════════════════════════════
-DRAGGABLE FLOATING CAMERA WIDGET
-══════════════════════════════════════ #}
-<div id="cam-widget" style="display:none;">
-  <div id="cam-widget-bar">
-    <div class="cam-bar-group">
-      <div class="live-dot-anim"></div>
-      <span>Camera</span>
-    </div>
-    <div class="cam-bar-group">
-      <div class="cam-badge-pill cbp-ok" id="camBadge">
-        <i class="bi bi-circle-fill" aria-hidden="true"></i> Active
-      </div>
-      <button id="cam-widget-toggle" title="Minimize/Restore camera" onclick="toggleCamWidget()">
-        <i class="bi bi-dash-lg" id="cam-widget-ico"></i>
-      </button>
-    </div>
-  </div>
-  <div id="cam-widget-body">
-    <div class="cam-live">
-      <video id="monitor-video" autoplay muted playsinline></video>
-      <div class="face-ring" id="monRing" {% if exam.exam_mode=='home' %} style="display:none;" {% endif %}></div>
-      <div class="rec-tag">
-        <div class="rec-pip"></div> REC
-      </div>
-    </div>
-    <div class="face-row">
-      <i id="faceIco" class="bi bi-person-check-fill" aria-hidden="true"></i>
-      <div>
-        <span class="face-main" id="faceMain">Face Detected</span>
-        <span class="face-sub" id="faceSub">Centered &amp; clear</span>
-      </div>
-    </div>
-    <!-- ── Active Monitoring Features (shows what faculty enabled) ── -->
-    <div id="activeFeatures" class="cam-features">
-      <div class="cam-features__label">Active monitoring</div>
-      <div id="featureBadges"></div>
-    </div>
-
-    <div class="viol-row">
-      <span class="viol-lbl">Reminders</span>
-      <div class="viol-pips" id="violPips">
-        {% set mv = warn_limit or 0 %}
-        {% for i in range(mv if mv <= 15 else 15) %}<div class="vpip" id="vp{{ i }}"></div>{% endfor %}
-      </div>
-      <span class="viol-num" id="violNum">0{% if warn_limit %}/{{ warn_limit }}{% endif %}</span>
-    </div>
-    <div class="exam-log-card">
-      <div class="exam-log-hd">Log <span id="logBadge">0</span></div>
-      <div class="exam-log-scroll" id="logScroll"></div>
-    </div>
-  </div>
-</div>
 
 {# ── AUTOSAVE PILL ── #}
 <div id="as-pill">
@@ -1496,7 +1503,10 @@ DRAGGABLE FLOATING CAMERA WIDGET
     g('modal-instr').style.display = 'none';
     g('exam-ui').style.display = 'block';
     const showCam = CFG.proctor.camera_enabled !== false;
-    g('cam-widget').style.display = showCam ? 'block' : 'none';
+    /* The right-hand panel also holds the proctoring status and warnings, so
+       it stays even without a camera (only the picture is hidden) */
+    g('cam-widget').style.display = 'block';
+    g('cam-widget').classList.toggle('no-cam', !showCam);
 
     buildAllOptions();
     buildWritten();
@@ -2204,6 +2214,7 @@ DRAGGABLE FLOATING CAMERA WIDGET
 
     bar.addEventListener('mousedown', e => {
       if (e.target.closest('button')) return;
+      if (getComputedStyle(widget).position !== 'fixed') return;   /* docked as a column: not draggable */
       dragging = true;
       ox = e.clientX - widget.offsetLeft;
       oy = e.clientY - widget.offsetTop;
@@ -2226,6 +2237,7 @@ DRAGGABLE FLOATING CAMERA WIDGET
     /* Touch support */
     bar.addEventListener('touchstart', e => {
       if (e.target.closest('button')) return;
+      if (getComputedStyle(widget).position !== 'fixed') return;
       const t = e.touches[0];
       ox = t.clientX - widget.offsetLeft;
       oy = t.clientY - widget.offsetTop;
@@ -2355,7 +2367,29 @@ DRAGGABLE FLOATING CAMERA WIDGET
     el.querySelector('.ti-msg').textContent = msg;
     el.querySelector('.ti-close').addEventListener('click', () => el.remove());
     g('toast-wrap').appendChild(el);
+    if (cls === 'tw' || cls === 'td') addWarning(title, msg, cls);
     setTimeout(() => el.parentElement && el.remove(), 5500);
+  }
+
+  /* Warnings stay listed in the right-hand panel (toasts disappear) */
+  S.warnCount = 0;
+  function addWarning(title, msg, cls) {
+    const list = g('warnList');
+    if (!list) return;
+    const none = list.querySelector('.cam-warns__none');
+    if (none) none.remove();
+    S.warnCount++;
+    const li = document.createElement('li');
+    li.className = 'cam-warn ' + (cls === 'td' ? 'is-bad' : 'is-warn');
+    li.innerHTML = '<span class="cam-warn__t"></span><b></b><span class="cam-warn__m"></span>';
+    li.children[0].textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    li.children[1].textContent = title;
+    li.children[2].textContent = msg;
+    list.insertBefore(li, list.firstChild);
+    while (list.children.length > 30) list.lastChild.remove();
+    g('warnBadge').textContent = S.warnCount;
+    li.classList.add('is-new');
+    setTimeout(() => li.classList.remove('is-new'), 2500);
   }
 
   function addLog(msg, cls = '') {

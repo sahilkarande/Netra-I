@@ -1399,3 +1399,5 @@ th[aria-sort="descending"] > .nx-sort:not(.nx-sort--mini)::after { content: " â†
   .nx-prx-q__side { justify-items: start; grid-auto-flow: column; }
   .nx-prx-qhead { flex-direction: column; align-items: flex-start; }
 }
+.nx-prx-time .nx-help { margin: 4px 0 0; }
+.nx-prx-time__min { width: 80px; height: 32px; }

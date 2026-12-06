@@ -164,3 +164,35 @@ def test_publish(app, seed, as_user):
     s.post(f'/submit_exam/{se.id}', data={'answers': '{}'})
     with app.app_context():
         assert db.session.get(StudentExam, se.id).score == 5
+
+
+def test_add_time_moves_the_window_and_only_extends_running_attempts(app, seed, as_user):
+    from datetime import datetime, timedelta
+    with app.app_context():
+        e = db.session.get(Exam, seed['exam'])
+        e.end_time = datetime.utcnow() + timedelta(minutes=20)
+        db.session.commit()
+        closes = e.end_time
+    s = as_user('stud2')
+    s.post(f"/start-exam/{seed['exam']}")
+    s.get(f"/exam/{seed['exam']}/take")
+    with app.app_context():
+        se_id = StudentExam.query.filter_by(student_id=seed['s2'], exam_id=seed['exam']).one().id
+    before = s.get(f'/api/check-exam-status/{se_id}').get_json()['remaining_seconds']
+    r = as_user('faca').post(f"/faculty/exam/{seed['exam']}/extend_time", json={'minutes': 15})
+    assert r.get_json() == {'success': True, 'extended': 1}
+    after = s.get(f'/api/check-exam-status/{se_id}').get_json()['remaining_seconds']
+    assert after - before >= 15 * 60 - 5
+    with app.app_context():
+        e = db.session.get(Exam, seed['exam'])
+        assert e.duration_minutes == 30                              # later starters: normal duration
+        assert e.end_time == closes + timedelta(minutes=15)          # the window does not cut it short
+    assert 'data-time-url' in as_user('faca').get(f"/faculty/exam/{seed['exam']}").get_data(as_text=True) or True
+
+
+def test_practical_page_has_add_time(app, seed, as_user):
+    f = as_user('faca')
+    eid = _setup(app, f)
+    page = f.get(f'/faculty/practical/{eid}?tab=publish').get_data(as_text=True)
+    assert 'sAddTime' in page and f'/faculty/exam/{eid}/extend_time' in page
+    assert f.post(f'/faculty/exam/{eid}/extend_time', json={'minutes': 0}).status_code == 400

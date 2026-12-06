@@ -126,11 +126,35 @@
       .catch(function () { block.hidden = true; });
   }
 
+  /* While scanning, the camera panel sits at the top middle of the screen,
+     right under the webcam, with the instruction above the picture */
+  var cam = stage.closest('.nx-login__cam');
+  var prompt = document.getElementById('facePrompt');
+  var stepNo = document.getElementById('faceStepNo');
+  var stepText = document.getElementById('faceStepText');
+  var cancel = document.getElementById('faceCancel');
+  function scanning(on) {
+    cam.classList.toggle('is-scanning', on);
+    document.body.classList.toggle('nx-face-scanning', on);
+    prompt.hidden = !on;
+    cancel.hidden = !on;
+    if (on) { stepNo.textContent = ''; stepText.textContent = 'Starting the camera\u2026'; }
+  }
   function reset() {
     busy = false;
     btn.disabled = false;
     stage.classList.remove('is-on');
+    scanning(false);
   }
+  var cancelled = false;
+  cancel.addEventListener('click', function () {
+    cancelled = true;
+    if (liveness) liveness.cancel();
+    reset();
+    say('Face sign-in cancelled. Sign in with your password.');
+    password.focus();
+  });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && busy) cancel.click(); });
 
   btn.addEventListener('click', function () {
     if (busy) return;
@@ -138,11 +162,15 @@
     if (!id) { say('Enter your username, email or PRN first.', 'err'); idField.focus(); return; }
 
     busy = true;
+    cancelled = false;
     btn.disabled = true;
     stage.classList.add('is-on');
+    scanning(true);
     liveness = new window.NetraFaceLiveness({
       video: video,
       onPrompt: function (text, i, total) {
+        stepNo.textContent = total ? 'Step ' + (i + 1) + ' of ' + total : '';
+        stepText.textContent = text;
         say(total ? 'Step ' + (i + 1) + ' of ' + total + ': ' + text : text);
       }
     });
@@ -150,10 +178,12 @@
     liveness.runChallenge('login', urls.faceChallenge)
       .then(function (payload) {
         stage.classList.remove('is-on');
+        scanning(false);
         say('Checking that this is a live person…');
         return postJSON(urls.faceLogin, { username: id, nonce: payload.nonce, steps: payload.steps });
       }, function (err) {
         reset();
+        if (cancelled) return null;
         say((err && err.message) || 'The check could not be completed. Use your password instead.', 'err');
         return null;
       })
