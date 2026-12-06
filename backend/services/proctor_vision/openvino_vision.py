@@ -92,6 +92,7 @@ VIOLATION_PRIORITY = {
     'multiple_faces': 0,
     'mobile_phone': 1,
     'book': 1,
+    'laptop': 1,
     'no_face': 2,
     'looking_away': 3,
 }
@@ -135,6 +136,7 @@ class ProctorState:
     start_objects: list = field(default_factory=list)    # phone/book-like things already in view at calibration
     flagged_places: list = field(default_factory=list)   # [kind, box, last check seen, time flagged]
     object_checks: int = 0                               # phone/book checks so far
+    object_suspect: bool = False                         # seen in the last check, not yet confirmed
     last_face_time: float = field(default_factory=time.time)
     terminated: bool = False
 
@@ -481,10 +483,17 @@ class OpenVINOProctor:
     # Something that stays in view is flagged again after this long
     PLACE_REFLAG_SEC = 60.0
 
+    # One sighting this clear is enough: a phone held up scored 0.55-0.65 in
+    # a real hall. Weaker ones still need 2 of the last 3 checks.
+    CLEAR_SCORE = 0.5
+    CLEAR_KINDS = ('mobile_phone', 'book')      # a laptop always needs 2 of 3
+
     def _confirmed_objects(self, frame_bgr):
-        """Objects seen in at least 2 of the last 3 checks, so one misread
-        frame (a dark wallet, a calculator) never raises anything. Things that
-        were already in the same place at calibration are background."""
+        """Objects seen clearly once, or in at least 2 of the last 3 checks,
+        so one misread frame (a dark wallet, a calculator) never raises
+        anything. Things that were already in the same place at calibration
+        are background. Sets state.object_suspect when something was seen but
+        not yet confirmed, so the next check comes sooner."""
         self.state.object_checks += 1
         check = self.state.object_checks
         found = [d for d in self._detect_objects(frame_bgr)
@@ -505,7 +514,9 @@ class OpenVINOProctor:
 
         confirmed = []
         for d in sorted(found, key=lambda d: -d['score']):
-            if sum(1 for seen in history if d['kind'] in seen) >= 2 and d['kind'] not in {c['kind'] for c in confirmed}:
+            seen_enough = (sum(1 for seen in history if d['kind'] in seen) >= 2
+                           or (d['score'] >= self.CLEAR_SCORE and d['kind'] in self.CLEAR_KINDS))
+            if seen_enough and d['kind'] not in {c['kind'] for c in confirmed}:
                 if not self._can_warn(d['kind']):
                     continue
                 # One flag per place while it stays there (see PLACE_MEMORY_CHECKS)
@@ -515,6 +526,8 @@ class OpenVINOProctor:
                 place = [d['kind'], d['box'], check, now]
                 places.append(place)
                 confirmed.append(dict(d, place=place))
+        self.state.object_suspect = bool(found) and not confirmed and not any(
+            any(p[0] == d['kind'] and _iou(p[1], d['box']) >= 0.5 for p in places) for d in found)
         return confirmed
 
     def _capture_evidence(self, frame: np.ndarray, violation_type: str) -> Optional[str]:
@@ -549,7 +562,7 @@ class OpenVINOProctor:
 
     # Serious cases are never held back long: a phone or another person
     # shown again after a warning must be caught again quickly.
-    SERIOUS = ('multiple_faces', 'mobile_phone', 'book')
+    SERIOUS = ('multiple_faces', 'mobile_phone', 'book', 'laptop')
     SERIOUS_COOLDOWN = 8.0
 
     def _cooldown_for(self, violation_type):

@@ -194,7 +194,8 @@ class Exam(db.Model):
         'camera_enabled': True,
         'face_detection': True,
         'head_pose': False,
-        'object_detection': False,
+        # Phones, books, laptops: on by default (rehearsal, Dec 2026)
+        'object_detection': True,
         'voice_detection': False,
         'tab_switch': True,
         'max_warnings': 25,

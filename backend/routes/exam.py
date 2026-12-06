@@ -67,6 +67,12 @@ def _staff_can_access(exam):
     return current_user.role in ('faculty', 'admin') and _faculty_can_access_exam(exam)
 
 
+# A frame after something phone-like was seen but not confirmed comes this
+# soon (seconds), so a phone is confirmed in about a second, not three
+QUICK_FRAME_SEC = 1.0
+_quick_next = {}          # student_exam_id -> True while a quick re-check is due
+
+
 MOVED_MESSAGE = 'This exam is now open on another device.'
 
 
@@ -742,6 +748,11 @@ def handle_frame_binary(data):
         # (vision_pool.frame_interval), so the page sends no more than is used.
         current_time = time.time()
         interval = vision_pool.get_pool().frame_interval(FRAME_INTERVAL_SEC)
+        normal_next_ms = int(interval * 1000) + 200
+        if _quick_next.get(student_exam_id):
+            # The last check saw something phone-like but not for sure: this
+            # one is wanted sooner, to confirm or clear it
+            interval = min(interval, QUICK_FRAME_SEC)
         next_ms = int(interval * 1000) + 200     # a little slack for clocks and the network
         waited = current_time - _last_frame_processed.get(student_exam_id, 0)
         # 15% tolerance: the interval is re-measured all the time, so a page
@@ -775,6 +786,12 @@ def handle_frame_binary(data):
             emit('proctor_result', {'success': True, 'skipped': True, 'next_ms': next_ms})
             return
         status, details = result
+        if details.pop('suspect', False):
+            _quick_next[student_exam_id] = True
+            next_ms = int(QUICK_FRAME_SEC * 1000) + 200
+        else:
+            _quick_next.pop(student_exam_id, None)
+            next_ms = normal_next_ms
         thumb = details.pop('thumb', None)
         if thumb:
             live_console.store_thumb(student_exam_id, thumb, exam_id)

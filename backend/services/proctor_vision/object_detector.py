@@ -7,9 +7,10 @@ Model, first one found in ai_models/ (or NETRA_OBJECT_MODEL):
     yolov4-tiny.cfg + yolov4-tiny.weights   older Darknet model through OpenCV.
 With none present, detection is off and the exam settings say so.
 
-Only items that matter in an exam hall are reported: a mobile phone and a
-book. Keyboards, mice and laptops are deliberately left out; on a
-computer-based exam they are always in view.
+Only items that matter in an exam hall are reported: a mobile phone, a book,
+and a laptop or tablet (a second device; the student's own computer does not
+see itself through its webcam). Keyboards, mice and monitors are left out: in
+a lab they are always in view, on every desk.
 
 detect() returns [{label, kind, score, box}] for one frame. The decision to
 flag (seen in 2 of the last 3 checks) lives in the vision engine, so a single
@@ -28,12 +29,23 @@ log = logging.getLogger(__name__)
 WATCHED = {
     67: ('Mobile phone', 'mobile_phone'),
     73: ('Book', 'book'),
+    63: ('Laptop or tablet', 'laptop'),
 }
 
-# Minimum score per exam sensitivity. YOLOX-Nano scores a phone held up to a
-# webcam around 0.45-0.5, so 'low' must still reach that; one misread frame
-# is filtered by the 2-of-3 rule, not by a high threshold.
-THRESHOLDS = {'low': 0.45, 'medium': 0.38, 'high': 0.30}
+# Minimum score per exam sensitivity. Phones held up to a webcam in a real
+# hall scored 0.40-0.65 (rehearsal, Dec 2026), so even 'low' must reach 0.40.
+# A misread frame is filtered by the confirmation rule in the vision engine
+# (2 of 3 checks, or one clear sighting), not by a high threshold.
+THRESHOLDS = {'low': 0.35, 'medium': 0.30, 'high': 0.25}
+
+# Kinds that need more than the sensitivity's score: in a lab, the back of
+# the next desk's cubicle panel scored 0.45 as a "laptop" (rehearsal, Dec 2026)
+KIND_MIN = {'laptop': 0.6}
+
+# A second, closer look at the middle of the frame (where hands and a held
+# phone are) when the whole frame showed nothing: phones there score higher
+# when they fill more of the model's input. About 7 ms more on a laptop CPU.
+ZOOM_BOX = (1 / 6, 1 / 8, 5 / 6, 1.0)      # x1, y1, x2, y2 as fractions of the frame
 
 # Lower bar at calibration, when the student is looking at the screen with a
 # clear desk: anything even faintly phone-like then is background (a PC
@@ -55,15 +67,29 @@ class Detector:
         self.name = name          # file name, shown to staff
         self._run = runner
 
-    def detect(self, frame_bgr, sensitivity='medium', threshold=None):
+    def detect(self, frame_bgr, sensitivity='medium', threshold=None, zoom=True):
         if threshold is None:
             threshold = THRESHOLDS.get(sensitivity, THRESHOLDS['medium'])
         try:
-            found = self._run(frame_bgr, threshold)
+            found = [d for d in self._run(frame_bgr, threshold) if d['score'] >= max(threshold, KIND_MIN.get(d['kind'], 0))]
+            if not found and zoom:
+                found = [d for d in self._zoomed(frame_bgr, threshold)
+                         if d['score'] >= max(threshold, KIND_MIN.get(d['kind'], 0))]
         except Exception:
             log.warning('Object detection failed on a frame', exc_info=True)
             return []
-        return [d for d in found if d['score'] >= threshold]
+        return found
+
+    def _zoomed(self, frame_bgr, threshold):
+        h, w = frame_bgr.shape[:2]
+        x1, y1, x2, y2 = (int(ZOOM_BOX[0] * w), int(ZOOM_BOX[1] * h), int(ZOOM_BOX[2] * w), int(ZOOM_BOX[3] * h))
+        out = []
+        for d in self._run(frame_bgr[y1:y2, x1:x2], threshold):
+            if d['score'] < threshold:
+                continue
+            bx1, by1, bx2, by2 = d['box']
+            out.append(dict(d, box=(bx1 + x1, by1 + y1, bx2 + x1, by2 + y1), zoomed=True))
+        return out
 
 
 # ── YOLOX ──────────────────────────────────────────────────────────────────

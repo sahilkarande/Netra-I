@@ -128,7 +128,10 @@ class Engines:
                 return {'status': 'ERROR', 'details': {'message': 'Unreadable frame'}}
             _, vision = self._get(req['cfg'])
             status, details = vision.check_frame(frame)
-            details = {k: _plain(v) for k, v in (details or {}).items() if _plain(v, check=True)}
+            details = dict(details or {})
+            # Something phone-like seen but not confirmed yet: look again soon
+            details['suspect'] = bool(getattr(vision.state, 'object_suspect', False))
+            details = {k: _plain(v) for k, v in details.items() if _plain(v, check=True)}
             reply = {'status': status, 'details': details}
             if req.get('thumb'):
                 reply['thumb'] = make_thumb(frame)     # the live console's snapshot, from the same decode

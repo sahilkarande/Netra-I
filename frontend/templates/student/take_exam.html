@@ -1145,11 +1145,11 @@ MAIN EXAM UI (2-col: left nav + main)
           setFace(false, 'Facing Away', 'Face the screen');
           addLog('Head movement detected', 'lw');
           safeToast('Reminder', 'Please face the screen.', 'tw', 'looking_away');
-        } else if (v === 'cell_phone' || v === 'mobile_phone' || v === 'book') {
-          addLog(v === 'book' ? 'Book detected' : 'Phone detected', 'le');
+        } else if (v === 'cell_phone' || v === 'mobile_phone' || v === 'book' || v === 'laptop') {
+          const what = { book: 'A book', laptop: 'A laptop or tablet' }[v] || 'A mobile phone';
+          addLog(what + ' detected', 'le');
           /* Serious: shown straight away, not held back by the reminder spacing */
-          toast('Warning', v === 'book' ? 'A book was detected. Please put it away.'
-                                        : 'A mobile phone was detected. Please put it away.', 'td');
+          toast('Warning', what + ' was detected. Please put it away.', 'td');
         } else if (v === 'face_mismatch') {
           addLog('Face does not match the registered student', 'le');
           setFace(false, 'Identity', 'Not the registered student');

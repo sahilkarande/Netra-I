@@ -813,10 +813,16 @@ and the *New exam* form says when no phone model is installed.
 
 **Phone / book detection** (`proctor_vision/object_detector.py`). YOLOX input is letterboxed to
 416×416 with grey (114) padding, BGR, 0–255; the raw `[3549, 85]` output is decoded on the
-stride-8/16/32 grids, scored as objectness × class, and filtered with NMS. Keyboards, mice and
-laptops are deliberately not watched: on a computer-based exam they are always in view. The
-score thresholds are 0.45 / 0.38 / 0.30 for low / medium / high (a phone held up to a webcam
-scored 0.47 in a rehearsal). The check runs on **every** frame, before face detection, because a
+stride-8/16/32 grids, scored as objectness × class, and filtered with NMS. Watched: phone, book,
+and laptop/tablet (a second device; a laptop needs 0.6 and always 2 of 3, because the back of a
+lab cubicle panel scored 0.45). Keyboards, mice and monitors are not watched: in a lab they are
+on every desk. The score thresholds are 0.35 / 0.30 / 0.25 for low / medium / high (phones held
+up to a webcam scored 0.40–0.65 in the December rehearsal). When the whole frame shows nothing,
+the middle of the frame (where hands and a held phone are) is looked at again zoomed in (~7 ms).
+**A clear phone or book (≥ 0.5) is flagged on its first sighting**; a weaker one needs 2 of the
+last 3 checks, and the server asks for the next frame after 1 s instead of 3 s
+(`exam.QUICK_FRAME_SEC`), so it is confirmed or cleared quickly. Object detection is on by default
+for new exams. The check runs on **every** frame, before face detection, because a
 phone held up usually hides the face; when one frame shows several problems the most serious is
 reported (another person, then phone/book, then no face, then looking away). At **calibration**
 anything phone- or book-like already in view (scored with a low bar, 0.15) is remembered as
@@ -1451,6 +1457,10 @@ against a live database; use the admin SQL console instead.
 | Live console | snapshots, online state, pause, messages, extra time, end | §9 *Live console* |
 | Voice | speech features in the browser, judged on the server, no audio | §9 *The detectors* |
 | Phone / book | shared YOLOX detector, 2-of-3 confirmation | §9 *The detectors* |
+| Faster phone detection | on by default, lower bars, one clear sighting flags, quick re-check after 1 s, zoomed second look, laptops/tablets | §9 *The detectors* |
+| Exam page | three columns on wide screens: questions, question, camera with proctoring and a lasting warnings list | §9 *Client capture* |
+| Extra time | for everyone: added to each running attempt, the closing time moves too | §8 *Timing* |
+| Face scan | instruction and camera at the top middle, under the webcam, while scanning | §6 |
 | Scale | vision worker processes, pacing to capacity, 300 students on a busy laptop | §14 *Stage 2* |
 | Phone detection | 640×480 frames (a held phone scored 0.33 at 320×240, below every threshold; 0.55 now); one check every 3 s; a phone put away and shown again is flagged again; per-case cooldowns | §9 *The detectors*, *Rules per case* |
 | Identity | checked on every frame, flagged on 2 of 3 (6–9 s instead of 90 s); full face required at enrolment | §9 *Identity during the exam* |

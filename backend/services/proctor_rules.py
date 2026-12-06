@@ -43,7 +43,7 @@ CASES = (
     ('multiple_faces',  'Another person',       'More than one face in view', 'face_detection'),
     ('identity',        'Different person',     'The face does not match the registered student', 'identity_check'),
     ('looking_away',    'Looking away',         'Head turned away from the screen for too long', 'head_pose'),
-    ('phone',           'Phone or book',        'A phone or book seen in 2 of 3 checks', 'object_detection'),
+    ('phone',           'Phone, book or laptop', 'Seen clearly once, or in 2 of 3 checks', 'object_detection'),
     ('voice',           'Talking',              'Sustained talking; no audio is recorded', 'voice_detection'),
     ('devtools',        'Developer tools',      'Browser developer tools opened', 'devtools_check'),
     ('copy_paste',      'Copy, paste, shortcuts', 'Copy, paste or blocked keyboard shortcuts', 'copy_paste_check'),
@@ -58,7 +58,7 @@ VIOLATION_CASE = {
     'face_mismatch': 'identity',
     'face_mismatch_at_start': 'identity',
     'looking_away': 'looking_away',
-    'mobile_phone': 'phone', 'cell_phone': 'phone', 'phone': 'phone', 'book': 'phone',
+    'mobile_phone': 'phone', 'cell_phone': 'phone', 'phone': 'phone', 'book': 'phone', 'laptop': 'phone',
     'voice_detected': 'voice',
 }
 ACTIVITY_CASE = {

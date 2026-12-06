@@ -49,9 +49,10 @@ def test_decode_finds_a_phone_in_original_pixels():
     assert (x1, y1, x2, y2) == (int((84 - 8) * k), int((164 - 12) * k), int((84 + 8) * k), int((164 + 12) * k))
 
 
-def test_decode_ignores_keyboards_mice_laptops_and_weak_scores():
-    for cls in (66, 64, 63, 0):                                     # keyboard, mouse, laptop, person
+def test_decode_ignores_keyboards_mice_people_and_weak_scores():
+    for cls in (66, 64, 62, 0):                                     # keyboard, mouse, monitor, person
         assert od.decode_yolox(_raw_with(cls, (3, 3), 16), 1.0, 0.3) == []
+    assert od.decode_yolox(_raw_with(63, (3, 3), 16), 1.0, 0.3)[0]['kind'] == 'laptop'   # a second device
     assert od.decode_yolox(_raw_with(67, (3, 3), 16, obj=0.5, score=0.5), 1.0, 0.45) == []   # 0.25
     assert od.decode_yolox(_raw_with(73, (3, 3), 32), 1.0, 0.45)[0]['kind'] == 'book'
 
@@ -77,12 +78,13 @@ def test_find_model_prefers_nano_then_tiny_then_darknet(tmp_path, monkeypatch):
 # ── In the vision engine ───────────────────────────────────────────────────
 
 class FakeDetector:
-    def __init__(self, script):
+    def __init__(self, script, score=0.4):
         self.script = list(script)          # per frame: list of kinds seen
+        self.score = score                  # below CLEAR_SCORE: the 2-of-3 rule applies
 
-    def detect(self, frame, sensitivity='medium'):
+    def detect(self, frame, sensitivity='medium', **kw):
         kinds = self.script.pop(0) if self.script else []
-        return [{'label': 'Mobile phone' if k == 'mobile_phone' else 'Book', 'kind': k, 'score': 0.8,
+        return [{'label': 'Mobile phone' if k == 'mobile_phone' else 'Book', 'kind': k, 'score': self.score,
                  'box': (10, 10, 60, 90)} for k in kinds]
 
 
@@ -102,6 +104,35 @@ def test_one_misread_frame_is_not_enough(engine):
     assert seen[0] == [] and seen[1] == []
     assert [d['kind'] for d in seen[2]] == ['mobile_phone']        # 2 of the last 3
     assert seen[3] == []                                            # same place: flagged once
+
+
+def test_a_clear_phone_is_flagged_on_the_first_sighting(engine):
+    engine.obj_detector = FakeDetector([['mobile_phone']], score=0.6)
+    frame = np.zeros((240, 320, 3), np.uint8)
+    assert [d['kind'] for d in engine._confirmed_objects(frame)] == ['mobile_phone']
+    assert engine.state.object_suspect is False
+
+
+def test_an_unsure_sighting_asks_for_a_quick_second_look(engine):
+    engine.obj_detector = FakeDetector([['mobile_phone'], []])
+    frame = np.zeros((240, 320, 3), np.uint8)
+    assert engine._confirmed_objects(frame) == [] and engine.state.object_suspect is True
+    engine._confirmed_objects(frame)
+    assert engine.state.object_suspect is False
+
+
+def test_zoomed_look_maps_boxes_back_to_the_frame():
+    calls = []
+
+    def runner(frame, threshold):
+        calls.append(frame.shape)
+        if len(calls) == 1:
+            return []                                       # whole frame: nothing
+        return [{'label': 'Mobile phone', 'kind': 'mobile_phone', 'score': 0.5, 'box': (10, 20, 30, 40)}]
+    det = od.Detector('yolox', 'fake', runner)
+    found = det.detect(np.zeros((480, 640, 3), np.uint8), threshold=0.3)
+    assert calls[1] == (420, 427, 3)                       # the middle of the frame
+    assert found[0]['box'] == (10 + 106, 20 + 60, 30 + 106, 40 + 60) and found[0]['zoomed']
 
 
 def test_flickering_detections_never_confirm(engine):
@@ -127,7 +158,7 @@ def test_exam_form_says_when_no_model_is_installed(app, seed, as_user, monkeypat
     assert 'no phone detection model is installed on this server' in html
     monkeypatch.setattr(od, 'find_model', lambda model_dir=None: ('yolox', '/x/yolox_nano.onnx'))
     html = as_user('faca').get('/faculty/exam/create').get_data(as_text=True)
-    assert 'seen in 2 of 3 checks' in html
+    assert 'in 2 of 3 checks' in html
 
 
 # ── Phone held over the face (December 2026 rehearsal) ─────────────────────
@@ -173,7 +204,7 @@ class BoxDetector:
 
     def detect(self, frame, sensitivity='medium'):
         box = self.boxes.pop(0) if self.boxes else None
-        return [] if box is None else [{'label': 'Mobile phone', 'kind': 'mobile_phone', 'score': 0.5, 'box': box}]
+        return [] if box is None else [{'label': 'Mobile phone', 'kind': 'mobile_phone', 'score': 0.45, 'box': box}]
 
 
 def test_background_seen_at_calibration_is_ignored_but_a_new_phone_is_not(engine):

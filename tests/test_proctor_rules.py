@@ -306,3 +306,25 @@ def test_partial_face_message_is_plain(app):
     from backend.services.face_service import FULL_FACE_MESSAGE
     assert _liveness_message('partial_face:cut_off') == FULL_FACE_MESSAGE
     assert 'full face' in FULL_FACE_MESSAGE
+
+
+# ── Quick second look at something phone-like (Dec 2026 rehearsal) ────────
+
+def test_an_unsure_object_brings_the_next_frame_sooner(app, writing, monkeypatch):
+    from backend.routes import exam as exam_routes
+    from backend.services import vision_pool
+    pool = vision_pool.get_pool()
+    answers = iter([('NORMAL', {'suspect': True}), ('NORMAL', {})])
+    monkeypatch.setattr(pool, 'check_frame', lambda cfg, jpeg, thumb=False: next(answers))
+    sock = socketio.test_client(app, flask_test_client=writing['c'])
+    _last_frame_processed.pop(writing['se'], None)
+    sock.emit('frameBinary', {'studentExamId': writing['se'], 'frame': _frame()})
+    first = [m['args'][0] for m in sock.get_received() if m['name'] == 'proctor_result'][-1]
+    assert first['next_ms'] <= 1300 and exam_routes._quick_next.get(writing['se'])
+    # 1.2 s later is not "too early" now
+    _last_frame_processed[writing['se']] = __import__('time').time() - 1.2
+    sock.emit('frameBinary', {'studentExamId': writing['se'], 'frame': _frame()})
+    second = [m['args'][0] for m in sock.get_received() if m['name'] == 'proctor_result'][-1]
+    sock.disconnect()
+    assert not second.get('skipped') and second['next_ms'] > 2000
+    assert writing['se'] not in exam_routes._quick_next

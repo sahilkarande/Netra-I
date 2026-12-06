@@ -22,6 +22,7 @@ KINDS = {
     'mobile_phone':           ('Phone in view', 'camera'),
     'cell_phone':             ('Phone in view', 'camera'),
     'book':                   ('Book in view', 'camera'),
+    'laptop':                 ('Laptop or tablet in view', 'camera'),
     'no_face':                ('Face not visible', 'camera'),
     'looking_away':           ('Looked away from the screen', 'camera'),
     'voice_detected':         ('Talking', 'audio'),
