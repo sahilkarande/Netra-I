@@ -563,6 +563,9 @@ class OpenVINOProctor:
     # Serious cases are never held back long: a phone or another person
     # shown again after a warning must be caught again quickly.
     SERIOUS = ('multiple_faces', 'mobile_phone', 'book', 'laptop')
+    # A second face counts only if at least this share of the student's own
+    # face width: background faces in a hall are much smaller (see check_frame)
+    SECOND_FACE_RATIO = {'low': 0.55, 'medium': 0.5, 'high': 0.45}
     SERIOUS_COOLDOWN = 8.0
 
     def _cooldown_for(self, violation_type):
@@ -766,10 +769,16 @@ class OpenVINOProctor:
                 self.state.last_face_time = now
                 faces_detected = len(boxes)
 
-                # Multiple faces
-                if faces_detected > 1:
+                # Multiple faces: only someone close to the camera counts.
+                # In a lecture hall classmates in the rows behind are always
+                # in view; their faces measured 9-42% of the student's own
+                # width, someone at the student's side 92% (Dec 2026).
+                main_w = max(b[2] - b[0] for b in boxes)
+                ratio = self.SECOND_FACE_RATIO.get(self.feature_flags.get('sensitivity', 'low'), 0.5)
+                near = [b for b in boxes if (b[2] - b[0]) >= ratio * main_w]
+                if len(near) > 1:
                     violations_found.append({
-                        "reason": f"Multiple faces detected ({faces_detected})",
+                        "reason": f"Another person close to the camera ({len(near)} faces)",
                         "type": "multiple_faces",
                     })
 

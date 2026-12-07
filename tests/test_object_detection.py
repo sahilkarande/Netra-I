@@ -360,3 +360,20 @@ def test_worker_never_ends_the_exam_itself(app, seed):
         cfg = vision_config(se, db.session.get(Exam, seed['exam']))
         assert cfg['flags']['max_warnings'] >= 10 ** 6 and cfg['rules']['max_warnings'] <= 100
         _vision_configs.pop(se.id, None)
+
+
+# ── Lecture hall: classmates behind are not "another person" (Dec 2026) ────
+
+@pytest.mark.parametrize('second_w, flagged', [(30, False), (90, False), (170, True)])
+def test_only_a_face_close_to_the_camera_counts(app, tmp_path, second_w, flagged):
+    from backend.services.proctor_vision.openvino_vision import OpenVINOProctor, ProctorState
+    state = ProctorState(session_id='t', evidence_dir=str(tmp_path))
+    state.max_warnings = 10 ** 6
+    with app.app_context():
+        eng = OpenVINOProctor(state, feature_flags={'camera_enabled': True, 'face_detection': True,
+                                                    'object_detection': False, 'sensitivity': 'medium'})
+    student = (200, 120, 400, 380)                                   # 200 px wide, near the camera
+    other = (20, 40, 20 + second_w, 40 + int(second_w * 1.2))       # a classmate behind, or someone beside
+    eng._detect_faces = lambda frame, conf_thresh=None: [student, other]
+    status, details = eng.check_frame(np.zeros((480, 640, 3), np.uint8))
+    assert (details.get('violation_type') == 'multiple_faces') is flagged

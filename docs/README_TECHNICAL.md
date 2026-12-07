@@ -1457,6 +1457,7 @@ against a live database; use the admin SQL console instead.
 | Live console | snapshots, online state, pause, messages, extra time, end | §9 *Live console* |
 | Voice | speech features in the browser, judged on the server, no audio | §9 *The detectors* |
 | Phone / book | shared YOLOX detector, 2-of-3 confirmation | §9 *The detectors* |
+| Multiple faces in a hall | only a face at least half (0.55 / 0.5 / 0.45) as wide as the student's counts; classmates behind measured 9–42% | §9 *The detectors* |
 | Faster phone detection | on by default, lower bars, one clear sighting flags, quick re-check after 1 s, zoomed second look, laptops/tablets | §9 *The detectors* |
 | Exam page | three columns on wide screens: questions, question, camera with proctoring and a lasting warnings list | §9 *Client capture* |
 | Extra time | for everyone: added to each running attempt, the closing time moves too | §8 *Timing* |
