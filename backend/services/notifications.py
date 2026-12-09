@@ -39,7 +39,9 @@ def notify(text, tone='info', user_id=None, role=None, link=None):
 
 
 def _mine(user):
-    return Notification.query.filter(or_(Notification.user_id == user.id, Notification.role == user.role))
+    """This user's updates (personal and for their role), not the ones they cleared."""
+    return Notification.query.filter(or_(Notification.user_id == user.id, Notification.role == user.role),
+                                     Notification.id > (user.notifications_cleared_id or 0))
 
 
 def feed(user, limit=12):
@@ -58,6 +60,14 @@ def feed(user, limit=12):
 def mark_seen(user, upto):
     newest = _mine(user).with_entities(db.func.max(Notification.id)).scalar() or 0
     user.notifications_seen_id = max(user.notifications_seen_id or 0, min(int(upto or newest), newest))
+    db.session.commit()
+
+
+def clear(user):
+    """Clear All: hide everything up to now for this user only (others keep theirs)."""
+    newest = _mine(user).with_entities(db.func.max(Notification.id)).scalar() or 0
+    user.notifications_cleared_id = max(user.notifications_cleared_id or 0, newest)
+    user.notifications_seen_id = max(user.notifications_seen_id or 0, newest)
     db.session.commit()
 
 

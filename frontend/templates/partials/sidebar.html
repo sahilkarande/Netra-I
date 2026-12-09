@@ -53,13 +53,15 @@
   <div class="nx-sidebar__foot">
     {% if current_user.is_authenticated %}
     <div class="nx-updates" id="nxUpdates"
-         data-feed="{{ url_for('auth.notifications_feed') }}" data-seen="{{ url_for('auth.notifications_seen') }}">
+         data-feed="{{ url_for('auth.notifications_feed') }}" data-seen="{{ url_for('auth.notifications_seen') }}"
+         data-clear="{{ url_for('auth.notifications_clear') }}">
       <button type="button" class="nx-updates__btn" id="nxUpdatesBtn" aria-expanded="false" aria-controls="nxUpdatesPanel">
         <i class="bi bi-bell" aria-hidden="true"></i><span>Updates</span>
         <span class="nx-updates__count" id="nxUpdatesCount" hidden></span>
       </button>
       <div class="nx-updates__panel" id="nxUpdatesPanel" role="dialog" aria-label="Updates" hidden>
-        <div class="nx-updates__head"><b>Updates</b><span class="nx-help" id="nxUpdatesNote"></span></div>
+        <div class="nx-updates__head"><b>Updates</b><span class="nx-help" id="nxUpdatesNote"></span>
+          <button type="button" class="nx-link-btn nx-updates__clear" id="nxUpdatesClear" hidden>Clear all</button></div>
         <ul class="nx-updates__list" id="nxUpdatesList"></ul>
         <p class="nx-updates__empty nx-help" id="nxUpdatesEmpty">Nothing new yet.</p>
       </div>

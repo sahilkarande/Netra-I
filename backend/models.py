@@ -56,6 +56,7 @@ class User(db.Model, UserMixin):
     proctor_defaults = db.Column(db.Text, nullable=True)
     # Newest sidebar update this user has opened (services/notifications.py)
     notifications_seen_id = db.Column(db.Integer, default=0)
+    notifications_cleared_id = db.Column(db.Integer, default=0)   # Updates: everything up to here was cleared
 
     # Staff member who created this (student) account — scopes which faculty
     # may manage it. NULL for self-registered and pre-existing accounts. Plain

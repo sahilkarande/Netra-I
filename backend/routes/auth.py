@@ -869,3 +869,11 @@ def notifications_seen():
     from backend.services import notifications
     notifications.mark_seen(current_user, (request.get_json(silent=True) or {}).get('upto'))
     return jsonify({'success': True})
+
+
+@auth_bp.route('/api/notifications/clear', methods=['POST'])
+@login_required
+def notifications_clear():
+    from backend.services import notifications
+    notifications.clear(current_user)
+    return jsonify({'success': True})

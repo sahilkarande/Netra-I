@@ -77,3 +77,20 @@ def test_unread_and_mark_seen(app, seed, as_user):
 def test_sidebar_has_updates(app, seed, as_user):
     page = as_user('stud1').get('/student/dashboard').get_data(as_text=True)
     assert 'id="nxUpdates"' in page and 'js/ds/updates.js' in page
+
+
+def test_clear_all_hides_only_for_me(app, seed, as_user):
+    with app.app_context():
+        from backend.services import notifications
+        notifications.notify('For all students', role='student')
+        db.session.commit()
+    s1, s2 = as_user('stud1'), as_user('stud2')
+    assert s1.post('/api/notifications/clear').get_json()['success']
+    d = _feed(s1)
+    assert d['items'] == [] and d['unread'] == 0
+    assert _texts(s2) == ['For all students']                 # others keep theirs
+    with app.app_context():
+        from backend.services import notifications
+        notifications.notify('Later', role='student')
+        db.session.commit()
+    assert _texts(s1) == ['Later']                            # new ones still arrive

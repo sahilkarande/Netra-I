@@ -16,6 +16,7 @@
   var list = document.getElementById('nxUpdatesList');
   var count = document.getElementById('nxUpdatesCount');
   var empty = document.getElementById('nxUpdatesEmpty');
+  var clearBtn = document.getElementById('nxUpdatesClear');
   var POLL_MS = 30000;
   /* The sidebar is position: sticky, which keeps everything in it (even a
      fixed panel) under the page's main column. The panel lives on <body>. */
@@ -60,6 +61,7 @@
       list.appendChild(li);
     });
     empty.hidden = data.items.length > 0;
+    clearBtn.hidden = !data.items.length;
     count.hidden = !data.unread;
     count.textContent = data.unread > 9 ? '9+' : String(data.unread);
     btn.setAttribute('aria-label', 'Updates' + (data.unread ? ', ' + data.unread + ' unread' : ''));
@@ -127,6 +129,17 @@
       data.items.forEach(function (it) { it.unread = false; });
     }
   }
+
+  clearBtn.addEventListener('click', function (e) {
+    e.stopPropagation();
+    fetch(box.getAttribute('data-clear'), {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' }, body: '{}'
+    }).then(function (r) {
+      if (!r.ok) return;
+      data = { items: [], unread: 0, newest: data.newest };
+      render();
+    }).catch(function () {});
+  });
 
   btn.addEventListener('click', function (e) { e.stopPropagation(); open(panel.hidden); });
   document.addEventListener('click', function (e) {
