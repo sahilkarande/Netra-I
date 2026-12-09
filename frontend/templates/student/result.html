@@ -96,7 +96,7 @@
         {% elif item.status == 'incorrect' %}{{ ui.badge('Incorrect', 'danger') }}
         {% else %}{{ ui.badge('Not answered', 'neutral') }}{% endif %}
       </div>
-      {% if q.kind == 'sql' %}
+      {% if q.is_code %}
       <pre class="nx-review__written nx-qlist__sql"><code>{{ item.text or ('Not answered' if not is_staff else 'No answer') }}</code></pre>
       {% if item.sql %}
       <p class="nx-review__feedback">Passed {{ item.sql.passed }} of {{ item.sql.total }} test case{{ 's' if item.sql.total != 1 }}</p>

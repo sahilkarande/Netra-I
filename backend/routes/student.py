@@ -160,7 +160,7 @@ def _answer_review(student_exam):
             earned = (a.points_earned or 0) if a else 0
             if not text:
                 status = 'skipped'
-            elif a.marked_at is None and (q.marked_by_hand or (q.kind == 'sql' and 'error' in a.get_auto_detail())):
+            elif a.marked_at is None and (q.marked_by_hand or (q.is_code and 'error' in a.get_auto_detail())):
                 status = 'pending'
             elif a.is_correct:
                 status = 'correct'
@@ -174,7 +174,7 @@ def _answer_review(student_exam):
                        'correct': (q.correct_answer or '').strip().upper(),
                        'earned': (a.points_earned or 0) if a else 0,
                        'text': text, 'feedback': a.feedback if a else None,
-                       'sql': _sql_summary(a) if q.kind == 'sql' and a else None})
+                       'sql': _sql_summary(a) if q.is_code and a else None})
     return review
 
 

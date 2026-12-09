@@ -415,6 +415,19 @@ features meet the goal with nothing to download.
   checked by running it), publish to batches. Changing the database re-checks every question's
   correct answer first and saves nothing if one breaks.
 
+### 6.11 Python practicals — running untrusted code safely
+
+- **Same idea as SQL:** compare **outputs** on test inputs (one sample, hidden ones), never code.
+- **Browser Run:** Pyodide (CPython 3.12 in WebAssembly, 14 MB, vendored) in a Web Worker,
+  preloaded during the pre-exam check (~2.5 s), killed and restarted after 4 s of looping.
+- **Server marking — defence in depth:** bubblewrap (all namespaces: no network, project and /etc
+  invisible, read-only system, empty /work) + rlimits (CPU, memory, file size, files) + wall-clock
+  kill of the process group + an **audit hook** inside Python that refuses fork/exec/system,
+  subprocess, sockets and ctypes. Why the hook: the machine can't cap processes per sandbox
+  (RLIMIT_NPROC counts the whole user), so a fork bomb must never start. Audit hooks can't be removed.
+- **Bug I made and caught:** a scripted edit replaced a function body with a placeholder; caught by
+  reading the file before running the tests.
+
 ### 6.10 ID card at the start — OCR and a second face model
 
 - **Flow:** the student holds the ID card next to their face; one frame is read on the server.
@@ -627,7 +640,8 @@ applied with `ALTER TABLE … ADD COLUMN` at start-up, translated for PostgreSQL
 | ID card | 3 OMZ models (~24 MB), ~90 ms per card; PRN ≤ 2 wrong digits; photo match ≥ 0.6 (0.3–0.6 needs the name) |
 | AI models in total | 9: 6 on the server (face, head pose, YOLOX, text detection, text recognition, face re-id), 3 in the browser (face-api.js) |
 | Identity flag | 2 mismatches in a row |
-| Tests | 583 |
+| Python sandbox | ~20 ms per run; 3 s CPU, 256 MB, no network; 4 at a time |
+| Tests | 602 |
 
 ---
 
@@ -745,7 +759,7 @@ day). My notes on it are in `~/Downloads/Mettl_Platform_Technical_Analysis.md`.
 | Continuous video recording | ✓ | ✗ by design (privacy) |
 | Face presence, multiple faces, looking away | ✓ | ✓ with personal baseline |
 | Phone detection | ✓ | ✓ (clear sighting at once, else 2-of-3 with 1 s re-check) |
-| Coding / SQL practicals | ✓ (many languages) | ✓ SQL with hidden test cases, Run in browser; Python next |
+| Coding / SQL practicals | ✓ (many languages) | ✓ SQL and Python with hidden test cases, Run in browser, sandboxed marking |
 | Audio ("Speech Sense") | ✓ records audio | ✓ **no audio leaves the machine** |
 | Identity: selfie + ID + human authoriser | ✓ | ✓ Face + liveness, ID card read on the server (PRN, name, photo), invigilator approves |
 | Liveness / anti-spoof | partial | **✓ random challenge + texture checks** |
@@ -903,10 +917,4 @@ client-side detection with server spot-checks to cut server load.
 
 
 
-Yes, probably 2–3 more, each small and able to run offline:
-
-A server-side face recognition model (e.g. OpenVINO face-reidentification): the most important one. It closes the security gap where the face match is worked out in the browser and could be faked.
-An anti-spoof model (optional): catches photos or screens held up to the camera better than today's checks.
-An ID-card reader (OCR) (later): checks the student's ID card at the start, as Mettl does.
-
-Python practicals need no model, only a safe sandbox to run student code. Each model is a download that needs your OK first.
+![alt text](image.png)

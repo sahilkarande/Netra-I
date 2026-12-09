@@ -395,9 +395,14 @@ individual exam page they flip just that one.
 **Reports:** a printable PDF per student with their answers and any proctoring notes, a
 batch report across a whole class, and CSV exports.
 
-### Practical exams (SQL)
+### Practical exams (SQL and Python)
 
-Hands-on exams have their own area, **Practical exams**, separate from the multiple-choice pages:
+Hands-on exams have their own area, **Practical exams**, separate from the multiple-choice pages.
+**Python** exams work the same way without a database: for each question the teacher gives a few
+inputs (one sample, the rest hidden) and the correct program; a student's program passes when it
+prints the same output. Students press **Run** to try it on the sample in their own browser; the
+marks come from running their program on the server in a sealed box (no network, no files, no other
+programs, a few seconds and a little memory). For SQL:
 
 1. **Create** with a short form: title, language (SQL now, Python next), timing, pass mark and
    one of three proctoring choices: Standard, Strict or Light (no camera).
@@ -579,7 +584,8 @@ timing has not yet been tried live; talking detection was tuned on simulated sou
 invigilator to check by eye; the photo comparison only advises. Not yet tried with real cards.
 
 **SQL runs on SQLite.** Standard SQL works (joins, grouping, subqueries, window functions), but
-functions that exist only in MySQL or Oracle do not. Python practicals are not built yet.
+functions that exist only in MySQL or Oracle do not. Python programs read input and print output;
+other libraries than Python's own are not available, and drawing or files are not checked.
 
 **Face sign-in trusts the browser for *who* it is.** It checks on the server that a live person
 is at the camera, but the face match itself is computed in the browser. A skilled attacker with a

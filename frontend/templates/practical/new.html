@@ -30,7 +30,7 @@
                      {% if not ok %}disabled{% elif form.get('language', 'sql') == key %}checked{% endif %}>
               <i class="bi bi-{{ 'database' if key == 'sql' else 'filetype-py' }}" aria-hidden="true"></i>
               <b>{{ label }}</b>
-              <small>{{ 'Queries on tables you set up' if ok else 'Coming next' }}</small>
+              <small>{% if not ok %}Coming next{% elif key == 'sql' %}Queries on tables you set up{% else %}Programs that read input and print output{% endif %}</small>
             </label>
             {% endfor %}
           </div>

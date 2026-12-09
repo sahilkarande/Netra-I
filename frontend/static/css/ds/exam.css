@@ -911,3 +911,19 @@ body.nx-exam { background: var(--bg-canvas); }
 .idcard-panel__take { border: 1px solid var(--accent); background: var(--accent); color: var(--text-on-accent); }
 .idcard-panel__take:disabled { opacity: 0.6; cursor: progress; }
 body.nx-face-scanning::after { z-index: 10040; }      /* above the pre-exam check, under the ID-card panel */
+
+/* Python questions */
+.py-io { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--space-3); }
+.py-io__box { display: grid; gap: 4px; min-width: 0; }
+.py-io__cap { font: 600 var(--text-xs)/1.3 var(--font-mono); color: var(--text-muted); }
+.py-pre {
+  margin: 0; max-height: 220px; overflow: auto; padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg-subtle);
+  font: 400 var(--text-xs)/1.5 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.py-pre--error { color: var(--danger); background: var(--danger-subtle); border-color: transparent; }
+.py-editor { min-height: 260px; tab-size: 4; }
+@media (min-width: 1280px) {
+  .py-answer { grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr); }
+  .py-answer .py-io { grid-template-columns: minmax(0, 1fr); align-content: start; }
+}

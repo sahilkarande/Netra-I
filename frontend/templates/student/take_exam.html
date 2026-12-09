@@ -470,6 +470,44 @@ MAIN EXAM UI (2-col: left nav + main)
               {% endif %}
               </div>
             </div>
+            {% elif q.kind == 'python' %}
+            {# Python: an editor and Run (Pyodide, in this browser, on the sample input only).
+               Hidden inputs and the correct program are never sent here. #}
+            {% set limit = q.TEXT_LIMIT['python'] %}
+            {% set pv = python_views.get(q.id, {}) %}
+            <div class="sql-answer py-answer" data-py="{{ loop.index0 }}" data-qid="{{ q.id }}">
+              <script type="application/json" id="pyView{{ loop.index0 }}">{{ pv|tojson }}</script>
+              <div class="py-io">
+                <div class="py-io__box">
+                  <div class="py-io__cap">Sample input</div>
+                  <pre class="py-pre">{{ pv.get('sample_input') or '(the program reads nothing)' }}</pre>
+                </div>
+                {% if pv.get('expected') is not none %}
+                <div class="py-io__box">
+                  <div class="py-io__cap">Expected output</div>
+                  <pre class="py-pre">{{ pv.get('expected') }}</pre>
+                </div>
+                {% endif %}
+              </div>
+              <div class="sql-work">
+                <label class="sql-label" for="wa{{ loop.index0 }}">Your program</label>
+                <textarea class="wa-input sql-editor py-editor" id="wa{{ loop.index0 }}" data-written="{{ loop.index0 }}" maxlength="{{ limit }}"
+                  rows="12" autocomplete="off" autocapitalize="off" spellcheck="false" wrap="off"
+                  placeholder="# Python 3">{{ existing_answers.get(q.id) if existing_answers.get(q.id) is not none else pv.get('starter', '') }}</textarea>
+                <div class="sql-bar">
+                  <button type="button" class="sql-run" data-py-run="{{ loop.index0 }}" disabled>
+                    <i class="bi bi-play-fill" aria-hidden="true"></i> <span>Run</span>
+                  </button>
+                  <span class="sql-hint" id="pyHint{{ loop.index0 }}">Loading Python…</span>
+                  <span class="nx-num sql-count" id="waCount{{ loop.index0 }}">0 / {{ limit }}</span>
+                </div>
+                <div class="sql-out" id="pyOut{{ loop.index0 }}" aria-live="polite"></div>
+                {% if pv.get('hidden') %}
+                <p class="sql-note"><i class="bi bi-eye-slash" aria-hidden="true"></i>
+                  {{ pv.hidden }} more hidden test case{{ 's' if pv.hidden != 1 }} with other inputs will be checked when you submit. Write the program for any input, not just this one.</p>
+                {% endif %}
+              </div>
+            </div>
             {% elif q.is_written %}
             {# Written answer: typed only (paste is blocked during the exam) #}
             {% set limit = q.TEXT_LIMIT[q.kind] %}
@@ -779,6 +817,9 @@ MAIN EXAM UI (2-col: left nav + main)
 {% if (proctor_settings or {}).get('voice_detection') %}<script src="{{ url_for('static', filename='js/pages/exam_voice.js') }}"></script>{% endif %}
 {% if proctor_settings.get('id_card_check') %}
 <script src="{{ url_for('static', filename='js/pages/exam_id_card.js') }}" defer></script>
+{% endif %}
+{% if python_views %}
+<script src="{{ url_for('static', filename='js/pages/exam_python.js') }}" data-pyodide="{{ url_for('static', filename='vendor/pyodide/') }}" data-runner="{{ url_for('static', filename='js/py_runner.js') }}" defer></script>
 {% endif %}
 {% if sql_views %}
 <script src="{{ url_for('static', filename='js/sql_table.js') }}"></script>

@@ -212,6 +212,8 @@ def take_exam(exam_id):
     # browser. Hidden test cases and the correct query stay on the server.
     from backend.services import sql_judge
     sql_views = {q.id: sql_judge.student_view(q.get_sql_spec()) for q in questions if q.kind == 'sql'}
+    from backend.services import py_judge
+    python_views = {q.id: py_judge.student_view(q.get_sql_spec()) for q in questions if q.kind == 'python'}
 
     # Calculate remaining time in minutes
     left = remaining_seconds(student_exam)
@@ -223,6 +225,7 @@ def take_exam(exam_id):
                            questions=questions,
                            existing_answers=existing_answers,
                            sql_views=sql_views,
+                           python_views=python_views,
                            marked_ids=student_exam.get_marked(),
                            last_message_id=(db.session.query(db.func.max(ActivityLog.id))
                                             .filter_by(student_exam_id=student_exam.id,

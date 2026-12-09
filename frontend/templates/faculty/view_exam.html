@@ -41,6 +41,7 @@
     {{ ui.button('Live console', href=url_for('faculty.live_console_page', exam_id=exam.id), variant=('primary' if status == 'live' else 'secondary'), icon='broadcast') }}
     {{ ui.button('Add questions', href=url_for('faculty.upload_questions', exam_id=exam.id), icon='plus-lg') }}
     {{ ui.button('Add SQL question', href=url_for('sql_questions.sql_question_page', exam_id=exam.id), icon='database-add') }}
+    {{ ui.button('Add Python question', href=url_for('python_questions.python_question_page', exam_id=exam.id), icon='filetype-py') }}
     {{ ui.button('Analytics', href=url_for('faculty.exam_analytics', exam_id=exam.id), variant='primary', icon='graph-up') }}
   </div>
 </header>
@@ -185,6 +186,14 @@
                 <span class="nx-badge nx-badge--accent nx-badge--plain"><i class="bi bi-database" aria-hidden="true"></i> SQL · {{ 'SELECT' if spec.get('mode') != 'modify' else 'changes data' }}</span>
                 {{ (spec.get('cases') or [])|length }} test case{{ 's' if (spec.get('cases') or [])|length != 1 }}
                 · <a href="{{ url_for('sql_questions.sql_question_page', exam_id=exam.id, question_id=q.id) }}">edit</a>
+              </p>
+              <pre class="nx-qlist__sql"><code>{{ spec.get('solution', '') }}</code></pre>
+              {% elif q.kind == 'python' %}
+              {% set spec = q.get_sql_spec() %}
+              <p class="nx-help">
+                <span class="nx-badge nx-badge--accent nx-badge--plain"><i class="bi bi-filetype-py" aria-hidden="true"></i> Python program</span>
+                {{ (spec.get('cases') or [])|length }} test case{{ 's' if (spec.get('cases') or [])|length != 1 }}
+                · <a href="{{ url_for('python_questions.python_question_page', exam_id=exam.id, question_id=q.id) }}">edit</a>
               </p>
               <pre class="nx-qlist__sql"><code>{{ spec.get('solution', '') }}</code></pre>
               {% elif q.is_written %}

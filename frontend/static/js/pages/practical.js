@@ -64,8 +64,9 @@
     e.target.setRangeText('  ', e.target.selectionStart, e.target.selectionEnd, 'end');
   });
 
-  /* ══ Database ══ */
+  /* ══ Database (SQL exams only) ══ */
   var cases = $('dbCases');
+  if (cases) {
   $('dbTables').value = data.tables || '';
   function caseItem(c, index) {
     var li = el('li', 'nx-sqlq__case');
@@ -152,6 +153,7 @@
   $('dbCheck').addEventListener('click', function () { dbRequest(false); });
   $('dbSave').addEventListener('click', function () { dbRequest(true); });
   if ((data.tables || '').trim() && root.getAttribute('data-tab') === 'database') dbRequest(false);
+  }
 
   /* ══ Publish ══ */
   function access() { var r = root.querySelector('input[name="sAccess"]:checked'); return r ? r.value : 'all'; }

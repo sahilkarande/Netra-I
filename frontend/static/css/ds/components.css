@@ -1410,3 +1410,4 @@ th[aria-sort="descending"] > .nx-sort:not(.nx-sort--mini)::after { content: " â†
 .nx-idcard-dialog__img { display: block; width: 100%; max-height: 60vh; object-fit: contain; border-radius: var(--radius-md); background: var(--bg-subtle); }
 .nx-idcard-dialog__state { margin: var(--space-3) 0 var(--space-1); font-size: var(--text-sm); }
 .nx-idcard-dialog__why { margin: 0; padding-left: 1.2em; font-size: var(--text-sm); color: var(--text-muted); }
+.nx-prx-tabs--two { grid-template-columns: repeat(2, 1fr); }

@@ -332,9 +332,11 @@ class Question(db.Model):
     # expected results (JSON, see sql_judge.normalise_spec / prepare)
     sql_spec = db.Column(db.Text)
 
-    TYPES = ('mcq', 'short', 'long', 'sql')
-    TEXT_LIMIT = {'short': 200, 'long': 5000, 'sql': 5000}
-    KIND_LABELS = {'mcq': 'Multiple choice', 'short': 'Short answer', 'long': 'Long answer', 'sql': 'SQL query'}
+    TYPES = ('mcq', 'short', 'long', 'sql', 'python')
+    TEXT_LIMIT = {'short': 200, 'long': 5000, 'sql': 5000, 'python': 10000}
+    KIND_LABELS = {'mcq': 'Multiple choice', 'short': 'Short answer', 'long': 'Long answer', 'sql': 'SQL query',
+                   'python': 'Python program'}
+    CODE_KINDS = ('sql', 'python')      # checked by running them (sql_judge, py_judge); spec in sql_spec
 
     @property
     def kind(self):
@@ -344,6 +346,10 @@ class Question(db.Model):
     def is_written(self):
         """Answered by typing (short, long, SQL), not by choosing an option."""
         return self.kind != 'mcq'
+
+    @property
+    def is_code(self):
+        return self.kind in self.CODE_KINDS
 
     @property
     def kind_label(self):

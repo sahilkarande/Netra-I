@@ -993,11 +993,11 @@ def mark_answers(exam_id):
             detail = None
             if question.kind == 'short' and question.get_accepted():
                 auto = answer_matches(text, question.get_accepted())
-            elif question.kind == 'sql':
+            elif question.is_code:
                 detail = a.get_auto_detail()
                 auto = None if 'error' in detail or not detail.get('total') else detail['passed'] == detail['total']
             pending = a.marked_at is None and (question.marked_by_hand or
-                                               (question.kind == 'sql' and 'error' in (detail or {})))
+                                               (question.is_code and 'error' in (detail or {})))
             rows.append({'answer': a, 'attempt': se, 'student': se.student, 'text': text, 'auto': auto,
                          'detail': detail, 'pending': pending})
     # Unmarked first, then by name
@@ -1016,7 +1016,7 @@ def _pending_by_question(questions, attempt_ids):
         return {}
     normal = [q for q in questions if (q.scoring or 'normal') == 'normal']
     hand = {q.id for q in normal if q.marked_by_hand}
-    sql = {q.id for q in normal if q.kind == 'sql'}      # waiting only if the checker could not mark them
+    sql = {q.id for q in normal if q.is_code}      # waiting only if the checker could not mark them
     if not hand and not sql:
         return {}
     out = {}

@@ -42,7 +42,7 @@ def _add_q(f, eid, solution="SELECT dept, AVG(salary) FROM emp GROUP BY dept", *
 def test_create_a_practical_exam(app, seed, as_user):
     f = as_user('faca')
     assert 'No practical exams yet' in f.get('/faculty/practical').get_data(as_text=True)
-    assert 'Coming next' in f.get('/faculty/practical/new').get_data(as_text=True)      # Python shown, not offered
+    assert 'Programs that read input and print output' in f.get('/faculty/practical/new').get_data(as_text=True)
     r = _new(f, preset='light')
     eid = _exam(app)
     assert r.headers['Location'].endswith(f'/faculty/practical/{eid}?tab=database')

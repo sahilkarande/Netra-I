@@ -29,22 +29,28 @@
      data-time-url="{{ url_for('faculty.faculty_extend_exam_time', exam_id=exam.id) }}"
      data-max-cases="{{ limits.cases }}">
 
-  <nav class="nx-prx-tabs nx-enter" role="tablist" aria-label="Workspace">
+  {# A Python exam has no shared database: each question has its own test inputs #}
+  {% set add_url = url_for('python_questions.python_question_page', exam_id=exam.id) if python else url_for('sql_questions.sql_question_page', exam_id=exam.id) %}
+  {% set can_add = python or spec.tables %}
+  <nav class="nx-prx-tabs nx-enter{% if python %} nx-prx-tabs--two{% endif %}" role="tablist" aria-label="Workspace">
+    {% if not python %}
     <button type="button" role="tab" data-tab="database" id="tab-database" aria-controls="pane-database">
       <span class="nx-sqlq__n">1</span><span>Database</span>
       {% if spec.tables %}<small>{{ spec.test_cases|length }} test case{{ 's' if spec.test_cases|length != 1 }}</small>{% else %}<small>not set up</small>{% endif %}
     </button>
+    {% endif %}
     <button type="button" role="tab" data-tab="questions" id="tab-questions" aria-controls="pane-questions">
-      <span class="nx-sqlq__n">2</span><span>Questions</span>
+      <span class="nx-sqlq__n">{{ 1 if python else 2 }}</span><span>Questions</span>
       <small>{{ cards|length }} · {{ '%g'|format(total_points) }} pts</small>
     </button>
     <button type="button" role="tab" data-tab="publish" id="tab-publish" aria-controls="pane-publish">
-      <span class="nx-sqlq__n">3</span><span>Students &amp; publish</span>
+      <span class="nx-sqlq__n">{{ 2 if python else 3 }}</span><span>Students &amp; publish</span>
       <small>{{ status_label }}</small>
     </button>
   </nav>
 
   {# ═══ 1 · Database ═══ #}
+  {% if not python %}
   <section class="nx-prx-pane" id="pane-database" role="tabpanel" aria-labelledby="tab-database" hidden>
     <div class="nx-prx-db">
       <div class="nx-stack">
@@ -95,15 +101,17 @@
     </div>
   </section>
 
+  {% endif %}
+
   {# ═══ 2 · Questions ═══ #}
   <section class="nx-prx-pane" id="pane-questions" role="tabpanel" aria-labelledby="tab-questions" hidden>
     <div class="nx-prx-qhead">
-      <p class="nx-help">{% if cards %}Students see them in this order. Each answer is run on every test case and compared with the correct answer's result.{% else %}No questions yet.{% endif %}</p>
-      {% if spec.tables %}
-      {{ ui.button('Add question', href=url_for('sql_questions.sql_question_page', exam_id=exam.id), variant='primary', icon='plus-lg') }}
+      <p class="nx-help">{% if cards %}Students see them in this order. Each answer is run on every test case and compared with the correct answer's {{ 'output' if python else 'result' }}.{% else %}No questions yet.{% endif %}</p>
+      {% if can_add %}
+      {{ ui.button('Add question', href=add_url, variant='primary', icon='plus-lg') }}
       {% endif %}
     </div>
-    {% if not spec.tables %}
+    {% if not can_add %}
     <div class="nx-sqlq__note" role="note">
       <i class="bi bi-database-exclamation" aria-hidden="true"></i>
       <span>Set up the database first: questions are written against its tables. <a href="?tab=database" data-goto="database">Go to Database</a></span>
@@ -118,9 +126,14 @@
         <div class="nx-prx-q__body">
           <div class="nx-prose nx-prx-q__text">{{ q.question_text|qtext }}</div>
           <div class="nx-prx-q__tags">
+            {% if c.kind == 'python' %}
+            {{ ui.badge('Python program', 'accent') }}
+            {{ ui.badge(c.cases ~ ' test case' ~ ('s' if c.cases != 1 else ''), 'neutral') }}
+            {% else %}
             {{ ui.badge('SELECT' if c.mode == 'select' else 'Changes data', 'accent') }}
             {{ ui.badge(c.cases ~ ' test case' ~ ('s' if c.cases != 1 else ''), 'neutral') }}
             {{ ui.badge("Exam's database" if c.shared else 'Own tables', 'neutral') }}
+            {% endif %}
             {% if not c.ready %}{{ ui.badge('Not checked', 'warning') }}{% endif %}
           </div>
           <details class="nx-prx-q__sol">
@@ -130,15 +143,15 @@
         </div>
         <div class="nx-prx-q__side">
           <span class="nx-num nx-prx-q__pts">{{ '%g'|format(q.points or 1) }} pt{{ 's' if (q.points or 1) != 1 }}</span>
-          {{ ui.button('Edit', href=url_for('sql_questions.sql_question_page', exam_id=exam.id, question_id=q.id), variant='secondary', icon='pencil') }}
+          {{ ui.button('Edit', href=url_for('python_questions.python_question_page' if c.kind == 'python' else 'sql_questions.sql_question_page', exam_id=exam.id, question_id=q.id), variant='secondary', icon='pencil') }}
         </div>
       </li>
       {% endfor %}
     </ol>
-    {% elif spec.tables %}
+    {% elif can_add %}
     <section class="nx-panel">
-      {% call ui.empty_state('No questions yet', 'Add the first one: the question, then the correct answer. The database is already set.', icon='journal-code') %}
-        {{ ui.button('Add question', href=url_for('sql_questions.sql_question_page', exam_id=exam.id), variant='primary', icon='plus-lg') }}
+      {% call ui.empty_state('No questions yet', 'Add the first one: the question, the test inputs and the correct program.' if python else 'Add the first one: the question, then the correct answer. The database is already set.', icon='journal-code') %}
+        {{ ui.button('Add question', href=add_url, variant='primary', icon='plus-lg') }}
       {% endcall %}
     </section>
     {% endif %}

@@ -150,6 +150,8 @@ def _mark_written(question, answer, points):
         return earned
     if question.kind == 'sql':
         return _mark_sql(question, answer, points)
+    if question.kind == 'python':
+        return _mark_python(question, answer, points)
     if question.marked_by_hand:
         answer.is_correct = False
         answer.points_earned = 0
@@ -185,6 +187,30 @@ def _mark_sql(question, answer, points):
     return earned
 
 
+def _mark_python(question, answer, points):
+    """Run the program on every test case in the sandbox (services/py_judge.py).
+    Same rules as SQL: part marks or all or nothing; waits if the sandbox could
+    not run; unchanged answers are not run again."""
+    from backend.services import py_judge
+    spec = question.get_sql_spec()
+    previous = answer.get_auto_detail()
+    if previous.get('key') == py_judge.answer_key(spec, answer.answer_text) and 'error' not in previous:
+        detail = previous
+    else:
+        detail = py_judge.grade(spec, answer.answer_text)
+        answer.auto_detail = json.dumps(detail)
+        if 'error' in detail:
+            log.warning('Python answer %s not marked: %s', answer.id, detail['error'])
+    if 'error' in detail:
+        answer.is_correct = False
+        answer.points_earned = 0
+        return 0
+    earned = round(points * float(detail.get('fraction') or 0), 2)
+    answer.is_correct = bool(detail.get('total')) and detail.get('passed') == detail.get('total')
+    answer.points_earned = earned
+    return earned
+
+
 def sql_unmarked(answer):
     """An SQL answer the checker could not mark (yet)."""
     return 'error' in answer.get_auto_detail()
@@ -198,14 +224,14 @@ def awaiting_marking(attempt_ids):
             .join(Question, StudentAnswer.question_id == Question.id)
             .filter(StudentAnswer.student_exam_id.in_(list(attempt_ids)),
                     StudentAnswer.marked_at.is_(None),
-                    Question.question_type.in_(('short', 'long', 'sql')),
+                    Question.question_type.in_(('short', 'long', 'sql', 'python')),
                     db.or_(Question.scoring.is_(None), Question.scoring == 'normal'))
             .all())
     out = {}
     for a, q in rows:
         if not (a.answer_text or '').strip():
             continue
-        if q.marked_by_hand or (q.kind == 'sql' and sql_unmarked(a)):
+        if q.marked_by_hand or (q.is_code and sql_unmarked(a)):
             out[a.student_exam_id] = out.get(a.student_exam_id, 0) + 1
     return out
 

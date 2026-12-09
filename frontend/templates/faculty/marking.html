@@ -19,7 +19,7 @@
         <a href="{{ url_for('faculty.mark_answers', exam_id=exam.id, question=q.id) }}"{% if q.id == question.id %} aria-current="page"{% endif %}>
           <span class="nx-review__num nx-num">Q{{ '%02d'|format(numbers[q.id]) }}</span>
           <span class="nx-mark-nav__text">{{ q.question_text|replace('\\n', ' ')|replace('`', '')|truncate(60) }}
-            <small>{{ q.kind_label }}{% if q.kind == 'sql' or (q.kind == 'short' and not q.marked_by_hand) %} · marked automatically{% endif %}</small>
+            <small>{{ q.kind_label }}{% if q.is_code or (q.kind == 'short' and not q.marked_by_hand) %} · marked automatically{% endif %}</small>
           </span>
           {% if waiting %}{{ ui.badge(waiting, 'warning') }}{% else %}<i class="bi bi-check2 nx-text-success" aria-label="All marked"></i>{% endif %}
         </a>
@@ -45,12 +45,12 @@
     </p>
     {% endif %}
 
-    {% if question.kind == 'sql' %}
+    {% if question.is_code %}
     {% set spec = question.get_sql_spec() %}
     <p class="nx-help">Each answer was run on {{ (spec.get('cases') or [])|length }} test case{{ 's' if (spec.get('cases') or [])|length != 1 }}
-      and compared with the correct query's result{{ ', part marks per test case' if spec.get('partial', True) else ', all or nothing' }}.
+      and compared with the correct {{ 'query\'s result' if question.kind == 'sql' else 'program\'s output' }}{{ ', part marks per test case' if spec.get('partial', True) else ', all or nothing' }}.
       Give a mark to overrule it, or clear the mark to go back to automatic.
-      <a href="{{ url_for('sql_questions.sql_question_page', exam_id=exam.id, question_id=question.id) }}">Open the question</a></p>
+      <a href="{{ url_for('sql_questions.sql_question_page' if question.kind == 'sql' else 'python_questions.python_question_page', exam_id=exam.id, question_id=question.id) }}">Open the question</a></p>
     <pre class="nx-qlist__sql"><code>{{ spec.get('solution', '') }}</code></pre>
     {% endif %}
 
@@ -70,7 +70,7 @@
             {% elif r.detail and r.detail.get('total') %}{{ ui.badge('Auto: ' ~ r.detail.passed ~ ' of ' ~ r.detail.total ~ ' test cases', 'success' if r.auto else 'neutral') }}
             {% elif r.auto is not none %}{{ ui.badge('Auto: ' ~ ('match' if r.auto else 'no match'), 'success' if r.auto else 'neutral') }}{% endif %}
           </div>
-          {% if question.kind == 'sql' %}
+          {% if question.is_code %}
           <pre class="nx-mark-item__answer nx-qlist__sql"><code>{{ r.text or '(answer removed)' }}</code></pre>
           {% if r.detail and r.detail.get('cases') %}
           <ul class="nx-sql-cases">
@@ -88,7 +88,7 @@
               <span>Points</span>
               <input type="number" class="nx-input nx-input--sm" name="mark-{{ a.id }}" min="0" max="{{ question.points or 1 }}" step="0.25"
                      value="{{ ('%g'|format(a.points_earned or 0)) if a.marked_at else '' }}"
-                     placeholder="{{ ('auto ' ~ ('%g'|format(a.points_earned or 0) if question.kind == 'sql' else ('%g'|format(question.points or 1) if r.auto else '0'))) if r.auto is not none else '—' }}"
+                     placeholder="{{ ('auto ' ~ ('%g'|format(a.points_earned or 0) if question.is_code else ('%g'|format(question.points or 1) if r.auto else '0'))) if r.auto is not none else '—' }}"
                      aria-label="Points for {{ name }}, out of {{ '%g'|format(question.points or 1) }}">
               <span class="nx-help">/ {{ '%g'|format(question.points or 1) }}</span>
             </label>

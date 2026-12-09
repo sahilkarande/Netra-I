@@ -708,6 +708,32 @@ correct query. Each answer's per-case result is kept in `student_answer.auto_det
 teacher gives on the marking page overrules it. If the checker is down at submit, the answer
 waits (counted as "to mark") and is marked on the next re-mark.
 
+### Python questions
+
+Type `python` (`Question.CODE_KINDS` with `sql`; spec in `question.sql_spec`). The teacher writes
+test **inputs** (stdin; the first is the sample, the rest hidden, up to 10), the correct program,
+optional starter code and options (ignore case, ignore extra spaces, part marks, show the sample's
+expected output). Saving runs the correct program on every input and stores the outputs. A student
+passes a case when the output matches; trailing spaces and blank lines at the end never matter.
+
+| | Where | How |
+|---|---|---|
+| Student's Run (sample only) | the browser: `js/py_runner.js`, a Web Worker with Pyodide 0.26.4 (CPython 3.12, `static/vendor/pyodide`, 14 MB) | loaded during the pre-exam check (~2.5 s); fresh namespace per run; `input()` reads the sample; stopped after 4 s |
+| Marks, teacher's Check | the server: `services/py_judge.py` | one sandbox per test case |
+
+**The sandbox:** `bwrap` (bubblewrap, already on Ubuntu 24.04) with every namespace unshared (no
+network at all, own PIDs), `/usr` read-only, the project, `/home` and `/etc` invisible, an empty
+`/work`; rlimits for CPU (3 s), memory (256 MB), file size (1 MB), open files; a wall-clock kill of
+the whole process group; output capped at 64 000 characters; and inside Python an audit hook that
+refuses `os.fork`/`system`/`exec`/`spawn`, `subprocess`, sockets and `ctypes` (the machine cannot cap
+processes per sandbox, so a fork bomb must not start). At most 4 sandboxes run at once
+(`NETRA_PY_PARALLEL`). A program that times out is not run on the other cases. Measured: ~20 ms per
+run; all attacks in `tests/test_python_questions.py` refused.
+
+Editor: `/faculty/exam/<id>/python-question[/<qid>]` (4 steps: question, test inputs, correct
+program, check & save), `POST /api/faculty/python/check`. Practical exams in Python have no Database
+tab. Marking, results and the marking page use the same per-test-case detail as SQL.
+
 ### Practical exams
 
 A separate area for hands-on exams (`backend/routes/practical.py`, sidebar "Practical exams"),
@@ -1194,6 +1220,9 @@ Sample files are in [docs/samples/](samples/).
 | POST | `/api/faculty/practical/<id>/settings` | timing, preset, who can sit, open/closed |
 | POST | `/faculty/exam/<id>/extend_time` | extra time for every running attempt (form or JSON); moves `end_time` too |
 | POST | `/api/notifications/clear` | Updates: Clear all, for this user only |
+| GET | `/faculty/exam/<id>/python-question[/<qid>]` | the 4-step Python question editor |
+| POST | `/api/faculty/exam/<id>/python-question[/<qid>]`, `.../delete` | save (runs the correct program in the sandbox) / delete before anyone answered |
+| POST | `/api/faculty/python/check` | run the correct program (and a trial answer) on every input |
 | POST | `/api/exam/<attempt>/id-card` | student: one ID-card picture (base64 JPEG ≤ 2 MB, 3 tries), read in a vision worker |
 | GET | `/faculty/attempt/<attempt>/id-card.jpg` | staff of the exam: the ID-card photo (`no-store`) |
 | POST | `/api/faculty/attempt/<attempt>/action` | also `id_approve` / `id_reject` |
@@ -1236,6 +1265,7 @@ Sample files are in [docs/samples/](samples/).
 | Locking a student out with wrong passwords | Lockouts per account **and** computer (5), per computer (30), per account everywhere (50) (VAPT-2) |
 | Formulas in exported sheets | `csv_cell()` prefixes `= + - @` cells with `'` (VAPT-3) |
 | Student SQL touching the server | Runs in worker processes: new in-memory database, 2 s limit, size limits, read-only authorizer, no ATTACH/PRAGMA/extensions, JSON replies |
+| Student Python touching the server | bubblewrap sandbox (no network, project invisible, read-only system), rlimits, audit hook against processes/sockets/ctypes, 4 at a time |
 | Hidden test cases leaking | The exam page gets `student_view()` only: sample rows, neutral column headers |
 | Someone else's ID card | Verified only with PRN **and** card photo matching the face; otherwise a person decides; photos staff-only, deleted with evidence |
 
@@ -1521,6 +1551,7 @@ against a live database; use the admin SQL console instead.
 | Extra time | for everyone: added to each running attempt, the closing time moves too | §8 *Timing* |
 | Face scan | instruction and camera at the top middle, under the webcam, while scanning | §6 |
 | ID card at the start | OCR of PRN and name, card photo vs face, invigilator approves or rejects | §8 *ID card at the start* |
+| Python questions | test inputs + correct program; Run in the browser (Pyodide); marks in a bubblewrap sandbox | §8 *Python questions* |
 | Scale | vision worker processes, pacing to capacity, 300 students on a busy laptop | §14 *Stage 2* |
 | Phone detection | 640×480 frames (a held phone scored 0.33 at 320×240, below every threshold; 0.55 now); one check every 3 s; a phone put away and shown again is flagged again; per-case cooldowns | §9 *The detectors*, *Rules per case* |
 | Identity | checked on every frame, flagged on 2 of 3 (6–9 s instead of 90 s); full face required at enrolment | §9 *Identity during the exam* |

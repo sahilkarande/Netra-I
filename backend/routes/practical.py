@@ -27,7 +27,7 @@ from backend.services.time_service import utc_to_local
 practical_bp = Blueprint('practical', __name__)
 
 LANGUAGES = {'sql': 'SQL', 'python': 'Python'}
-AVAILABLE = ('sql',)                    # Python comes in the next phase
+AVAILABLE = ('sql', 'python')
 TABS = ('database', 'questions', 'publish')
 
 # Proctoring choices for practicals: three plain presets instead of the long panel
@@ -73,7 +73,7 @@ def _status(exam, n_questions):
 
 def _questions(exam):
     from backend.services.exam_service import paper_order
-    return [q for q in paper_order(exam.questions) if q.kind == 'sql']
+    return [q for q in paper_order(exam.questions) if q.is_code]
 
 
 # ── List ────────────────────────────────────────────────────────────────────
@@ -85,7 +85,7 @@ def practical_list():
     exams = [e for e in _get_faculty_exams() if e.is_practical]
     rows = []
     for e in exams:
-        qs = [q for q in e.questions if q.kind == 'sql']
+        qs = [q for q in e.questions if q.is_code]
         attempts = StudentExam.query.filter_by(exam_id=e.id).filter(StudentExam.status != 'not_started').count()
         code, label, tone = _status(e, len(qs))
         rows.append({'exam': e, 'questions': len(qs), 'points': sum(q.points or 1 for q in qs),
@@ -127,6 +127,9 @@ def practical_new():
         db.session.flush()
         notifications.exam_created(exam, current_user)
         db.session.commit()
+        if language == 'python':
+            flash(f'"{exam.title}" created. Add its first question.', 'success')
+            return redirect(url_for('python_questions.python_question_page', exam_id=exam.id))
         flash(f'"{exam.title}" created. Set up its database next.', 'success')
         return redirect(url_for('practical.practical_workspace', exam_id=exam.id, tab='database'))
     return render_template('practical/new.html', form=form, presets=PRESETS,
@@ -143,8 +146,9 @@ def practical_workspace(exam_id):
     tab = request.args.get('tab')
     questions = _questions(exam)
     spec = exam.get_practical_spec()
-    if tab not in TABS:
-        tab = 'questions' if (spec.get('tables') or '').strip() else 'database'
+    python = spec.get('language') == 'python'
+    if tab not in TABS or (python and tab == 'database'):
+        tab = 'questions' if python or (spec.get('tables') or '').strip() else 'database'
     code, label, tone = _status(exam, len(questions))
 
     students = account_service.scoped_students_query(current_user).order_by(User.full_name).all()
@@ -158,7 +162,7 @@ def practical_workspace(exam_id):
     cards = []
     for q in questions:
         s = q.get_sql_spec()
-        cards.append({'q': q, 'mode': s.get('mode', 'select'), 'cases': len(s.get('cases') or []),
+        cards.append({'q': q, 'kind': q.kind, 'mode': s.get('mode', 'select'), 'cases': len(s.get('cases') or []),
                       'shared': s.get('shared', False), 'solution': s.get('solution', ''),
                       'ready': bool(s.get('expected'))})
     def local_input(value):
@@ -168,7 +172,7 @@ def practical_workspace(exam_id):
     return render_template(
         'practical/workspace.html', window={'start': local_input(exam.start_time), 'end': local_input(exam.end_time)}, exam=exam, tab=tab, spec=spec, cards=cards,
         status=code, status_label=label, status_tone=tone, language=LANGUAGES.get(spec['language'], 'SQL'),
-        presets=PRESETS, preset=_preset_of(exam), batches=sorted(batches.items()), chosen=chosen,
+        presets=PRESETS, preset=_preset_of(exam), python=python, batches=sorted(batches.items()), chosen=chosen,
         student_total=len(students), attempts=attempts,
         total_points=sum(q.points or 1 for q in questions),
         limits={'cases': sql_judge.MAX_CASES})
