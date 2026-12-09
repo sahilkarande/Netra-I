@@ -110,6 +110,7 @@
 .nx-updates__list { list-style: none; margin: 0; padding: 0; display: grid; }
 .nx-updates__item {
   display: grid; grid-template-columns: 8px minmax(0, 1fr); gap: var(--space-3); align-items: start;
+  overflow-wrap: anywhere;
   padding: var(--space-2); border-radius: var(--radius-md); color: var(--text); text-decoration: none;
   font-size: var(--text-sm); line-height: 1.35;
 }

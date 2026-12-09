@@ -10,7 +10,7 @@
   {{ ui.button('Analytics', href=url_for('faculty.exam_analytics', exam_id=exam.id), icon='graph-up') }}
 {% endcall %}
 
-<div id="live" data-feed="{{ url_for('faculty.live_console_data', exam_id=exam.id) }}"
+<div id="live" class="nx-stack" data-feed="{{ url_for('faculty.live_console_data', exam_id=exam.id) }}"
      data-action="{{ url_for('faculty.live_attempt_action', student_exam_id=0) }}"
      data-snapshot="{{ url_for('faculty.live_snapshot', student_exam_id=0) }}"
      data-broadcast="{{ url_for('faculty.live_broadcast', exam_id=exam.id) }}"

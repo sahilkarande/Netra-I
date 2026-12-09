@@ -17,6 +17,9 @@
   var count = document.getElementById('nxUpdatesCount');
   var empty = document.getElementById('nxUpdatesEmpty');
   var POLL_MS = 30000;
+  /* The sidebar is position: sticky, which keeps everything in it (even a
+     fixed panel) under the page's main column. The panel lives on <body>. */
+  document.body.appendChild(panel);
   var newest = null;          // newest id seen by this page; null until the first load
   var data = { items: [], unread: 0, newest: 0 };
   var timer = null;
@@ -126,7 +129,9 @@
   }
 
   btn.addEventListener('click', function (e) { e.stopPropagation(); open(panel.hidden); });
-  document.addEventListener('click', function (e) { if (!panel.hidden && !box.contains(e.target)) open(false); });
+  document.addEventListener('click', function (e) {
+    if (!panel.hidden && !box.contains(e.target) && !panel.contains(e.target)) open(false);
+  });
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !panel.hidden) { open(false); btn.focus(); } });
   document.addEventListener('visibilitychange', function () { if (!document.hidden) load(); else clearTimeout(timer); });
 
