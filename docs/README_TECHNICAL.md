@@ -302,9 +302,11 @@ The attempt — the hub every runtime table hangs off.
 
 | Model | Purpose |
 |---|---|
-| `question` | Cascades on exam delete. `correct_answer` is A–D, `points` default 1. `question_type` (`mcq` \| `short` \| `long`; written types store `''` in the option and key columns), `accepted_answers` (JSON list, short answers), `section`, `scoring` (`normal` \| `free` \| `dropped`, set by a question fix) |
-| `student_answer` | `selected_answer`, `is_correct`, `points_earned`. Unanswered questions are materialised at scoring time with `selected_answer = "0"`. Written answers: `answer_text`, `marked_by`, `marked_at` (set when a person gave the mark), `feedback` |
+| `question` | Cascades on exam delete. `correct_answer` is A–D, `points` default 1. `question_type` (`mcq` \| `short` \| `long` \| `sql`; written and SQL types store `''` in the option and key columns), `accepted_answers` (JSON list, short answers), `sql_spec` (JSON: tables, test cases, correct query, options, expected results, `shared`), `section`, `scoring` (`normal` \| `free` \| `dropped`, set by a question fix) |
+| `student_answer` | `selected_answer`, `is_correct`, `points_earned`. Unanswered questions are materialised at scoring time with `selected_answer = "0"`. Written answers: `answer_text`, `marked_by`, `marked_at` (set when a person gave the mark), `feedback`. SQL answers: `auto_detail` (JSON per test case: passed, message, a key so unchanged answers are not re-run) |
 | `question_report` | A student's report that a question is wrong: `reason` (`no_correct`, `many_correct`, `unclear`, `typo`, `other`), `note`, `status` (`open` \| `resolved` \| `dismissed`), `resolved_by/at`. Unique per (attempt, question) |
+| `exam` (late columns) | `kind` (`mcq` \| `practical`), `practical_spec` (JSON: language, the exam's shared tables and test cases) |
+| `users` (late columns) | `notifications_seen_id`, `notifications_cleared_id` (Updates: read up to / cleared up to), `proctor_defaults` |
 | `login_throttle` | Persistent lockout counters keyed by identifier or IP (`key`, `count`, `window_start`); survive restarts |
 | `activity_log` | Client-reported events (tab switches, recording attempts) and a mirror of every proctoring violation |
 | `exam_calibration` | Three floats — baseline yaw, pitch, roll |
@@ -1153,6 +1155,22 @@ Sample files are in [docs/samples/](samples/).
 
 ---
 
+### SQL questions and practical exams — [sql_questions.py](../backend/routes/sql_questions.py), [practical.py](../backend/routes/practical.py)
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/faculty/exam/<id>/sql-question[/<qid>]` | the 4-step SQL question editor |
+| POST | `/api/faculty/exam/<id>/sql-question[/<qid>]` | save: runs the correct query on every test case, stores expected results, re-marks if changed |
+| POST | `/api/faculty/exam/<id>/sql-question/<qid>/delete` | only before anyone answered |
+| POST | `/api/faculty/sql/check` | run the correct query (and a trial answer) on every case |
+| GET | `/faculty/practical`, `/faculty/practical/new`, `/faculty/practical/<id>?tab=` | list, create, workspace |
+| POST | `/api/faculty/practical/<id>/database` | check (and with `save`, store) the shared database; all-or-nothing for shared questions |
+| POST | `/api/faculty/practical/<id>/settings` | timing, preset, who can sit, open/closed |
+| POST | `/faculty/exam/<id>/extend_time` | extra time for every running attempt (form or JSON); moves `end_time` too |
+| POST | `/api/notifications/clear` | Updates: Clear all, for this user only |
+
+---
+
 ## 12. Security model
 
 | Threat | Control |
@@ -1185,6 +1203,16 @@ Sample files are in [docs/samples/](samples/).
 | Stored XSS via names/notes | Jinja autoescaping; JSON-in-attribute via `tojson`; review modal and SQL console escape / use `textContent` |
 | Impersonation at exam start | Liveness + registered-face gate; in-exam swap checks |
 | Leaking unpublished scores | Results, PDFs, leaderboard and a student's own profile all gated on publication |
+| Evidence via `/static/./violations` or `js/../violations` | Guard checks the normalised file the static route serves; `/static/violations` closed to everyone (VAPT-1) |
+| Locking a student out with wrong passwords | Lockouts per account **and** computer (5), per computer (30), per account everywhere (50) (VAPT-2) |
+| Formulas in exported sheets | `csv_cell()` prefixes `= + - @` cells with `'` (VAPT-3) |
+| Student SQL touching the server | Runs in worker processes: new in-memory database, 2 s limit, size limits, read-only authorizer, no ATTACH/PRAGMA/extensions, JSON replies |
+| Hidden test cases leaking | The exam page gets `student_view()` only: sample rows, neutral column headers |
+
+The full check (VAPT, 3 Dec 2026: 91 routes × 6 roles, stored XSS on 30 pages, traversal,
+socket, uploads, headers, secrets) is in [audit/VAPT_2026-12-03.md](audit/VAPT_2026-12-03.md);
+open items there: change the default admin password, close other services on the exam server,
+`chmod 600` the TLS key, a server-side face model for identity (descriptors come from the browser).
 
 ---
 
@@ -1467,5 +1495,7 @@ against a live database; use the admin SQL console instead.
 | Identity | checked on every frame, flagged on 2 of 3 (6–9 s instead of 90 s); full face required at enrolment | §9 *Identity during the exam* |
 | Live console | pushed over Socket.IO; snapshots every 3 s made in the worker; full timeline per student | §9 *Live console* |
 | Exam rules | watch and auto-submit per case, allow screens/devices, limits 1–100 and 1–20 with on/off, saved defaults | §9 *Rules per case* |
-| Updates | sidebar *Updates* for every role: exam created, submitted (auto-submits in red), time ran out, results out, exam ended, attempt invalidated; a short popup when one arrives (`services/notifications.py`, `js/ds/updates.js`, `GET /api/notifications`, `POST /api/notifications/seen`) | `notification` table, `users.notifications_seen_id` |
-
+| Updates | sidebar *Updates* for every role: exam created, submitted (auto-submits in red), time ran out, results out, exam ended, attempt invalidated; a short popup when one arrives; **Clear all** per user (`services/notifications.py`, `js/ds/updates.js`, `GET /api/notifications`, `POST /api/notifications/seen`, `POST /api/notifications/clear`) | `notification` table, `users.notifications_seen_id` |
+| Security check (VAPT) | evidence path bypass closed, lockout per account and computer, safe CSV cells, CSP and redirect hardening | §12, `audit/VAPT_2026-12-03.md` |
+| Stuck students | camera Try again with a reason per failure, connection-lost banner, Move to another computer in the live console | §9 |
+| UI fixes | Updates panel lives on `<body>` (sticky sidebar clipped it), integrity bands padded, live console spacing | — |

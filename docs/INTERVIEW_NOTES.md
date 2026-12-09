@@ -5,7 +5,7 @@ recruiter, a teacher or a friend. It covers what it does, how it works, the theo
 model, why each decision was made, the numbers worth remembering, the problems I solved, and the
 questions people usually ask.
 
-Facts and numbers here were checked against the code and measured runs (November 2026). For
+Facts and numbers here were checked against the code and measured runs (November–December 2026). For
 deeper detail see [README_TECHNICAL.md](README_TECHNICAL.md); for the plain-language version see
 [README_OVERVIEW.md](README_OVERVIEW.md).
 
@@ -99,6 +99,7 @@ references an outside host.
 | Student import with random temporary passwords, one-time credentials sheet | A shared default password lets anyone sign in as a classmate |
 | Access key read out in the hall | Nobody starts early or from home; the paper is not even sent before the key |
 | Per-exam proctoring switches and three strictness levels | A home exam and a supervised hall need different tolerance |
+| Practical exams (SQL): database once, questions with hidden test cases, own workspace | Practical skills are tested by running code, not by choosing options |
 
 ### During the exam (student)
 
@@ -113,6 +114,10 @@ references an outside host.
 | Calculator (own parser, no `eval`) | Maths and physics papers; safe by construction |
 | Report a question | Broken questions get fixed fairly for everyone |
 | One exam, one computer | Stops a friend answering on a second machine; a crashed laptop can still hand over |
+| Three-column page: questions, question, camera + lasting warnings list | Students could not see their warnings or their face in the small floating camera |
+| Face scan instructions at the top middle, under the webcam | Reading instructions in a corner turned the face away from the camera |
+| Camera *Try again* with a reason, connection-lost banner | Most rehearsal problems were cameras and Wi-Fi, not cheating |
+| SQL editor with Run in the browser | Students try their query on the sample rows before submitting |
 
 ### During the exam (invigilator)
 
@@ -122,6 +127,7 @@ references an outside host.
 | Message one student or everyone | "10 minutes left", "please face the camera" |
 | Pause one student or everyone (the clock really stops) | Fire alarm, power cut, identity check |
 | Extra time for one student, end one attempt | Accommodations and genuine incidents |
+| Extra time for everyone (moves the closing time too); Move a student to another computer | A late start for the hall; a laptop that dies mid-exam |
 
 ### After the exam
 
@@ -256,19 +262,26 @@ than fashion. No bundler, no CDN, no cloud account.
     score = objectness × class probability. Boxes are mapped back to the original frame by
     dividing by the letterbox scale.
   - **NMS** (non-maximum suppression, IoU 0.45) removes duplicate boxes for the same object.
-  - **Watched classes:** only *cell phone* (67) and *book* (73). Keyboards, mice and laptops were
-    on the original list and would have flagged every computer-based exam.
-  - **2-of-3 rule:** an object must appear in at least two of the last three checks before it is
-    flagged. Single-frame misreads never count.
-  - **Thresholds** by sensitivity: 0.45 / 0.38 / 0.30 (lowered after a rehearsal where a real
-    phone held up to the webcam scored 0.47).
+  - **Watched classes:** *cell phone* (67), *book* (73) and *laptop* (63, a second device).
+    Keyboards, mice and monitors are never watched: in a lab they are on every desk. A laptop
+    needs 0.6 and always 2 of 3, because the back of a cubicle panel scored 0.45 as one.
+  - **Confirmation:** a clear phone or book (score ≥ 0.5) is flagged on its **first** sighting;
+    a weaker one needs 2 of the last 3 checks, and the server then asks the browser for the next
+    frame after **1 s instead of 3 s**, so it is confirmed or cleared quickly.
+  - **Zoomed second look:** if the whole frame shows nothing, the middle of the frame (hands, a
+    held phone) is run again at a larger scale (~7 ms).
+  - **Thresholds** by sensitivity: 0.35 / 0.30 / 0.25. In the December rehearsal real phones held
+    up scored 0.40–0.65, the old default bar was 0.45, and detection was off by default; it is now
+    on by default.
   - **Runs before face detection** on every frame: a phone held up usually hides the face, and
     the most serious problem in a frame is reported (phone before "no face").
   - **Background learning at calibration:** anything phone-like already in view (low bar 0.15)
     is background, e.g. a PC tower with RGB fans that scored 0.31–0.56; **one flag per place**
     after that, so furniture can never pile up flags.
   - **Loaded once** for all students (it used to be loaded per student).
-- **Validation:** on 211 real exam-hall frames from 42 students, raw single-frame hits occurred,
+- **Validation (Dec):** on the rehearsal's 86 evidence frames, every visible phone was found and
+  nothing else was flagged at any sensitivity.
+- **Validation (Nov):** on 211 real exam-hall frames from 42 students, raw single-frame hits occurred,
   but **no flag** at low or medium sensitivity once the 2-of-3 rule applied; a calculator, a
   gamepad and headphones were never called a phone. ~6 ms per frame.
 - **Supply chain:** `scripts/download_models.py` fetches it from the official release and checks
@@ -365,6 +378,41 @@ features meet the goal with nothing to download.
   ten numbers.
 
 ---
+
+### 6.8 Multiple faces in a lecture hall — a rule from data
+
+- **Problem:** in a lecture hall, 90–95% of frames with the camera on showed "multiple faces":
+  classmates in the rows behind. 71 of the rehearsal's 86 flags were this.
+- **Measurement:** across those frames the second face was **9–42%** as wide as the student's own;
+  the one real case (someone beside the student) was **92%**.
+- **Rule:** a second face counts only if it is at least **half** as wide (0.55 / 0.5 / 0.45 by
+  sensitivity). Result: 70 of 71 false alarms gone, the real one still flagged. Someone far back
+  passing notes is left to the invigilator and the live console.
+
+### 6.9 SQL practicals — checking a query by its result
+
+- **Idea:** never compare SQL text. Run the student's query and the teacher's correct query on the
+  same tables and compare the **result**: any correct query passes (joins vs subqueries, CTEs,
+  aliases). Values compare the way SQL people expect: `2 == 2.0`, floats to 6 decimals,
+  `NULL == NULL`; row order only when the teacher says so (ORDER BY questions).
+- **Hidden test cases:** a sample set of rows the student sees, plus hidden sets with different
+  ids, NULLs, ties and empty groups. A query hard-coded to the sample (`WHERE dept_id = 20`,
+  `SELECT 'HR', 40000`) fails them. Part marks per test case if the teacher wants.
+- **Two kinds:** SELECT questions (result table compared) and change-the-data questions
+  (INSERT/UPDATE/DELETE; the tables are compared afterwards).
+- **Where it runs:** the student's **Run** button runs in the browser (sql.js, SQLite compiled
+  to WebAssembly, 700 KB, in a Web Worker stopped after 3 s): no server load, instant. **Marks**
+  are decided on the server at submit, because a browser can be tampered with and hidden cases
+  must never leave the server.
+- **Sandbox on the server:** worker processes with capped memory; every run is a new in-memory
+  database; 2 s per query (SQLite progress handler); size limits; an **authorizer** that allows
+  only reading (or only row changes), never ATTACH, PRAGMA, extensions or schema changes; JSON
+  (not pickle) between worker and server. A query that times out is not re-run on the other cases.
+- **Leak I caught in a test:** the expected table's header was `AVG(salary)`, which gives the
+  answer away; headers are now neutral unless column names are part of the task.
+- **Practical exams** have their own area: create, set the database once, add questions (each
+  checked by running it), publish to batches. Changing the database re-checks every question's
+  correct answer first and saves nothing if one breaks.
 
 ## 7. The integrity score
 
@@ -555,9 +603,13 @@ applied with `ALTER TABLE … ADD COLUMN` at start-up, translated for PostgreSQL
 | Evidence / deleted-exam retention | 30 days each |
 | Integrity bands | High ≥ 80, Medium ≥ 50 |
 | Voice decision | 3 of 5 two-second windows; 60 s cooldown |
-| Phone decision | 2 of 3 checks; thresholds 0.45 / 0.38 / 0.30 |
+| Phone decision | clear (≥ 0.5) at once, else 2 of 3 with a 1 s re-check; thresholds 0.35 / 0.30 / 0.25 |
+| Second face counts if | ≥ half the student's face width (background faces measured 9–42%) |
+| SQL checker | 2 s per query, new in-memory DB per run, browser Run via sql.js (700 KB) |
+| Capacity measured with 640×480 frames | 160 students, 0 errors, frames judged in 0.65 s typical (checks stretched to ~6 s) |
+| Security check | 91 routes × 6 roles; 1 critical (evidence path) fixed; 25 regression tests |
 | Identity flag | 2 mismatches in a row |
-| Tests | 436 |
+| Tests | 570 |
 
 ---
 
@@ -634,6 +686,34 @@ skipped questions; the result page treated it as an answer. *R:* Shows "Not answ
 them; found and fixed a bug in my own test signal (a pitch formula that drifted over time) before
 trusting the thresholds. *R:* Speech 0.6 voiced vs 0 for every noise; thresholds set with margin.
 
+**9. Evidence photos leaked through a path trick (security check).**
+*S:* Evidence photos were "protected" by checking the URL starts with `/static/violations`.
+*A:* During a self-run VAPT I tried `/static/./violations/...` and `/static/js/../violations/...`:
+both served the photo to anyone, signed in or not. The check looked at the raw path, the static
+route at the normalised one. *R:* Check the file the static route will actually serve; close the
+folder to everyone (staff use a scoped route); a regression test tries six spellings for every role.
+
+**10. A stranger could lock a student out of their exam.**
+*S:* Five wrong passwords for a PRN locked the account for 10 minutes, from any computer.
+*A:* Count failures per account **and** computer, per computer, and per account overall.
+*R:* The guessing machine is locked; the real student still signs in.
+
+**11. 95% of "multiple faces" alarms were the lecture hall.** See §6.8: measured face sizes on
+real frames, found a clean gap (≤ 42% vs 92%), made the rule from the data. 70 of 71 gone.
+
+**12. Phones "too slow and weak".** Measured real frames from the rehearsal: phones scored
+0.40–0.65, the bar was 0.45, detection was off by default, and every phone waited for a second
+sighting 3 s later. Fixed all four (see §6.3).
+
+**13. A panel hidden by CSS stacking.** The Updates panel was `position: fixed` but still
+appeared under the main column: its parent sidebar is `position: sticky`, which creates a
+stacking context. Moved the panel to `<body>` when it opens.
+
+**14. A browser API that frees things early.** In sql.js, a statement from `iterateStatements()`
+is no longer usable once the loop ends, so a valid SELECT was rejected. Found it by running the
+worker directly in the browser; now the loop only counts statements and the one statement is
+prepared again.
+
 ---
 
 ## 14. Netra-I compared with Mercer | Mettl
@@ -646,7 +726,8 @@ day). My notes on it are in `~/Downloads/Mettl_Platform_Technical_Analysis.md`.
 | Runs offline on campus, no per-candidate fee | ✗ cloud | **✓** |
 | Continuous video recording | ✓ | ✗ by design (privacy) |
 | Face presence, multiple faces, looking away | ✓ | ✓ with personal baseline |
-| Phone detection | ✓ | ✓ (2-of-3 confirmation) |
+| Phone detection | ✓ | ✓ (clear sighting at once, else 2-of-3 with 1 s re-check) |
+| Coding / SQL practicals | ✓ (many languages) | ✓ SQL with hidden test cases, Run in browser; Python next |
 | Audio ("Speech Sense") | ✓ records audio | ✓ **no audio leaves the machine** |
 | Identity: selfie + ID + human authoriser | ✓ | Face + liveness challenge (no ID document yet) |
 | Liveness / anti-spoof | partial | **✓ random challenge + texture checks** |
@@ -672,8 +753,11 @@ multi-tenant scale and integrations.
 - Browser-based: it **detects** tab switches, it cannot **prevent** them (needs a kiosk app).
 - A second physical device out of camera view is beyond any webcam tool.
 - No webcam-only liveness is unbeatable; depth/IR would be needed against high-quality replays.
-- Phone detection not yet seen catching a real phone in a live rehearsal; voice tuned on synthetic
-  sound.
+- Phone detection tuned on real rehearsal frames, but the faster timing is not yet tried live;
+  voice tuned on synthetic sound.
+- Face identity: liveness is judged on the server, but the face descriptor comes from the browser,
+  so a skilled attacker could fake who it is; a server-side face model is the fix.
+- SQL practicals run on SQLite (MySQL-only functions do not work); Python practicals not built.
 - Load tests used Engine.IO polling; browsers use WebSocket, which is lighter.
 - PostgreSQL path untested; single web process (Redis message queue not wired).
 

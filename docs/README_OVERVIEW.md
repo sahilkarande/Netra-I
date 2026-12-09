@@ -15,6 +15,13 @@ page, a calculator, a "report this question" button, phone and book detection, t
 that never records sound, protection against opening one exam on two computers, and enough
 capacity for about 300 students on one ordinary machine. Each is explained below.
 
+**New in December 2026:** **practical exams** with SQL questions, kept apart from multiple-choice
+exams (Python is next); a full security check of the whole system; an exam page in three
+columns with the camera and a lasting list of warnings on the right; face sign-in that shows its
+instructions just under the webcam; phones caught faster and more often; classmates in a lecture
+hall no longer counted as "another person"; extra time that really extends a running exam; help
+for students whose camera or network fails; and a *Clear all* button for updates.
+
 This document explains the project without any technical jargon. If you want database tables,
 API routes and architecture, read **[README_TECHNICAL.md](README_TECHNICAL.md)** instead. For
 installation, see the main **[README](../README.md)**.
@@ -273,16 +280,20 @@ graph LR
 **Nobody in front of the camera.** If the seat is empty for longer than the allowed gap, that is
 flagged. Brief absences — reaching for a glass of water — are tolerated by the timeout.
 
-**More than one face.** A second person appearing behind or beside the student is flagged
-immediately. This is the single most useful signal in practice.
+**Another person close by.** A second face counts only if it is close to the camera: at least
+about half as wide as the student's own face, so someone sitting beside or leaning over them. In
+a lecture hall the rows behind are always full of faces; in a rehearsal 70 of 71 "second face"
+alarms were exactly that, and now none of them count.
 
 **Head turned away for too long.** Measured against the student's own calibrated baseline, and
 only counted if it *persists*. A quick glance down at the keyboard is normal and ignored; staring
 off to the left for several seconds is not.
 
-**A phone or a book in view.** Optional, per exam. It has to be seen in two of three checks in a
-row, so one misread frame never counts, and keyboards, mice and laptops are never treated as a
-problem. It needs one small model file that the installer downloads once.
+**A phone, a book, or a laptop or tablet in view.** On by default. A phone held up clearly is
+flagged the first time it is seen; something less clear gets a second look one second later and
+counts if it is seen again. Keyboards, mice and monitors are never a problem: in a lab they are
+on every desk. Laptops need a stricter check, because the back of a cubicle panel once looked
+like one. It needs one small model file that the installer downloads once.
 
 **Talking.** Optional, per exam. The microphone is never recorded: the student's own browser
 measures whether the sound looks like speech (in the voice range, rising and falling like
@@ -376,6 +387,25 @@ individual exam page they flip just that one.
 **Reports:** a printable PDF per student with their answers and any proctoring notes, a
 batch report across a whole class, and CSV exports.
 
+### Practical exams (SQL)
+
+Hands-on exams have their own area, **Practical exams**, separate from the multiple-choice pages:
+
+1. **Create** with a short form: title, language (SQL now, Python next), timing, pass mark and
+   one of three proctoring choices: Standard, Strict or Light (no camera).
+2. **Database:** write the tables once for the whole exam, with a *sample* set of rows students
+   see and *hidden* sets that catch answers which only work on the sample.
+3. **Questions:** for each, the question and the correct query. Any query that gives the same
+   result passes, however it is written. A teacher can paste a wrong answer to see exactly how it
+   would be marked. Questions can also come from a JSON file (a sample paper of 12 questions is in
+   `docs/samples/sql_practical_set_1.json`).
+4. **Students & publish:** all students or chosen batches, the access key, open or closed, and
+   extra time for everyone.
+
+Students press **Run** to try their query on the sample rows, in their own browser, and see their
+result beside the expected one. Marks are worked out on the server after they submit, on every
+set of rows, with part marks per set if the teacher wants.
+
 ---
 
 ## 6. What the student sees
@@ -383,9 +413,10 @@ batch report across a whole class, and CSV exports.
 **Dashboard** — their name, PRN, which exams are available, which are done, and their overall
 performance so far.
 
-**The exam screen** — one question at a time, a visible countdown, a grid showing which questions
-are answered and which are skipped, and a small camera preview so they can see they are properly
-in frame. Answers save automatically in the background; there is no "save" button to forget.
+**The exam screen** — on a wide screen, three columns: the question grid and progress on the
+left, one question at a time in the middle, and on the right the camera, the proctoring status
+and a **list of warnings that stays** (pop-up warnings fade after a few seconds, the list does
+not). Answers save automatically in the background; there is no "save" button to forget.
 
 Also on the exam screen:
 
@@ -396,7 +427,16 @@ Also on the exam screen:
 - **text boxes** for written questions, with a character count;
 - a **Report** button on every question;
 - the **calculator**, when the exam allows it;
-- a **pause screen** and **messages** from the invigilator when they use the live console.
+- a **pause screen** and **messages** from the invigilator when they use the live console;
+- for **SQL questions**: the sample tables, an editor and a **Run** button;
+- if the **connection drops**, a banner says to keep answering (answers are kept on the computer
+  and sent when it returns); if the **camera fails**, a plain reason and a *Try camera again*
+  button; if the computer breaks, the invigilator can let them **move to another computer**
+  straight away, with answers and time kept.
+
+**Face sign-in** shows the camera and the current step ("Turn your head slowly to the left") at
+the top middle of the screen, just under the webcam, so the student never looks away from it to
+read the instructions.
 
 **During the exam the site navigation disappears** — no logout button, no back link. The exam
 screen is the only screen.
@@ -519,9 +559,21 @@ checked, so turn it on only for exams that need it.
 **Camera quality matters.** A dim room or a cheap webcam produces more false flags. The three
 strictness levels exist largely to compensate for this.
 
-**Some checks are new and should be tried in a rehearsal first.** Phone detection has been
-tested on real exam-hall photos (no false alarms at low or medium strictness) but not yet with a
-real phone held up to a webcam, and talking detection was tuned on simulated sound.
+**Some checks are new and should be tried in a rehearsal first.** Phone detection was tuned on
+photos from a real rehearsal (every visible phone found, no false alarms), but the new faster
+timing has not yet been tried live; talking detection was tuned on simulated sound.
+
+**SQL runs on SQLite.** Standard SQL works (joins, grouping, subqueries, window functions), but
+functions that exist only in MySQL or Oracle do not. Python practicals are not built yet.
+
+**Face sign-in trusts the browser for *who* it is.** It checks on the server that a live person
+is at the camera, but the face match itself is computed in the browser. A skilled attacker with a
+victim's photo could fake that part; password sign-in is the strong path until a server-side
+face model is added.
+
+**Security check.** A full check of every page found and fixed one serious hole (evidence photos
+reachable by a crafted address). The report is in `docs/audit/VAPT_2026-12-03.md`, with a few
+things only the administrator can do, such as changing the default admin password.
 
 **No internet needed.** Everything the exam pages use, including the face-recognition files, is
 served by the exam server itself, so an exam hall network can be completely cut off from the
