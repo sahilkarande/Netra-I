@@ -879,3 +879,35 @@ body.nx-exam { background: var(--bg-canvas); }
 
 /* Wide screens: toasts sit left of the camera column (after the base #toast-wrap rule) */
 @media (min-width: 1200px) { #toast-wrap { right: calc(var(--exam-cam-w) + var(--space-4)); } }
+
+/* ── ID card at the start (js/pages/exam_id_card.js) ── */
+.sc-idcard-btn {
+  margin-top: 6px; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 var(--space-3);
+  border: 1px solid var(--accent); border-radius: var(--radius-md); background: var(--accent-subtle); color: var(--accent);
+  font: 600 var(--text-xs)/1 var(--font-body); cursor: pointer;
+}
+.sc-idcard-btn[hidden] { display: none; }
+.sc-idcard-ok { color: var(--success); }
+.sc-idcard-warn { color: var(--warning); }
+.idcard-panel {
+  position: fixed; z-index: 10050; top: var(--space-3); left: 0; right: 0; margin-inline: auto;
+  width: min(600px, calc(100vw - 2 * var(--space-4)));
+  display: grid; gap: var(--space-3); padding: var(--space-5);
+  background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-overlay); color: var(--text);
+}
+.idcard-panel[hidden] { display: none; }
+.idcard-panel__head { display: grid; justify-items: center; gap: 2px; text-align: center; }
+.idcard-panel__head small { font: 600 var(--text-xs)/1.2 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.idcard-panel__title { font-size: var(--text-xl); line-height: 1.3; }
+.idcard-panel__stage { position: relative; aspect-ratio: 4 / 3; max-height: 52vh; justify-self: center; width: 100%; border-radius: var(--radius-md); overflow: hidden; background: var(--bg-subtle); }
+.idcard-panel__stage video { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+.idcard-panel__frame { position: absolute; right: 8%; bottom: 10%; width: 42%; aspect-ratio: 1.58; border: 2px dashed var(--accent); border-radius: var(--radius-md); }
+.idcard-panel__count { position: absolute; inset: 0; display: grid; place-items: center; font: 700 72px/1 var(--font-body); color: var(--text-on-accent); text-shadow: 0 2px 12px var(--shadow-color, black); pointer-events: none; }
+.idcard-panel__tips { margin: 0; padding-left: 1.2em; font-size: var(--text-sm); color: var(--text-muted); display: grid; gap: 2px; }
+.idcard-panel__row { display: flex; justify-content: center; gap: var(--space-3); }
+.idcard-panel__row button { height: 36px; padding: 0 var(--space-5); border-radius: var(--radius-md); font: 600 var(--text-sm)/1 var(--font-body); cursor: pointer; }
+.idcard-panel__cancel { border: 1px solid var(--border-strong); background: var(--bg-surface); color: var(--text); }
+.idcard-panel__take { border: 1px solid var(--accent); background: var(--accent); color: var(--text-on-accent); }
+.idcard-panel__take:disabled { opacity: 0.6; cursor: progress; }
+body.nx-face-scanning::after { z-index: 10040; }      /* above the pre-exam check, under the ID-card panel */

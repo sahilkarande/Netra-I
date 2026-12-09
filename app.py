@@ -59,6 +59,11 @@ LATE_COLUMNS = {
         'paused_at': 'DATETIME',
         'paused_seconds': 'INTEGER DEFAULT 0',
         'pause_reason': 'VARCHAR(200)',
+        'id_card_status': 'VARCHAR(20)',
+        'id_card_detail': 'TEXT',
+        'id_card_path': 'VARCHAR(300)',
+        'id_card_at': 'DATETIME',
+        'id_card_tries': 'INTEGER DEFAULT 0',
     },
     'question': {
         'scoring': "VARCHAR(10) DEFAULT 'normal'",

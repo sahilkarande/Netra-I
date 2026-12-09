@@ -20,7 +20,9 @@ exams (Python is next); a full security check of the whole system; an exam page 
 columns with the camera and a lasting list of warnings on the right; face sign-in that shows its
 instructions just under the webcam; phones caught faster and more often; classmates in a lecture
 hall no longer counted as "another person"; extra time that really extends a running exam; help
-for students whose camera or network fails; and a *Clear all* button for updates.
+for students whose camera or network fails; a *Clear all* button for updates; and an optional **ID-card check** at the start: the student
+holds their college ID card up to the camera, the PRN, name and photo are checked, and anything
+unclear goes to the invigilator to approve or reject.
 
 This document explains the project without any technical jargon. If you want database tables,
 API routes and architecture, read **[README_TECHNICAL.md](README_TECHNICAL.md)** instead. For

@@ -72,6 +72,7 @@ SIGNALS: Dict[str, Signal] = {s.key: s for s in (
 # e.g. "cell_phone", "mobile_phone", "book".
 _VIOLATION_SIGNAL = {
     'face_mismatch': 'identity',
+    'id_card_rejected': 'identity',
     'face_mismatch_at_start': 'identity',
     'multiple_faces': 'extra_person',
     'no_face': 'no_face',

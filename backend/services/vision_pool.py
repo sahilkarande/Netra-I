@@ -283,6 +283,10 @@ class VisionPool:
         reply = self.call(cfg['attempt_id'], {'op': 'calibrate', 'cfg': cfg, 'jpeg': jpeg})
         return bool(reply.get('ok')), reply.get('start_objects') or []
 
+    def id_card(self, attempt_id, jpeg, prn, name):
+        """Read an ID card held up to the camera (services/id_card.py)."""
+        return self.call(attempt_id, {'op': 'id_card', 'jpeg': jpeg, 'prn': prn, 'name': name})
+
     def forget(self, attempt_id):
         if self._inline is not None:
             self._inline.handle({'op': 'forget', 'attempt_id': attempt_id})

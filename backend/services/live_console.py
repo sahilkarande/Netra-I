@@ -29,6 +29,7 @@ Messages
 import logging
 import os
 import threading
+import json
 import time
 from datetime import datetime
 
@@ -205,6 +206,31 @@ def add_time(attempt, actor, minutes):
     return True
 
 
+def _id_reasons(attempt):
+    try:
+        return list(json.loads(attempt.id_card_detail or '{}').get('reasons') or [])[:4]
+    except (TypeError, ValueError):
+        return []
+
+
+def decide_id_card(attempt, actor, approve):
+    """An invigilator looked at the ID-card photo. Rejecting it is an identity
+    flag (with the photo as evidence); approving it just clears the doubt."""
+    if not attempt.id_card_path and not attempt.id_card_status:
+        return False
+    attempt.id_card_status = 'approved' if approve else 'rejected'
+    _note(attempt, 'staff_id_card', f'ID card {"approved" if approve else "rejected"} by {actor.username}',
+          'low' if approve else 'high')
+    if not approve:
+        db.session.add(ExamViolation(student_exam_id=attempt.id, violation_type='id_card_rejected', severity='high',
+                                     message=f'The invigilator ({actor.username}) rejected the ID card',
+                                     evidence_path=attempt.id_card_path))
+        attempt.total_violations = (attempt.total_violations or 0) + 1
+    db.session.commit()
+    changed(attempt.exam_id, attempt.id, 'id_card')
+    return True
+
+
 def add_time_to_exam(exam, actor, minutes):
     """Extra time for everyone writing the exam now. Each running attempt
     gets the minutes (and a note), and the exam's closing time, if it has
@@ -315,6 +341,8 @@ def live_rows(exam):
                            'at': (flag.timestamp.isoformat() + 'Z') if flag.timestamp else None}
                           if flag else None),
             'thumb_at': int(thumb[0]) if thumb else None,
+            'id_card': a.id_card_status,
+            'id_card_reasons': (_id_reasons(a) if a.id_card_status == 'review' else []),
         })
 
     def attention(r):

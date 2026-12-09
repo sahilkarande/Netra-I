@@ -164,6 +164,20 @@ SYSTEM CHECK OVERLAY — combined calibration, mic test, checks
           </div>
           <div class="sc-item-status" id="sci-identity-st"><div class="sc-spin"></div></div>
         </div>
+        {% if proctor_settings.get('id_card_check') %}
+        <div class="sc-item" id="sci-idcard"
+             data-url="{{ url_for('exam.api_id_card', student_exam_id=student_exam.id) }}"
+             data-status="{{ student_exam.id_card_status or '' }}"
+             data-tries-left="{{ [0, 3 - (student_exam.id_card_tries or 0)]|max }}">
+          <div class="sc-item-icon-wrap si-teal"><i class="bi bi-person-vcard-fill"></i></div>
+          <div class="sc-item-body">
+            <div class="sc-item-name">ID card</div>
+            <div class="sc-item-desc" id="sci-idcard-desc">Hold your college ID card next to your face</div>
+            <button type="button" class="sc-idcard-btn" id="idCardBtn"><i class="bi bi-camera" aria-hidden="true"></i> Show my ID card</button>
+          </div>
+          <div class="sc-item-status" id="sci-idcard-st"><i class="bi bi-dash-circle"></i></div>
+        </div>
+        {% endif %}
         <div class="sc-item" id="sci-screen">
           <div class="sc-item-icon-wrap si-purple"><i class="bi bi-display-fill"></i></div>
           <div class="sc-item-body">
@@ -763,6 +777,9 @@ MAIN EXAM UI (2-col: left nav + main)
 <script src="{{ url_for('static', filename='vendor/socket.io/socket.io.min.js') }}"></script>
 {% if exam.allow_calculator %}<script src="{{ url_for('static', filename='js/pages/exam_calculator.js') }}" defer></script>{% endif %}
 {% if (proctor_settings or {}).get('voice_detection') %}<script src="{{ url_for('static', filename='js/pages/exam_voice.js') }}"></script>{% endif %}
+{% if proctor_settings.get('id_card_check') %}
+<script src="{{ url_for('static', filename='js/pages/exam_id_card.js') }}" defer></script>
+{% endif %}
 {% if sql_views %}
 <script src="{{ url_for('static', filename='js/sql_table.js') }}"></script>
 <script src="{{ url_for('static', filename='js/pages/exam_sql.js') }}" data-sqljs="{{ url_for('static', filename='vendor/sql.js/') }}" data-runner="{{ url_for('static', filename='js/sql_runner.js') }}" defer></script>

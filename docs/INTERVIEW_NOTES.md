@@ -414,6 +414,21 @@ features meet the goal with nothing to download.
   checked by running it), publish to batches. Changing the database re-checks every question's
   correct answer first and saves nothing if one breaks.
 
+### 6.10 ID card at the start — OCR and a second face model
+
+- **Flow:** the student holds the ID card next to their face; one frame is read on the server.
+- **OCR, two Intel models:** text *detection* (boxes) then text *recognition* (one word at a time,
+  CTC decoding). Gotcha found by testing: the recognizer's alphabet is blank, digits **1–9 then 0**,
+  then a–z; with the "obvious" order every digit read one too low.
+- **Matching a webcam read:** the 12-digit PRN may have up to 2 wrong digits; letters that look like
+  digits (s→5, o→0) are mapped inside number-like words; the name may be one letter off.
+- **Photo vs face:** face-reidentification-retail-0095 (256-d, cosine) compares the card photo
+  with the live face in the same frame. The card photo is the face nearest the card's text, not
+  just the second-largest (a classmate behind can be bigger).
+- **Policy:** verified only with the PRN *and* the photo; a covered photo goes to a person. Nothing
+  is rejected automatically: the invigilator approves or rejects from the live console, and a
+  rejection becomes an identity flag with the photo as evidence.
+
 ## 7. The integrity score
 
 Netra-I's version of Mettl's Credibility Index, but with reasons shown.
@@ -882,3 +897,13 @@ client-side detection with server spot-checks to cut server load.
 | **CSRF** | Cross-site request forgery |
 | **DPDP Act 2023** | India's Digital Personal Data Protection Act |
 | **Integrity score** | Netra-I's 0–100 rating of how much an attempt's flags call it into question |
+
+
+
+Yes, probably 2–3 more, each small and able to run offline:
+
+A server-side face recognition model (e.g. OpenVINO face-reidentification): the most important one. It closes the security gap where the face match is worked out in the browser and could be faked.
+An anti-spoof model (optional): catches photos or screens held up to the camera better than today's checks.
+An ID-card reader (OCR) (later): checks the student's ID card at the start, as Mettl does.
+
+Python practicals need no model, only a safe sandbox to run student code. Each model is a download that needs your OK first.

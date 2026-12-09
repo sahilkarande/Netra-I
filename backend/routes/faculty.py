@@ -2204,6 +2204,8 @@ def live_attempt_action(student_exam_id):
         ok, err = _end_attempt(se), 'Already finished.'
     elif action == 'release':
         ok, err = live_console.release_device(se, current_user), 'This attempt is not running.'
+    elif action in ('id_approve', 'id_reject'):
+        ok, err = live_console.decide_id_card(se, current_user, action == 'id_approve'), 'No ID card was shown.'
     else:
         return jsonify({"success": False, "error": "Unknown action."}), 400
 
@@ -2361,6 +2363,23 @@ def review_exam(student_exam_id):
     se.reviewed_at = datetime.utcnow()
     db.session.commit()
     return jsonify({"success": True, "is_invalidated": se.is_invalidated})
+
+
+@faculty_bp.route('/faculty/attempt/<int:student_exam_id>/id-card.jpg')
+@login_required
+@staff_required
+def id_card_photo(student_exam_id):
+    """The ID-card photo a student showed, for staff of that exam."""
+    se = _staff_attempt_or_none(student_exam_id)
+    if not se or not se.id_card_path:
+        return "Not found", 404
+    from backend.services.retention import evidence_file
+    path = evidence_file(se.id_card_path)
+    if not path:
+        return "Not found", 404
+    resp = send_file(path, mimetype='image/jpeg', max_age=0)
+    resp.headers['Cache-Control'] = 'no-store, private'
+    return resp
 
 
 @faculty_bp.route('/faculty/violation/<int:violation_id>/evidence')

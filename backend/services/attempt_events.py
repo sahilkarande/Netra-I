@@ -44,6 +44,9 @@ KINDS = {
     'staff_resume':           ('Resumed by staff', 'staff'),
     'staff_extra_time':       ('Extra time given', 'staff'),
     'staff_release_device':   ('Allowed to move to another device', 'staff'),
+    'staff_id_card':          ('ID card decided by staff', 'staff'),
+    'id_card':                ('ID card shown', 'note'),
+    'id_card_rejected':       ('ID card rejected by the invigilator', 'identity'),
 }
 FLAG_GROUPS = ('identity', 'camera', 'audio', 'device', 'browser')
 GROUP_LABELS = {'identity': 'Identity', 'camera': 'Camera', 'audio': 'Microphone',

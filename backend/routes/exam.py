@@ -536,6 +536,91 @@ def api_log_activity(student_exam_id):
         live_console.changed(exam.id, student_exam.id, activity_type)
     return jsonify(reply)
 
+# ── ID card at the start (services/id_card.py) ─────────────────────────────
+
+ID_CARD_MAX_TRIES = 3
+ID_CARD_MAX_BYTES = 2_000_000
+
+
+def _save_id_photo(attempt, exam, jpeg):
+    """The card photo, kept with the attempt's evidence (and deleted with it)."""
+    import os
+    from backend.services.proctor_service import evidence_dir_for
+    from backend.services.retention import PROJECT_ROOT
+    try:
+        folder = evidence_dir_for(attempt, exam)
+        os.makedirs(os.path.join(PROJECT_ROOT, folder), exist_ok=True)
+        name = f'exam-{attempt.id}_id_card_{time.strftime("%Y%m%d_%H%M%S")}_{os.urandom(3).hex()}.jpg'
+        with open(os.path.join(PROJECT_ROOT, folder, name), 'wb') as fh:
+            fh.write(jpeg)
+        return os.path.join(folder, name)
+    except OSError:
+        log.warning('Could not save the ID-card photo of attempt %s', attempt.id, exc_info=True)
+        return None
+
+
+@exam_bp.route("/api/exam/<int:student_exam_id>/id-card", methods=["POST"])
+@login_required
+def api_id_card(student_exam_id):
+    """The student holds their ID card up to the camera; one picture is read.
+    Never blocks the exam: anything not clearly matched goes to the
+    invigilator (live console) as 'review'."""
+    import base64
+    attempt = _owned_active_attempt(student_exam_id)
+    if not attempt:
+        return jsonify({"success": False, "error": "Not found"}), 404
+    exam = attempt.exam
+    if not exam.get_proctor_settings().get('id_card_check'):
+        return jsonify({"success": False, "error": "This exam does not ask for an ID card."}), 400
+    tries = attempt.id_card_tries or 0
+    if attempt.id_card_status in ('verified', 'approved'):
+        return jsonify({"success": True, "status": attempt.id_card_status, "tries_left": 0, "reasons": []})
+    if tries >= ID_CARD_MAX_TRIES:
+        return jsonify({"success": True, "status": attempt.id_card_status or 'review', "tries_left": 0,
+                        "reasons": ['Your invigilator will check your card.']})
+
+    raw = str((request.get_json(silent=True) or {}).get('image') or '')
+    if ',' in raw[:64]:
+        raw = raw.split(',', 1)[1]              # a data URL
+    try:
+        jpeg = base64.b64decode(raw, validate=True)
+    except ValueError:
+        jpeg = b''
+    if not jpeg or len(jpeg) > ID_CARD_MAX_BYTES or not jpeg.startswith(b'\xff\xd8'):
+        return jsonify({"success": False, "error": "The picture could not be read. Try again."}), 400
+
+    attempt.id_card_tries = tries + 1
+    db.session.commit()                         # hold no database connection while the worker reads
+    student = attempt.student
+    reply = vision_pool.get_pool().id_card(attempt.id, jpeg, student.prn_number, student.full_name)
+    if reply.get('ok'):
+        result = {k: reply.get(k) for k in ('status', 'reasons', 'prn_found', 'prn_wrong_digits',
+                                            'name_share', 'face_similarity', 'faces', 'words')}
+    else:
+        # Models missing or the worker failed: the invigilator looks at the photo
+        result = {'status': 'review', 'reasons': [reply.get('error') or 'The card could not be read automatically.']}
+
+    attempt = db.session.get(StudentExam, student_exam_id)
+    path = _save_id_photo(attempt, exam, jpeg)
+    if path:
+        if attempt.id_card_path and attempt.id_card_path != path:
+            from backend.services.retention import _remove_file
+            _remove_file(attempt.id_card_path)  # keep only the latest picture
+        attempt.id_card_path = path
+    attempt.id_card_status = result['status']
+    attempt.id_card_detail = json.dumps(result)
+    attempt.id_card_at = datetime.utcnow()
+    db.session.add(ActivityLog(student_exam_id=attempt.id, activity_type='id_card',
+                               description=('ID card read and matched' if result['status'] == 'verified'
+                                            else 'ID card sent to the invigilator: ' + '; '.join(result.get('reasons') or [])[:400]),
+                               severity='low'))
+    db.session.commit()
+    live_console.changed(exam.id, attempt.id, 'id_card')
+    left = 0 if result['status'] == 'verified' else ID_CARD_MAX_TRIES - attempt.id_card_tries
+    return jsonify({"success": True, "status": result['status'], "reasons": result.get('reasons') or [],
+                    "tries_left": max(0, left)})
+
+
 @exam_bp.route("/api/check-exam-status/<int:student_exam_id>")
 @login_required
 def api_check_exam_status(student_exam_id):

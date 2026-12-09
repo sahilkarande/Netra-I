@@ -62,6 +62,8 @@
 
   function syncFeatures() {
     var camera = $('ps_camera').checked;
+    $('ps_id_card').disabled = !camera;
+    if (!camera) $('ps_id_card').checked = false;
     document.querySelectorAll('.cx-cases tr[data-needs-camera]').forEach(function (row) {
       var sw = row.querySelector('[data-watch]');
       if (sw && !sw.hasAttribute('data-unavailable')) {
@@ -94,6 +96,7 @@
     p = p || {};
     var camera = p.camera_enabled !== false;
     $('ps_camera').checked = camera;
+    $('ps_id_card').checked = camera && !!p.id_card_check;
     document.querySelectorAll('[data-watch]').forEach(function (sw) {
       if (sw.hasAttribute('data-unavailable')) { sw.checked = false; return; }
       var flag = sw.getAttribute('data-watch');
@@ -122,6 +125,7 @@
     var settings = {
       camera_enabled: camera,
       face_detection: camera,
+      id_card_check: camera && $('ps_id_card').checked,
       tab_switch: $('ps_tabswitch').checked,
       allow_multi_screen: $('ps_allow_screens').checked,
       allow_external_devices: $('ps_allow_devices').checked,

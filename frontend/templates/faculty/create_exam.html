@@ -196,6 +196,7 @@
              data-start='{{ proctor_start|tojson }}' data-standard='{{ proctor_standard|tojson }}'
              data-defaults-url="{{ url_for('faculty.save_proctor_defaults') }}">
           {{ feature('ps_camera', 'camera-video', 'Camera', 'Needed for every face, identity and phone check', checked=True) }}
+          {{ feature('ps_id_card', 'person-vcard', 'ID card at the start', 'Students hold their college ID card to the camera before the exam. PRN, name and photo are checked; anything unclear comes to you in the live console.', needs_camera=True) }}
           {% set obj = object_detection_status() %}
 
           <h3 class="cx-subhead" id="cases-title">What to watch</h3>

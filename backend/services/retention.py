@@ -102,6 +102,12 @@ def purge_exam_evidence(exam_ids):
         if _remove_file(v.evidence_path):
             removed += 1
         v.evidence_path = None
+    # ID-card photos go with the evidence
+    for se in StudentExam.query.filter(StudentExam.exam_id.in_(list(exam_ids)),
+                                       StudentExam.id_card_path.isnot(None)).all():
+        if _remove_file(se.id_card_path):
+            removed += 1
+        se.id_card_path = None
     db.session.commit()
     return removed
 

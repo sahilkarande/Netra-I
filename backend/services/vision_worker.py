@@ -145,6 +145,16 @@ class Engines:
                 return {'ok': False}
             vision.calibrate([frame] * 5)
             return {'ok': True, 'start_objects': vision.learn_start_objects(frame)}
+        if op == 'id_card':
+            frame = self._decode(req['jpeg'])
+            if frame is None:
+                return {'ok': False, 'error': 'Unreadable picture'}
+            from backend.services import id_card
+            if not id_card.available():
+                return {'ok': False, 'error': 'The ID-card models are not installed on this server.'}
+            result = id_card.assess(frame, req.get('prn'), req.get('name'))
+            return dict(ok=True, **{k: _plain(v) if not isinstance(v, list) else [_plain(x) for x in v]
+                                    for k, v in result.items()})
         if op == 'forget':
             self.instances.pop(req['attempt_id'], None)
             return {'ok': True}

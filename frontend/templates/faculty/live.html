@@ -15,6 +15,7 @@
      data-snapshot="{{ url_for('faculty.live_snapshot', student_exam_id=0) }}"
      data-broadcast="{{ url_for('faculty.live_broadcast', exam_id=exam.id) }}"
      data-events="{{ url_for('faculty.proctor_status', student_exam_id=0) }}"
+     data-idcard="{{ url_for('faculty.id_card_photo', student_exam_id=0) }}"
      data-exam-id="{{ exam.id }}">
 
   <section class="nx-grid-stats" aria-label="Right now">

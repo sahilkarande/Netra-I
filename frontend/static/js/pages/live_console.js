@@ -127,6 +127,8 @@
     action('release', 'laptop', 'Move', { 'data-nx-confirm': 'Let them move to another computer?',
       'aria-label': 'Let this student continue on another computer', title: 'Let this student continue on another computer now' });
     action('end', 'stop-circle', 'End', { 'data-nx-confirm': 'End this attempt?' });
+    var idBtn = action('idcard', 'person-vcard', 'ID', { 'aria-label': 'ID card' });
+    idBtn.hidden = true;
 
     li.appendChild(shot); li.appendChild(who); li.appendChild(facts); li.appendChild(bar);
     li.appendChild(integ); li.appendChild(actions);
@@ -138,7 +140,7 @@
 
     return { li: li, img: img, none: none, pausedTag: pausedTag, dot: dot, name: name, prn: prn,
              left: left, done: done, flags: flags, tabs: tabs, fill: fill, badge: badge, last: last,
-             pauseBtn: pauseBtn, thumbAt: null };
+             pauseBtn: pauseBtn, idBtn: idBtn, thumbAt: null };
   }
 
   function updateTile(t, st) {
@@ -167,6 +169,16 @@
     t.last.textContent = st.last_flag
       ? label(st.last_flag.type) + ' · ' + ago(st.last_flag.at)
       : (st.paused && st.pause_reason ? 'Paused: ' + st.pause_reason : 'No flags');
+
+    var ID_LABEL = { verified: 'ID \u2713', approved: 'ID \u2713', review: 'ID ?', rejected: 'ID \u2717' };
+    t.idBtn.hidden = !st.id_card;
+    if (st.id_card) {
+      t.idBtn.querySelector('span').textContent = ID_LABEL[st.id_card] || 'ID';
+      t.idBtn.classList.toggle('nx-text-warning', st.id_card === 'review');
+      t.idBtn.classList.toggle('nx-text-danger', st.id_card === 'rejected');
+      t.idBtn.title = { verified: 'ID card read and matched', approved: 'ID card approved',
+                        review: 'ID card needs a look', rejected: 'ID card rejected' }[st.id_card] || 'ID card';
+    }
 
     t.pausedTag.hidden = !st.paused;
     var pb = t.pauseBtn;
@@ -387,6 +399,7 @@
     if (!st) return;
     if (act === 'message' || act === 'pause') { openDialog(act, st); return; }
     if (act === 'events') { openEvents(st); return; }
+    if (act === 'idcard') { openIdCard(st); return; }
     if ((act === 'time' || act === 'end' || act === 'release') && !confirmPress(btn)) return;
     var body = { action: act };
     if (act === 'time') body.minutes = 5;
@@ -399,6 +412,49 @@
       })
       .catch(function (err) { toast(err.message, 'danger'); })
       .then(function () { btn.disabled = false; });
+  }
+
+  /* ── ID card: photo, why it needs a look, approve or reject ── */
+  var idDialog = null;
+  function openIdCard(st) {
+    if (!idDialog) {
+      idDialog = document.createElement('dialog');
+      idDialog.className = 'nx-dialog nx-idcard-dialog';
+      idDialog.innerHTML = '<div class="nx-dialog__head"><h2 class="nx-dialog__title"></h2>' +
+        '<button type="button" class="nx-btn nx-btn--ghost nx-btn--sm nx-btn--icon" data-close aria-label="Close"><i class="bi bi-x-lg" aria-hidden="true"></i></button></div>' +
+        '<div class="nx-dialog__body"><img class="nx-idcard-dialog__img" alt="">' +
+        '<p class="nx-idcard-dialog__state"></p><ul class="nx-idcard-dialog__why"></ul></div>' +
+        '<div class="nx-dialog__foot"><button type="button" class="nx-btn nx-btn--ghost" data-id="id_reject">Reject</button>' +
+        '<button type="button" class="nx-btn nx-btn--primary" data-id="id_approve">Approve</button></div>';
+      document.body.appendChild(idDialog);
+      idDialog.addEventListener('click', function (e) {
+        if (e.target === idDialog || e.target.closest('[data-close]')) { idDialog.close(); return; }
+        var b = e.target.closest('[data-id]');
+        if (!b) return;
+        b.disabled = true;
+        send(urlFor('data-action', idDialog._id), { action: b.getAttribute('data-id') })
+          .then(function () {
+            toast(b.getAttribute('data-id') === 'id_approve' ? 'ID card approved' : 'ID card rejected and flagged', 'success');
+            idDialog.close(); poll();
+          })
+          .catch(function (err) { toast(err.message, 'danger'); })
+          .then(function () { b.disabled = false; });
+      });
+    }
+    idDialog._id = st.id;
+    idDialog.querySelector('.nx-dialog__title').textContent = 'ID card · ' + st.name + (st.prn ? ' · ' + st.prn : '');
+    var img = idDialog.querySelector('img');
+    img.src = urlFor('data-idcard', st.id) + '?t=' + Date.now();
+    img.alt = 'ID card shown by ' + st.name;
+    idDialog.querySelector('.nx-idcard-dialog__state').textContent = {
+      verified: 'Read and matched automatically: PRN and name or photo.',
+      approved: 'Approved by staff.', rejected: 'Rejected by staff (flagged as an identity problem).',
+      review: 'Needs a look. Compare the card with the student and the account.'
+    }[st.id_card] || '';
+    var why = idDialog.querySelector('.nx-idcard-dialog__why');
+    why.textContent = '';
+    (st.id_card_reasons || []).forEach(function (r) { var li = document.createElement('li'); li.textContent = r; why.appendChild(li); });
+    idDialog.showModal();
   }
 
   poll();

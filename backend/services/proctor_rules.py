@@ -57,6 +57,7 @@ VIOLATION_CASE = {
     'multiple_faces': 'multiple_faces',
     'face_mismatch': 'identity',
     'face_mismatch_at_start': 'identity',
+    'id_card_rejected': 'identity',
     'looking_away': 'looking_away',
     'mobile_phone': 'phone', 'cell_phone': 'phone', 'phone': 'phone', 'book': 'phone', 'laptop': 'phone',
     'voice_detected': 'voice',
@@ -74,6 +75,7 @@ ACTIVITY_CASE = {
 # Exam.PROCTOR_DEFAULTS, so older exams read them too)
 DEFAULTS = {
     'identity_check': True,
+    'id_card_check': False,
     'devtools_check': True,
     'copy_paste_check': True,
     'allow_multi_screen': False,
@@ -118,7 +120,7 @@ def range_errors(settings):
 
 def normalise(settings):
     """Fill in and clamp the rule settings in place; returns the dict."""
-    for key in ('identity_check', 'devtools_check', 'copy_paste_check', 'allow_multi_screen',
+    for key in ('identity_check', 'id_card_check', 'devtools_check', 'copy_paste_check', 'allow_multi_screen',
                 'allow_external_devices', 'warning_limit_on', 'tab_limit_on'):
         settings[key] = _bool(settings.get(key), DEFAULTS[key])
     settings['max_warnings'] = min(WARNINGS_MAX, max(WARNINGS_MIN, _int(settings.get('max_warnings'), WARNINGS_DEFAULT)))
@@ -128,6 +130,7 @@ def normalise(settings):
     settings['auto_submit'] = {k: _bool(given.get(k), True) for k in CASE_KEYS}
     if not settings.get('camera_enabled', True):
         settings['identity_check'] = False
+        settings['id_card_check'] = False
     return settings
 
 

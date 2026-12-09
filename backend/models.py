@@ -205,6 +205,8 @@ class Exam(db.Model):
         'sensitivity': 'low',
         # Rules per case (services/proctor_rules.py)
         'identity_check': True,
+        # Student shows their ID card at the start (needs the ID-card models)
+        'id_card_check': False,
         'devtools_check': True,
         'copy_paste_check': True,
         'allow_multi_screen': False,
@@ -429,6 +431,14 @@ class StudentExam(db.Model):
     paused_at = db.Column(db.DateTime)
     paused_seconds = db.Column(db.Integer, default=0)
     pause_reason = db.Column(db.String(200))
+    # ID-card check at the start (services/id_card.py): 'verified' (read and
+    # matched), 'review' (for the invigilator), 'approved' / 'rejected' (an
+    # invigilator decided). Photo kept with the evidence, deleted with it.
+    id_card_status = db.Column(db.String(20))
+    id_card_detail = db.Column(db.Text)
+    id_card_path = db.Column(db.String(300))
+    id_card_at = db.Column(db.DateTime)
+    id_card_tries = db.Column(db.Integer, default=0)
 
     @property
     def is_paused(self):

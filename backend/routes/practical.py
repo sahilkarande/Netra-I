@@ -35,15 +35,15 @@ PRESETS = {
     'standard': {'label': 'Standard', 'desc': 'Camera, face and phone checks, tab switches counted.',
                  'settings': {'camera_enabled': True, 'face_detection': True, 'head_pose': True,
                               'object_detection': True, 'voice_detection': False, 'tab_switch': True,
-                              'sensitivity': 'medium'}},
-    'strict': {'label': 'Strict', 'desc': 'Everything in Standard, plus voice, at high sensitivity.',
+                              'sensitivity': 'medium', 'id_card_check': False}},
+    'strict': {'label': 'Strict', 'desc': 'Everything in Standard, plus voice and an ID-card check at the start, at high sensitivity.',
                'settings': {'camera_enabled': True, 'face_detection': True, 'head_pose': True,
                             'object_detection': True, 'voice_detection': True, 'tab_switch': True,
-                            'sensitivity': 'high'}},
+                            'sensitivity': 'high', 'id_card_check': True}},
     'light': {'label': 'Light', 'desc': 'No camera. Only tab switches and copy/paste are watched.',
               'settings': {'camera_enabled': False, 'face_detection': False, 'head_pose': False,
                            'object_detection': False, 'voice_detection': False, 'tab_switch': True,
-                           'sensitivity': 'low', 'identity_check': False}},
+                           'sensitivity': 'low', 'identity_check': False, 'id_card_check': False}},
 }
 
 

@@ -726,6 +726,31 @@ correct answer on the new data first and saves nothing if one fails; otherwise t
 it and the exam is re-marked. The MCQ exam page redirects practical exams to the workspace; live
 console, analytics and marking are shared.
 
+### ID card at the start
+
+Per exam (`proctor_settings.id_card_check`, the *ID card at the start* switch; on in the practical
+*Strict* preset). In the pre-exam check the student holds their college ID card next to their face;
+after a 3 s countdown one frame (native camera resolution, JPEG) goes to
+`POST /api/exam/<attempt>/id-card` and is read in a vision worker (`services/id_card.py`, op
+`id_card`):
+
+| Step | Model (Open Model Zoo, `scripts/download_models.py --id-card`) | Notes |
+|---|---|---|
+| Find words | `horizontal-text-detection-0001` (704×704) | ~50 ms |
+| Read words | `text-recognition-0014` (32×128 grey, CTC, 37 symbols: blank, digits **1–9 then 0**, a–z) | stretched word crops |
+| PRN | — | ≤ 2 wrong digits of 12; neighbouring words joined; lookalikes (s→5, o→0, l→1 …) in mostly-digit words |
+| Name | — | share of name parts found, one letter off allowed |
+| Photo vs face | `face-detection-adas-0001` + `face-reidentification-retail-0095` (256-d, cosine) | live face = largest; card photo = the other face nearest the card's text |
+
+**Verified** needs the PRN and the photo: similarity ≥ 0.6, or 0.3–0.6 with the name matching.
+Everything else is **review**, with reasons; nobody is turned away. Proceed waits only until the card
+was shown once; 3 tries. The photo is stored with the evidence (`student_exam.id_card_path`, deleted
+with it). The live console tile shows **ID ✓ / ID ? / ID ✗**; the dialog shows the photo and reasons,
+**Approve** or **Reject** (`id_approve` / `id_reject`); rejecting adds a high `id_card_rejected` flag
+(identity case, integrity) with the photo as evidence. Staff photo route:
+`GET /faculty/attempt/<id>/id-card.jpg` (scoped, `no-store`). Face similarity measured on rehearsal
+frames: same student 0.46–0.77, different students mostly ~0.2 (so it only advises).
+
 ### Question reports
 
 During the exam a student can report a question (reason + optional note;
@@ -1490,6 +1515,7 @@ against a live database; use the admin SQL console instead.
 | Exam page | three columns on wide screens: questions, question, camera with proctoring and a lasting warnings list | §9 *Client capture* |
 | Extra time | for everyone: added to each running attempt, the closing time moves too | §8 *Timing* |
 | Face scan | instruction and camera at the top middle, under the webcam, while scanning | §6 |
+| ID card at the start | OCR of PRN and name, card photo vs face, invigilator approves or rejects | §8 *ID card at the start* |
 | Scale | vision worker processes, pacing to capacity, 300 students on a busy laptop | §14 *Stage 2* |
 | Phone detection | 640×480 frames (a held phone scored 0.33 at 320×240, below every threshold; 0.55 now); one check every 3 s; a phone put away and shown again is flagged again; per-case cooldowns | §9 *The detectors*, *Rules per case* |
 | Identity | checked on every frame, flagged on 2 of 3 (6–9 s instead of 90 s); full face required at enrolment | §9 *Identity during the exam* |
