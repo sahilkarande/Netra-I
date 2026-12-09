@@ -153,6 +153,8 @@ def vision_config(student_exam, exam):
             # Engine state lives in memory; after a restart, carry on from the
             # warnings already recorded rather than starting at zero.
             'warnings': int(student_exam.total_violations or 0),
+            # The face from the first calibration (identity on the server)
+            'face_ref': student_exam.face_ref,
         }
         _vision_configs[student_exam.id] = cfg
     return cfg

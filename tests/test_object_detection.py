@@ -223,7 +223,7 @@ def test_calibration_notes_background_for_the_teacher(app, seed, as_user, monkey
     from backend.models import ActivityLog, Exam, StudentExam
     from backend.services import integrity, vision_pool
     from backend.socket_io import socketio
-    monkeypatch.setattr(vision_pool.VisionPool, 'calibrate', lambda self, cfg, jpeg: (True, ['mobile_phone']))
+    monkeypatch.setattr(vision_pool.VisionPool, 'calibrate', lambda self, cfg, jpeg: (True, ['mobile_phone'], {}))
     c = as_user('stud2')
     c.post(f"/start-exam/{seed['exam']}")
     c.get(f"/exam/{seed['exam']}/take")

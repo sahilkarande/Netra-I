@@ -279,9 +279,16 @@ class VisionPool:
         self.judged = self.skipped = self.dropped = 0
 
     def calibrate(self, cfg, jpeg):
-        """(ok, kinds of phone/book-like things already in view)."""
+        """(ok, kinds of phone/book-like things already in view, face) where
+        face is {'ref': bytes} at the first calibration, {'sim': cosine with
+        that first face} at a later one, or {} without the identity model."""
         reply = self.call(cfg['attempt_id'], {'op': 'calibrate', 'cfg': cfg, 'jpeg': jpeg})
-        return bool(reply.get('ok')), reply.get('start_objects') or []
+        face = {}
+        if reply.get('face_ref'):
+            face['ref'] = reply['face_ref']
+        if reply.get('face_sim') is not None:
+            face['sim'] = reply['face_sim']
+        return bool(reply.get('ok')), reply.get('start_objects') or [], face
 
     def id_card(self, attempt_id, jpeg, prn, name):
         """Read an ID card held up to the camera (services/id_card.py)."""

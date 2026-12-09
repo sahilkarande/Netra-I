@@ -64,6 +64,7 @@ LATE_COLUMNS = {
         'id_card_path': 'VARCHAR(300)',
         'id_card_at': 'DATETIME',
         'id_card_tries': 'INTEGER DEFAULT 0',
+        'face_ref': 'BLOB',
     },
     'question': {
         'scoring': "VARCHAR(10) DEFAULT 'normal'",

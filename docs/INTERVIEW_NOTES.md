@@ -639,9 +639,9 @@ applied with `ALTER TABLE … ADD COLUMN` at start-up, translated for PostgreSQL
 | Security check | 91 routes × 6 roles; 1 critical (evidence path) fixed; 25 regression tests |
 | ID card | 3 OMZ models (~24 MB), ~90 ms per card; PRN ≤ 2 wrong digits; photo match ≥ 0.6 (0.3–0.6 needs the name) |
 | AI models in total | 9: 6 on the server (face, head pose, YOLOX, text detection, text recognition, face re-id), 3 in the browser (face-api.js) |
-| Identity flag | 2 mismatches in a row |
+| Identity flag | browser: 2 of 3 checks; server (face re-id, every 4 s): 3 of 4 below 0.3 cosine |
 | Python sandbox | ~20 ms per run; 3 s CPU, 256 MB, no network; 4 at a time |
-| Tests | 602 |
+| Tests | 616 |
 
 ---
 
@@ -787,8 +787,9 @@ multi-tenant scale and integrations.
 - No webcam-only liveness is unbeatable; depth/IR would be needed against high-quality replays.
 - Phone detection tuned on real rehearsal frames, but the faster timing is not yet tried live;
   voice tuned on synthetic sound.
-- Face identity: liveness is judged on the server, but the face descriptor comes from the browser,
-  so a skilled attacker could fake who it is; a server-side face model is the fix.
+- Face identity: the server now checks the face in the frames itself (face re-id against the
+  first calibration), so a faked browser descriptor is not enough; a faked camera feed still is
+  (virtual cameras are flagged as external devices).
 - SQL practicals run on SQLite (MySQL-only functions do not work); Python practicals not built.
 - Load tests used Engine.IO polling; browsers use WebSocket, which is lighter.
 - PostgreSQL path untested; single web process (Redis message queue not wired).

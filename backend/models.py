@@ -445,6 +445,10 @@ class StudentExam(db.Model):
     id_card_path = db.Column(db.String(300))
     id_card_at = db.Column(db.DateTime)
     id_card_tries = db.Column(db.Integer, default=0)
+    # The face the server saw at the first calibration: 256 float32 from
+    # face-reidentification-retail-0095. Later frames are compared with it
+    # (proctor_vision/openvino_vision.py, identity on the server).
+    face_ref = db.Column(db.LargeBinary)
 
     @property
     def is_paused(self):

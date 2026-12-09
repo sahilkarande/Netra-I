@@ -105,7 +105,10 @@ class Engines:
                                  max_warnings=cfg['flags'].get('max_warnings', 25),
                                  evidence_dir=cfg['evidence_dir'])
             state.warning_count = int(cfg.get('warnings') or 0)
-            inst = (state, OpenVINOProctor(state, device='CPU', feature_flags=cfg['flags']))
+            vision = OpenVINOProctor(state, device='CPU', feature_flags=cfg['flags'])
+            if cfg.get('face_ref'):
+                vision.set_face_ref(cfg['face_ref'])   # after a restart: the face from the first calibration
+            inst = (state, vision)
             self.instances[attempt_id] = inst
         return inst
 
@@ -141,10 +144,22 @@ class Engines:
             if frame is None:
                 return {'ok': False}
             _, vision = self._get(req['cfg'])
-            if len(vision._detect_faces(frame)) != 1:
+            boxes = vision._detect_faces(frame)
+            if len(boxes) != 1:
                 return {'ok': False}
             vision.calibrate([frame] * 5)
-            return {'ok': True, 'start_objects': vision.learn_start_objects(frame)}
+            reply = {'ok': True, 'start_objects': vision.learn_start_objects(frame)}
+            # Identity: the first calibration's face becomes the reference for
+            # the whole attempt; a later one (page reloaded) is compared with it.
+            emb = vision.face_embedding(frame, boxes[0])
+            if emb is not None:
+                refs = vision.state.face_refs
+                if refs:
+                    reply['face_sim'] = round(float(max(float(r @ emb) for r in refs)), 3)
+                else:
+                    vision.state.face_refs = [emb]
+                    reply['face_ref'] = emb.astype('float32').tobytes()
+            return reply
         if op == 'id_card':
             frame = self._decode(req['jpeg'])
             if frame is None:

@@ -89,6 +89,7 @@ def _iou(a, b):
 # When one frame shows several problems, the first of these that is off
 # cooldown is reported.
 VIOLATION_PRIORITY = {
+    'face_mismatch': 0,
     'multiple_faces': 0,
     'mobile_phone': 1,
     'book': 1,
@@ -106,6 +107,22 @@ CHEATING_WEIGHTS: Dict[str, float] = {
     "book": 0.3,
     "voice_detected": 0.2,
 }
+
+
+# Identity on the server (face-reidentification-retail-0095, cosine).
+# Measured on rehearsal pictures with one face (Dec 2026): the same student
+# mostly 0.5-0.95, different students mostly below 0.3. A single low value
+# happens (a turned head, a hand on the face), so one check never flags.
+REID_MODEL = 'face-reidentification-retail-0095'
+REID_DIM = 256
+IDENTITY_EVERY = 4.0         # seconds between checks
+IDENTITY_MIN_FACE = 60       # face width in pixels to judge at all
+IDENTITY_MISMATCH = 0.3      # below this against every reference = not the same
+IDENTITY_LEARN = 0.6         # at or above: a clear match, kept as a reference
+IDENTITY_REFS = 6            # the calibration face + 5 recent clear matches
+IDENTITY_WINDOW = 4
+IDENTITY_NEEDED = 3          # 3 of the last 4 checks: flagged in about 12-16 s
+IDENTITY_FLAG_EVERY = 30.0
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -137,6 +154,13 @@ class ProctorState:
     flagged_places: list = field(default_factory=list)   # [kind, box, last check seen, time flagged]
     object_checks: int = 0                               # phone/book checks so far
     object_suspect: bool = False                         # seen in the last check, not yet confirmed
+    # Identity on the server: the face at calibration (face_refs[0], kept
+    # for the whole attempt) plus a few later clear matches, for lighting.
+    face_refs: list = field(default_factory=list)
+    identity_history: list = field(default_factory=list)  # True = did not match, newest last
+    identity_last_check: float = 0.0
+    identity_last_flag: float = 0.0
+    identity_last_sim: Optional[float] = None
     last_face_time: float = field(default_factory=time.time)
     terminated: bool = False
 
@@ -203,6 +227,7 @@ class OpenVINOProctor:
         self.hp_compiled = None
         self.obj_net = None
         self.obj_detector = None
+        self.reid_compiled = None
         self.degraded = []          # features requested but unavailable
 
         if self.feature_flags.get('camera_enabled') and self.feature_flags.get('face_detection'):
@@ -213,6 +238,10 @@ class OpenVINOProctor:
 
         if self.feature_flags.get('camera_enabled') and self.feature_flags.get('object_detection'):
             self._load_object_detection_model(model_dir, device)
+
+        if self.feature_flags.get('camera_enabled') and self.feature_flags.get('face_detection') \
+                and self.feature_flags.get('identity_check', True):
+            self._load_reid_model(model_dir, device)
 
         self._report_degraded_features(model_dir)
 
@@ -325,6 +354,72 @@ class OpenVINOProctor:
                     log.info("Haar cascade fallback loaded")
             except Exception:
                 pass
+
+    def _load_reid_model(self, model_dir: str, device: str):
+        path = f"{model_dir}/{REID_MODEL}.xml"
+        if not (self.core and os.path.exists(path)):
+            log.warning("Face re-identification model not found: identity is checked in the browser only")
+            return
+        try:
+            self.reid_compiled = _cached(f"reid::{path}::{device}",
+                                         lambda: self.core.compile_model(self.core.read_model(path), device))
+        except Exception as e:
+            log.warning(f"Face re-identification model load failed: {e}")
+
+    def face_embedding(self, frame_bgr, box):
+        """256 numbers for one face, length 1 (cosine = dot product), or None."""
+        if self.reid_compiled is None:
+            return None
+        x1, y1, x2, y2 = box
+        crop = frame_bgr[y1:y2, x1:x2]
+        if crop.size == 0:
+            return None
+        img = cv2.resize(crop, (128, 128)).transpose(2, 0, 1)[np.newaxis].astype(np.float32)
+        v = self.reid_compiled([img])[self.reid_compiled.output(0)].reshape(-1).astype(np.float32)
+        n = float(np.linalg.norm(v))
+        return v / n if n else None
+
+    def set_face_ref(self, ref):
+        """The face from the first calibration (bytes of 256 float32)."""
+        try:
+            v = np.frombuffer(ref, dtype=np.float32)
+        except (TypeError, ValueError):
+            return
+        if v.size == REID_DIM and np.all(np.isfinite(v)):
+            self.state.face_refs = [v.copy()]
+
+    def _identity_check(self, frame, box, now):
+        """One identity check on the student's face. Returns a violation or None.
+
+        Only called with exactly one face near the camera, so a neighbour or
+        a classmate behind is never compared. Mismatch = cosine below
+        IDENTITY_MISMATCH against every reference; flagged when IDENTITY_NEEDED
+        of the last IDENTITY_WINDOW checks mismatch, then not again for
+        IDENTITY_FLAG_EVERY seconds."""
+        st = self.state
+        if not st.face_refs or now - st.identity_last_check < IDENTITY_EVERY:
+            return None
+        if box[2] - box[0] < IDENTITY_MIN_FACE:
+            return None                     # too small or too far to judge
+        emb = self.face_embedding(frame, box)
+        if emb is None:
+            return None
+        st.identity_last_check = now
+        sim = float(max(float(r @ emb) for r in st.face_refs))
+        st.identity_last_sim = sim
+        if sim >= IDENTITY_LEARN:
+            # A clear match: keep it, so a change of light later still matches
+            st.face_refs = st.face_refs[:1] + (st.face_refs[1:] + [emb])[-(IDENTITY_REFS - 1):]
+        st.identity_history = (st.identity_history + [sim < IDENTITY_MISMATCH])[-IDENTITY_WINDOW:]
+        if (sum(st.identity_history) >= IDENTITY_NEEDED
+                and now - st.identity_last_flag >= IDENTITY_FLAG_EVERY):
+            st.identity_last_flag = now
+            st.identity_history = []
+            return {
+                "reason": "The person at the camera does not look like the student who started the exam",
+                "type": "face_mismatch",
+            }
+        return None
 
     def _load_head_pose_model(self, model_dir: str, device: str):
         self.hp_compiled = None
@@ -562,7 +657,7 @@ class OpenVINOProctor:
 
     # Serious cases are never held back long: a phone or another person
     # shown again after a warning must be caught again quickly.
-    SERIOUS = ('multiple_faces', 'mobile_phone', 'book', 'laptop')
+    SERIOUS = ('face_mismatch', 'multiple_faces', 'mobile_phone', 'book', 'laptop')
     # A second face counts only if at least this share of the student's own
     # face width: background faces in a hall are much smaller (see check_frame)
     SECOND_FACE_RATIO = {'low': 0.55, 'medium': 0.5, 'high': 0.45}
@@ -784,6 +879,15 @@ class OpenVINOProctor:
 
                 # Get largest face for further analysis
                 box = max(boxes, key=lambda b: (b[2] - b[0]) * (b[3] - b[1]))
+
+                # Still the same student? (only with one face near the camera)
+                if len(near) == 1 and self.reid_compiled is not None:
+                    try:
+                        found = self._identity_check(frame, box, now)
+                        if found:
+                            violations_found.append(found)
+                    except Exception as e:
+                        log.warning(f"Identity check error: {e}")
                 x1, y1, x2, y2 = box
                 face_crop = frame[y1:y2, x1:x2]
                 if face_crop.size == 0:

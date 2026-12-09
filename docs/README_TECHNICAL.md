@@ -944,6 +944,20 @@ in two checks (6–9 s, where it used to take two 45 s polls). A frame without o
 is never a "different person". After a flag the next needs a fresh 2 of 3 and 30 s.
 `/face/exam-check` remains for older pages. Descriptors are compared, never stored.
 
+**On the server too (Dec 2026).** The browser's descriptor could be faked by someone who edits
+the page, so the vision worker also checks the face itself, from the frame it already decodes
+(`proctor_vision/openvino_vision.py`, `_identity_check`). At the **first calibration** the face is
+turned into 256 numbers by `face-reidentification-retail-0095` and stored in
+`student_exam.face_ref` (1 KB; sent with the worker config, so it survives a restart). Every 4 s,
+when exactly one face is near the camera and it is at least 60 px wide, the frame's face is
+compared (cosine) with the reference and up to 5 later clear matches (≥ 0.6, kept for changing
+light). Below 0.3 against all of them is a mismatch; **3 of the last 4** flag `face_mismatch`
+(severity high, frame as evidence), about 12–16 s after a swap, then not again for 30 s. A later
+calibration (page reloaded, another device) is compared with the stored face and flagged at once
+below 0.3. Browser and server share the 30 s quiet time, so one swap is reported once. Measured
+on rehearsal pictures of 19 students: no false flag on their own pictures; 290 of 342 simulated
+swaps caught within 6 checks. Cost: ~2 ms per check on the worker.
+
 At enrolment the frontal capture must show the **whole face**: the box at least 2% inside every
 edge, at least 15% of the frame wide, and not tall and narrow (width/height ≥ 0.55, a half-hidden
 face). The page refuses to capture a partial face and says why; the server checks the frontal
@@ -1272,7 +1286,7 @@ Sample files are in [docs/samples/](samples/).
 The full check (VAPT, 3 Dec 2026: 91 routes × 6 roles, stored XSS on 30 pages, traversal,
 socket, uploads, headers, secrets) is in [audit/VAPT_2026-12-03.md](audit/VAPT_2026-12-03.md);
 open items there: change the default admin password, close other services on the exam server,
-`chmod 600` the TLS key, a server-side face model for identity (descriptors come from the browser).
+`chmod 600` the TLS key. (The server-side face check for identity is now done.)
 
 ---
 

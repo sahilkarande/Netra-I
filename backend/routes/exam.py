@@ -757,10 +757,11 @@ def handle_calibration_binary(data):
             return
         cfg = vision_config(student_exam, student_exam.exam)
         db.session.commit()                 # hold no database connection while the worker runs
-        ok, start_objects = vision_pool.get_pool().calibrate(cfg, bytes(frame_buffer))
+        ok, start_objects, face = vision_pool.get_pool().calibrate(cfg, bytes(frame_buffer))
         if ok:
             student_exam = StudentExam.query.get(student_exam.id)
             student_exam.calibration_completed = True
+            _calibration_identity(student_exam, cfg, face, bytes(frame_buffer))
             if start_objects:
                 # Logged for the teacher; not a violation and not in the integrity score
                 db.session.add(ActivityLog(
@@ -774,6 +775,29 @@ def handle_calibration_binary(data):
             emit('calibration_result', {'success': False, 'message': 'Face error'})
     except Exception:
         log.exception('Calibration failed')
+
+
+def _calibration_identity(student_exam, cfg, face, frame_bytes):
+    """The first calibration's face is kept as the attempt's reference. A
+    later calibration (the page was reloaded, or a new device) by someone
+    else is flagged at once: that is when a stand-in would take over."""
+    from backend.services import identity_watch
+    from backend.services.proctor_vision.openvino_vision import IDENTITY_MISMATCH
+    if face.get('ref') and student_exam.face_ref is None:
+        student_exam.face_ref = face['ref']
+        cfg['face_ref'] = face['ref']          # the cached config, for a worker restart
+        return
+    sim = face.get('sim')
+    if sim is None or sim >= IDENTITY_MISMATCH or not cfg['rules'].get('identity_check', True):
+        return
+    exam = student_exam.exam
+    evidence = save_evidence(student_exam, exam, frame_bytes, 'face_mismatch')
+    payload = _record_flag(student_exam, exam, 'face_mismatch',
+                           f'A different person calibrated the camera after the start (similarity {sim:.2f})',
+                           evidence=evidence, severity='high')
+    identity_watch.note_flag(student_exam.id)
+    payload['message'] = IDENTITY_MESSAGE + ' This has been reported to your invigilator.'
+    emit('proctor_result', payload)
 
 
 def _record_flag(student_exam, exam, violation_type, message, evidence=None, severity='medium'):
@@ -890,8 +914,19 @@ def handle_frame_binary(data):
                 return
             vtype = details.get('violation_type', 'unknown')
             reason = details.get('reason') or details.get('message') or vtype.replace('_', ' ')
+            severity = 'medium'
+            if vtype == 'face_mismatch':
+                from backend.services import identity_watch
+                if identity_watch.recently_flagged(student_exam_id):
+                    # the browser's check already reported it: not twice
+                    emit('proctor_result', {'success': True, 'next_ms': next_ms})
+                    return
+                identity_watch.note_flag(student_exam_id)
+                severity = 'high'
             payload = _record_flag(student_exam, student_exam.exam, vtype, reason,
-                                   evidence=details.get('evidence_path'))
+                                   evidence=details.get('evidence_path'), severity=severity)
+            if vtype == 'face_mismatch':
+                payload['message'] = IDENTITY_MESSAGE + ' This has been reported to your invigilator.'
             payload['next_ms'] = next_ms
             emit('proctor_result', payload)
         else:

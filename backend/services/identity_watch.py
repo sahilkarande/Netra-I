@@ -98,6 +98,18 @@ def observe(attempt_id, user_id, descriptor, now=None):
     return {'distance': round(distance, 3), 'match': not mismatch, 'flag': flag}
 
 
+def note_flag(attempt_id, now=None):
+    """The server's own face check flagged: no second flag from here now."""
+    with _lock:
+        _last_flag[attempt_id] = time.time() if now is None else now
+        _history.pop(attempt_id, None)
+
+
+def recently_flagged(attempt_id, now=None):
+    now = time.time() if now is None else now
+    return now - _last_flag.get(attempt_id, 0) < FLAG_EVERY
+
+
 def forget(attempt_id):
     with _lock:
         _history.pop(attempt_id, None)
