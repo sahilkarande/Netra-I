@@ -107,6 +107,7 @@ references an outside host.
 |---|---|
 | Equipment check (camera, mic, network, second monitor) | Catch a broken webcam before the exam, not 20 minutes in |
 | Face identity + liveness challenge | Stop impersonation, including a photo or a phone screen |
+| ID card at the start (OCR of PRN and name, card photo vs face) | Mettl-style ID check, offline; unsure cases go to a person, never auto-rejected |
 | Calibration of the student's normal head position | A naturally tilted head is not "looking away" |
 | Autosave + local journal + retry with backoff | A Wi-Fi drop or a crash never loses an answer |
 | Server-side timer | Refreshing never grants extra time |
@@ -623,8 +624,10 @@ applied with `ALTER TABLE … ADD COLUMN` at start-up, translated for PostgreSQL
 | SQL checker | 2 s per query, new in-memory DB per run, browser Run via sql.js (700 KB) |
 | Capacity measured with 640×480 frames | 160 students, 0 errors, frames judged in 0.65 s typical (checks stretched to ~6 s) |
 | Security check | 91 routes × 6 roles; 1 critical (evidence path) fixed; 25 regression tests |
+| ID card | 3 OMZ models (~24 MB), ~90 ms per card; PRN ≤ 2 wrong digits; photo match ≥ 0.6 (0.3–0.6 needs the name) |
+| AI models in total | 9: 6 on the server (face, head pose, YOLOX, text detection, text recognition, face re-id), 3 in the browser (face-api.js) |
 | Identity flag | 2 mismatches in a row |
-| Tests | 570 |
+| Tests | 583 |
 
 ---
 
@@ -744,7 +747,7 @@ day). My notes on it are in `~/Downloads/Mettl_Platform_Technical_Analysis.md`.
 | Phone detection | ✓ | ✓ (clear sighting at once, else 2-of-3 with 1 s re-check) |
 | Coding / SQL practicals | ✓ (many languages) | ✓ SQL with hidden test cases, Run in browser; Python next |
 | Audio ("Speech Sense") | ✓ records audio | ✓ **no audio leaves the machine** |
-| Identity: selfie + ID + human authoriser | ✓ | Face + liveness challenge (no ID document yet) |
+| Identity: selfie + ID + human authoriser | ✓ | ✓ Face + liveness, ID card read on the server (PRN, name, photo), invigilator approves |
 | Liveness / anti-spoof | partial | **✓ random challenge + texture checks** |
 | Credibility Index | ✓ score only | **✓ score + explained reasons** |
 | Live proctoring | ✓ video, chat | ✓ snapshots, messages, pause, extra time |

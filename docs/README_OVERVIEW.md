@@ -297,6 +297,12 @@ counts if it is seen again. Keyboards, mice and monitors are never a problem: in
 on every desk. Laptops need a stricter check, because the back of a cubicle panel once looked
 like one. It needs one small model file that the installer downloads once.
 
+**ID card at the start.** Optional, per exam. Before the exam the student holds their college ID
+card next to their face. The system reads the PRN and name on the card and compares the photo on
+it with the student's face. A clear match is marked as checked; anything else (glare, a covered
+photo, a different PRN) goes to the invigilator, who sees the photo and approves or rejects it. It
+never turns a student away on its own.
+
 **Talking.** Optional, per exam. The microphone is never recorded: the student's own browser
 measures whether the sound looks like speech (in the voice range, rising and falling like
 syllables, louder than the room) and sends only those few numbers. A fan, a hum, a cough or a
@@ -436,6 +442,10 @@ Also on the exam screen:
   button; if the computer breaks, the invigilator can let them **move to another computer**
   straight away, with answers and time kept.
 
+**ID card** (when the exam asks for it): in the pre-exam check, *Show my ID card* opens the camera
+at the top of the screen with a guide box, counts down 3 seconds and takes one picture. The student
+sees "ID card checked" or "Your invigilator will check your card", and can continue either way.
+
 **Face sign-in** shows the camera and the current step ("Turn your head slowly to the left") at
 the top middle of the screen, just under the webcam, so the student never looks away from it to
 read the instructions.
@@ -564,6 +574,9 @@ strictness levels exist largely to compensate for this.
 **Some checks are new and should be tried in a rehearsal first.** Phone detection was tuned on
 photos from a real rehearsal (every visible phone found, no false alarms), but the new faster
 timing has not yet been tried live; talking detection was tuned on simulated sound.
+
+**ID cards are read by a webcam.** Small print, glare and cheap cameras send more cards to the
+invigilator to check by eye; the photo comparison only advises. Not yet tried with real cards.
 
 **SQL runs on SQLite.** Standard SQL works (joins, grouping, subqueries, window functions), but
 functions that exist only in MySQL or Oracle do not. Python practicals are not built yet.

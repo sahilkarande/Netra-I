@@ -306,6 +306,7 @@ The attempt — the hub every runtime table hangs off.
 | `student_answer` | `selected_answer`, `is_correct`, `points_earned`. Unanswered questions are materialised at scoring time with `selected_answer = "0"`. Written answers: `answer_text`, `marked_by`, `marked_at` (set when a person gave the mark), `feedback`. SQL answers: `auto_detail` (JSON per test case: passed, message, a key so unchanged answers are not re-run) |
 | `question_report` | A student's report that a question is wrong: `reason` (`no_correct`, `many_correct`, `unclear`, `typo`, `other`), `note`, `status` (`open` \| `resolved` \| `dismissed`), `resolved_by/at`. Unique per (attempt, question) |
 | `exam` (late columns) | `kind` (`mcq` \| `practical`), `practical_spec` (JSON: language, the exam's shared tables and test cases) |
+| `student_exam` (late columns) | `id_card_status` (`verified` \| `review` \| `approved` \| `rejected`), `id_card_detail` (JSON: reasons, PRN/name/photo results, words read), `id_card_path`, `id_card_at`, `id_card_tries` |
 | `users` (late columns) | `notifications_seen_id`, `notifications_cleared_id` (Updates: read up to / cleared up to), `proctor_defaults` |
 | `login_throttle` | Persistent lockout counters keyed by identifier or IP (`key`, `count`, `window_start`); survive restarts |
 | `activity_log` | Client-reported events (tab switches, recording attempts) and a mirror of every proctoring violation |
@@ -1193,6 +1194,9 @@ Sample files are in [docs/samples/](samples/).
 | POST | `/api/faculty/practical/<id>/settings` | timing, preset, who can sit, open/closed |
 | POST | `/faculty/exam/<id>/extend_time` | extra time for every running attempt (form or JSON); moves `end_time` too |
 | POST | `/api/notifications/clear` | Updates: Clear all, for this user only |
+| POST | `/api/exam/<attempt>/id-card` | student: one ID-card picture (base64 JPEG ≤ 2 MB, 3 tries), read in a vision worker |
+| GET | `/faculty/attempt/<attempt>/id-card.jpg` | staff of the exam: the ID-card photo (`no-store`) |
+| POST | `/api/faculty/attempt/<attempt>/action` | also `id_approve` / `id_reject` |
 
 ---
 
@@ -1233,6 +1237,7 @@ Sample files are in [docs/samples/](samples/).
 | Formulas in exported sheets | `csv_cell()` prefixes `= + - @` cells with `'` (VAPT-3) |
 | Student SQL touching the server | Runs in worker processes: new in-memory database, 2 s limit, size limits, read-only authorizer, no ATTACH/PRAGMA/extensions, JSON replies |
 | Hidden test cases leaking | The exam page gets `student_view()` only: sample rows, neutral column headers |
+| Someone else's ID card | Verified only with PRN **and** card photo matching the face; otherwise a person decides; photos staff-only, deleted with evidence |
 
 The full check (VAPT, 3 Dec 2026: 91 routes × 6 roles, stored XSS on 30 pages, traversal,
 socket, uploads, headers, secrets) is in [audit/VAPT_2026-12-03.md](audit/VAPT_2026-12-03.md);
