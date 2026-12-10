@@ -331,6 +331,26 @@ def attempt_deadline(student_exam, now=None):
     return student_exam.started_at + timedelta(minutes=exam.duration_minutes, seconds=seconds)
 
 
+# Time allowed for the checks before the questions (camera, devices,
+# calibration, ID card). Beyond this the clock runs anyway, so a student
+# cannot sit on the setup screens with the paper in the page.
+SETUP_ALLOWANCE_SEC = 15 * 60
+
+
+def begin_questions(student_exam, now=None):
+    """The questions are on screen: start the clock now. The setup time
+    (up to SETUP_ALLOWANCE_SEC) is not counted. Only the first call counts,
+    so a reload never resets the clock."""
+    from datetime import timedelta
+    if student_exam.questions_at is not None or student_exam.completed or not student_exam.started_at:
+        return False
+    now = now or datetime.utcnow()
+    setup = max(0.0, (now - student_exam.started_at).total_seconds())
+    student_exam.started_at += timedelta(seconds=min(setup, SETUP_ALLOWANCE_SEC))
+    student_exam.questions_at = now
+    return True
+
+
 def remaining_seconds(student_exam, now=None):
     now = now or datetime.utcnow()
     deadline = attempt_deadline(student_exam, now)

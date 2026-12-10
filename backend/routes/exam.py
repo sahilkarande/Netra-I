@@ -471,6 +471,21 @@ def submit_exam(student_exam_id):
 
     return redirect(url_for('student.student_exam_result', student_exam_id=student_exam_id))
 
+@exam_bp.route('/api/exam-begin/<int:student_exam_id>', methods=['POST'])
+@login_required
+def api_begin_questions(student_exam_id):
+    """The questions screen opened: the clock starts now (setup not counted)."""
+    from backend.services.exam_service import begin_questions, remaining_seconds
+    student_exam = StudentExam.query.get_or_404(student_exam_id)
+    if student_exam.student_id != current_user.id:
+        return jsonify({"error": "Unauthorized"}), 403
+    if not attempt_device.is_current(student_exam):
+        return _moved_response()
+    if begin_questions(student_exam):
+        db.session.commit()
+    return jsonify({"remaining_seconds": remaining_seconds(student_exam)})
+
+
 @exam_bp.route('/api/update-tabcount/<int:student_exam_id>', methods=['POST'])
 @login_required
 def api_update_tabcount(student_exam_id):

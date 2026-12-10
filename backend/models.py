@@ -449,6 +449,9 @@ class StudentExam(db.Model):
     # face-reidentification-retail-0095. Later frames are compared with it
     # (proctor_vision/openvino_vision.py, identity on the server).
     face_ref = db.Column(db.LargeBinary)
+    # When the questions first appeared (after the checks and calibration).
+    # The clock starts here, not at Start (exam_service.begin_questions).
+    questions_at = db.Column(db.DateTime)
 
     @property
     def is_paused(self):

@@ -769,7 +769,12 @@ body.nx-exam { background: var(--bg-canvas); }
   .sc-top { grid-template-columns: minmax(0, 1fr) auto; }
   .sc-brand { display: none; }
   .sc-top .sc-header-info { padding-left: 0; border-left: 0; }
-  .sc-col, .sc-cam-panel { overflow: visible; }
+  .sc-layout { grid-auto-rows: auto; min-height: 0; }
+  /* On a phone every card takes the height its content needs: nothing
+     shrinks, so the sections never overlap */
+  .sc-col, .sc-cam-panel { overflow: visible; min-height: auto; height: auto; }
+  .sc-col > *, .sc-cam-panel > * { flex-shrink: 0; }
+  .sc-tag-row { flex-wrap: wrap; overflow: visible; -webkit-mask-image: none; mask-image: none; }
   .exam-2col { grid-template-columns: minmax(0, 1fr); }
   #panel-left {
     position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--border);

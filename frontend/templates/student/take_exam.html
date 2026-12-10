@@ -878,6 +878,7 @@ MAIN EXAM UI (2-col: left nav + main)
     urls: {
       save: "{{ url_for('exam.save_answer') }}",
       tabUpd: "{{ url_for('exam.api_update_tabcount', student_exam_id=student_exam.id) }}",
+      begin: "{{ url_for('exam.api_begin_questions', student_exam_id=student_exam.id) }}",
       logAct: "{{ url_for('exam.api_log_activity',   student_exam_id=student_exam.id) }}",
       status: "{{ url_for('exam.api_check_exam_status', student_exam_id=student_exam.id) }}",
       submit: "{{ url_for('exam.submit_exam', student_exam_id=student_exam.id) }}",
@@ -1549,6 +1550,10 @@ MAIN EXAM UI (2-col: left nav + main)
     box.addEventListener('change', sync);
     sync();
   })();
+  /* A phone's own microphones are named "Headset earpiece", "Speakerphone":
+     built in, not a headset someone plugged in */
+  const BUILT_IN_MIC = /earpiece|speakerphone|built-?in|internal/i;
+
   function beginIfConsented() {
     const box = g('instrConsent');
     if (box && !box.checked) { box.focus(); return; }
@@ -1572,6 +1577,11 @@ MAIN EXAM UI (2-col: left nav + main)
     document.querySelectorAll('.question-slide').forEach((_, i) => renderMark(i));
     showQ(0);
     startTimer();
+    /* The clock starts now, not at Start: the setup checks are not counted */
+    fetch(CFG.urls.begin, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+      .then(r => r.json()).then(d => {
+        if (typeof d.remaining_seconds === 'number') { S.secs = d.remaining_seconds; renderTimer(); }
+      }).catch(() => {});
     S._autoT = setInterval(pushAnswers, 20000);
     S._pollT = setInterval(pollStatus, 15000);
     /* Local edits from before a refresh or crash go back to the server now */
@@ -2737,7 +2747,7 @@ MAIN EXAM UI (2-col: left nav + main)
       const count = mics.length;
       let micTags = mics.map((m, i) => {
         const label = m.label || `Microphone ${i + 1}`;
-        const isExternal = /usb|external|headset|headphone|bluetooth|bt|airpod|jabra|plantronics|logitech/i.test(label);
+        const isExternal = /usb|external|headset|headphone|bluetooth|bt|airpod|jabra|plantronics|logitech/i.test(label) && !BUILT_IN_MIC.test(label);
         return tag((isExternal ? 'External: ' : '') + label, isExternal ? 'st-warn' : 'st-ok');
       }).join('');
       const state = count === 0 ? 'warn' : 'ok';
@@ -2795,7 +2805,7 @@ MAIN EXAM UI (2-col: left nav + main)
 
       /* External microphones — only flag Bluetooth headsets and known external brands */
       /* Do NOT flag 'usb' — built-in audio controllers often report as USB internally */
-      const extMics = mics.filter(m => m.label && /bluetooth|airpod|headset|jabra|plantronics|sennheiser|corsair|steelseries|gaming/i.test(m.label));
+      const extMics = mics.filter(m => m.label && /bluetooth|airpod|headset|jabra|plantronics|sennheiser|corsair|steelseries|gaming/i.test(m.label) && !BUILT_IN_MIC.test(m.label));
       if (extMics.length > 0) {
         extMics.forEach(m => { devTags += tag((m.label.slice(0, 24) || 'External Mic'), 'st-warn'); });
         devState = 'warn';
@@ -3176,7 +3186,7 @@ MAIN EXAM UI (2-col: left nav + main)
       /* Only flag virtual/OBS cameras — NOT 'usb' cameras (built-in cams can have usb in name) */
       const extCams = cams.filter(c => c.label && /virtual|obs|snap|droidcam|iriun|elgato|avermedia/i.test(c.label));
       /* Only flag Bluetooth headsets and known gaming/office headset brands — NOT generic 'usb' */
-      const extMics = mics.filter(m => m.label && /bluetooth|airpod|headset|jabra|plantronics|sennheiser|corsair|steelseries|gaming/i.test(m.label));
+      const extMics = mics.filter(m => m.label && /bluetooth|airpod|headset|jabra|plantronics|sennheiser|corsair|steelseries|gaming/i.test(m.label) && !BUILT_IN_MIC.test(m.label));
       const isExtended = window.screen && window.screen.isExtended;
       const isBadResolution = window.screen.width > 2560;
       const screenIssue = !allowScreens && !!(isExtended || isBadResolution);

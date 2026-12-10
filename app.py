@@ -65,6 +65,7 @@ LATE_COLUMNS = {
         'id_card_at': 'DATETIME',
         'id_card_tries': 'INTEGER DEFAULT 0',
         'face_ref': 'BLOB',
+        'questions_at': 'DATETIME',
     },
     'question': {
         'scoring': "VARCHAR(10) DEFAULT 'normal'",
