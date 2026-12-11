@@ -222,6 +222,17 @@ class VisionPool:
 
     # ── What the routes use ─────────────────────────────────────────────
 
+    def overloaded(self):
+        """True when the workers cannot keep up with every active student
+        even at the longest interval: new students should wait."""
+        if self._inline is not None:
+            return False
+        ms = [w.recent_ms for w in self.workers if w.recent_ms]
+        if not ms:
+            return False
+        capacity = sum(1000.0 / m for m in ms) * self.n / len(ms)
+        return len(self._active) / (capacity * 0.85) > MAX_FRAME_INTERVAL
+
     def frame_interval(self, base):
         """Seconds between checks of one student: `base`, stretched when the
         workers cannot keep up with every active student at that rate."""
@@ -288,6 +299,8 @@ class VisionPool:
             face['ref'] = reply['face_ref']
         if reply.get('face_sim') is not None:
             face['sim'] = reply['face_sim']
+        if reply.get('state'):
+            face['state'] = reply['state']
         return bool(reply.get('ok')), reply.get('start_objects') or [], face
 
     def id_card(self, attempt_id, jpeg, prn, name):

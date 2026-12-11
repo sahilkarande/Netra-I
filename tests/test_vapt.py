@@ -167,7 +167,7 @@ def _routes(app):
             yield r.rule, m
 
 
-PUBLIC = {'/', '/login', '/register', '/logout', '/verify-otp', '/resend-otp', '/password-hint',
+PUBLIC = {'/', '/health', '/login', '/register', '/logout', '/verify-otp', '/resend-otp', '/password-hint',
           '/face/challenge', '/face/login', '/face/available'}
 
 

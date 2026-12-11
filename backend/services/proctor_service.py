@@ -133,6 +133,14 @@ def evidence_dir_for(student_exam, exam):
     return os.path.join('frontend', 'static', 'violations', f'{exam_title_safe}_{exam_date}', str(student_prn))
 
 
+def _json_or_none(text):
+    import json
+    try:
+        return json.loads(text) if text else None
+    except (TypeError, ValueError):
+        return None
+
+
 def vision_config(student_exam, exam):
     """What a vision worker needs to set up this attempt's proctoring
     (services/vision_worker.py). Built once per attempt and cached."""
@@ -155,6 +163,7 @@ def vision_config(student_exam, exam):
             'warnings': int(student_exam.total_violations or 0),
             # The face from the first calibration (identity on the server)
             'face_ref': student_exam.face_ref,
+            'calibration': _json_or_none(student_exam.calibration_state),
         }
         _vision_configs[student_exam.id] = cfg
     return cfg

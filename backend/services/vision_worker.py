@@ -88,6 +88,30 @@ def make_thumb(frame, width=THUMB_WIDTH):
         return None
 
 
+# Calibration kept in the database and handed back after a restart
+CALIB_FIELDS = ('baseline_yaw', 'baseline_pitch', 'baseline_roll',
+                'baseline_cx', 'baseline_cy', 'baseline_w', 'baseline_h')
+
+
+def calibration_state(state):
+    out = {k: (None if getattr(state, k) is None else float(getattr(state, k))) for k in CALIB_FIELDS}
+    out['start_objects'] = [[str(k), [int(v) for v in box]] for k, box in (state.start_objects or [])]
+    return out
+
+
+def restore_calibration(state, saved):
+    if not isinstance(saved, dict):
+        return
+    for k in CALIB_FIELDS:
+        v = saved.get(k)
+        if isinstance(v, (int, float)):
+            setattr(state, k, float(v))
+    objs = saved.get('start_objects')
+    if isinstance(objs, list):
+        state.start_objects = [(str(k), tuple(int(v) for v in box)) for k, box in objs
+                               if isinstance(box, (list, tuple)) and len(box) == 4]
+
+
 # ── The engines ─────────────────────────────────────────────────────────────
 
 class Engines:
@@ -106,6 +130,7 @@ class Engines:
                                  evidence_dir=cfg['evidence_dir'])
             state.warning_count = int(cfg.get('warnings') or 0)
             vision = OpenVINOProctor(state, device='CPU', feature_flags=cfg['flags'])
+            restore_calibration(state, cfg.get('calibration'))
             if cfg.get('face_ref'):
                 vision.set_face_ref(cfg['face_ref'])   # after a restart: the face from the first calibration
             inst = (state, vision)
@@ -149,6 +174,7 @@ class Engines:
                 return {'ok': False}
             vision.calibrate([frame] * 5)
             reply = {'ok': True, 'start_objects': vision.learn_start_objects(frame)}
+            reply['state'] = calibration_state(vision.state)
             # Identity: the first calibration's face becomes the reference for
             # the whole attempt; a later one (page reloaded) is compared with it.
             emb = vision.face_embedding(frame, boxes[0])

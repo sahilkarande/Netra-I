@@ -452,6 +452,10 @@ class StudentExam(db.Model):
     # When the questions first appeared (after the checks and calibration).
     # The clock starts here, not at Start (exam_service.begin_questions).
     questions_at = db.Column(db.DateTime)
+    # The vision worker's calibration (head-pose baseline, things already in
+    # view at the start), JSON. A restarted server hands it back to the
+    # worker, so nothing is re-learned mid-exam (vision_worker.CALIB_FIELDS).
+    calibration_state = db.Column(db.Text)
 
     @property
     def is_paused(self):

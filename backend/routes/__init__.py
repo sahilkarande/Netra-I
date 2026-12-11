@@ -21,5 +21,18 @@ def register_blueprints(app: Flask):
     app.register_blueprint(sql_bp)
     app.register_blueprint(practical_bp)
     app.register_blueprint(py_bp)
+
+    @app.route('/health')
+    def health():
+        from flask import jsonify, request
+        from flask_login import current_user
+        from backend.services import health as h
+        snap = h.snapshot(app)
+        busy = h.busy_reason(app, snap)
+        out = {'status': 'busy' if busy else 'ok'}
+        local = request.remote_addr in ('127.0.0.1', '::1')
+        if local or (current_user.is_authenticated and current_user.role == 'admin'):
+            out.update(snap, busy=busy)
+        return jsonify(out), 200
     
     log.info("All blueprints registered successfully!")

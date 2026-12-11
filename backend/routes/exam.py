@@ -124,6 +124,15 @@ def start_exam(exam_id):
         if reason:
             flash(reason, 'error')
             return redirect(url_for('student.student_dashboard'))
+        # A full server asks new students to wait a moment; those already
+        # writing are never turned away (services/health.py)
+        from flask import current_app
+        from backend.services.health import busy_reason
+        busy = busy_reason(current_app)
+        if busy:
+            log.warning('Exam start refused for user %s: %s', current_user.id, busy)
+            flash(busy + ' Please try again in a minute.', 'warning')
+            return redirect(url_for('student.student_dashboard'))
 
     if not student_exam:
         student_exam = StudentExam(
@@ -776,6 +785,10 @@ def handle_calibration_binary(data):
         if ok:
             student_exam = StudentExam.query.get(student_exam.id)
             student_exam.calibration_completed = True
+            if face.get('state'):
+                import json
+                student_exam.calibration_state = json.dumps(face['state'])
+                cfg['calibration'] = face['state']      # the cached config, for a worker restart
             _calibration_identity(student_exam, cfg, face, bytes(frame_buffer))
             if start_objects:
                 # Logged for the teacher; not a violation and not in the integrity score

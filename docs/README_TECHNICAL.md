@@ -1575,3 +1575,16 @@ against a live database; use the admin SQL console instead.
 | Security check (VAPT) | evidence path bypass closed, lockout per account and computer, safe CSV cells, CSP and redirect hardening | §12, `audit/VAPT_2026-12-03.md` |
 | Stuck students | camera Try again with a reason per failure, connection-lost banner, Move to another computer in the live console | §9 |
 | UI fixes | Updates panel lives on `<body>` (sticky sidebar clipped it), integrity bands padded, live console spacing | — |
+
+---
+
+## Running an exam safely (Dec 2026)
+
+| Need | How |
+|---|---|
+| Ready? | `venv/bin/python scripts/preflight.py` before every exam: admin password, TLS key, open ports, server IP vs the Android app, models, offline libraries, Python sandbox, disk, memory, clock, file limit, database check, backup place. FAIL = fix first. |
+| Restarts itself | `sh scripts/install_service.sh` installs `deploy/netra.service` (systemd user service, `Restart=always`, 65535 open files). Log: `journalctl --user -u netra -f`. |
+| Survives a restart | Answers, timers, pauses, warnings, the identity face (`face_ref`) and now the calibration (`calibration_state`: head-pose baseline, objects learned as background) are in the database and handed back to the vision worker; pages reconnect and keep sending frames. |
+| Backups | `services/backup.py`: SQLite online backup every 5 min (`NETRA_BACKUP_EVERY`), newest 48 kept (`NETRA_BACKUP_KEEP`), in `instance/backups` or `NETRA_BACKUP_DIR` (use a USB stick). Restore: stop the server, copy the newest file over `instance/exam_platform.db`, start. |
+| Health | `GET /health`: `{"status": "ok"|"busy"}` for anyone; full detail (workers, waiting frames, check interval, load, memory, disk, open files, active students, last backup) for an admin or from the server itself. |
+| Overload | New exam starts wait ("try again in a minute") when the vision workers cannot keep up even at the 15 s interval, memory < 400 MB, disk < 1 GB or open files > 85% of the limit. Students already writing are never refused. The open-file limit is raised to the hard limit at start-up. |

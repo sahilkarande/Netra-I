@@ -1,0 +1,20 @@
+# Netra-I as a systemd user service: started at login, restarted within a few
+# seconds if it ever stops. Installed by scripts/install_service.sh.
+[Unit]
+Description=Netra-I exam server
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/Project2/Netra-I
+ExecStart=%h/Project2/Netra-I/venv/bin/python app.py --ssl
+Restart=always
+RestartSec=3
+# One open file per student socket: lift the usual 1024
+LimitNOFILE=65535
+Environment=PYTHONUNBUFFERED=1
+# Database copies every 5 minutes; point this at a USB stick or second disk
+# Environment=NETRA_BACKUP_DIR=/media/usb/netra-backups
+
+[Install]
+WantedBy=default.target

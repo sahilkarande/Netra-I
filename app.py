@@ -66,6 +66,7 @@ LATE_COLUMNS = {
         'id_card_tries': 'INTEGER DEFAULT 0',
         'face_ref': 'BLOB',
         'questions_at': 'DATETIME',
+        'calibration_state': 'TEXT',
     },
     'question': {
         'scoring': "VARCHAR(10) DEFAULT 'normal'",
@@ -635,6 +636,10 @@ if __name__ == '__main__':
     start_attempt_sweeper(app, socketio)
     from backend.services.retention import start_sweeper as start_retention_sweeper
     start_retention_sweeper(app, socketio)
+    from backend.services.backup import start_backups
+    start_backups(app, socketio)
+    from backend.services.health import raise_file_limit
+    raise_file_limit()
 
     run_kwargs = {
         "debug": debug,
