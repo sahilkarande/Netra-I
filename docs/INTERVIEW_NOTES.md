@@ -51,14 +51,19 @@ laptop handled 300 simulated students.
 - It covers the whole exam: question upload from Excel, sections, MCQ and written answers,
   automatic and manual marking, results, PDFs, analytics.
 - Identity is checked with face recognition plus a liveness challenge (random head movements),
-  so a photo or a phone screen held up to the camera fails.
+  so a photo or a phone screen held up to the camera fails; an optional ID card is read on the
+  server; and during the exam the server re-identifies the face from the camera frames itself.
+- Practical exams: SQL and Python, with hidden test cases. Students Run in the browser; marks come
+  from the server, where Python runs in a bubblewrap sandbox.
 - It is built for fairness: warnings are gentle, signals must persist before they count, each
   student is measured against their own posture, and the AI only flags; people decide.
 - It is built for privacy: no video, snapshots are thrown away unless something was flagged,
   the microphone sends only four numbers every two seconds, evidence is deleted 30 days after
   results.
 - Engineering highlights: computer vision with OpenVINO on CPU, vision in separate worker
-  processes paced to the hardware, persistent security controls, and 436 automated tests.
+  processes paced to the hardware, persistent security controls, ops tooling for exam day
+  (pre-exam check, backups every 5 min, health page, self-restarting service), an Android app,
+  and 626 automated tests.
 
 **My role.** I designed and built it end to end: the Flask backend, the exam runtime in the
 browser, the computer-vision pipeline, the live console, the design system, the tests and the
@@ -99,7 +104,7 @@ references an outside host.
 | Student import with random temporary passwords, one-time credentials sheet | A shared default password lets anyone sign in as a classmate |
 | Access key read out in the hall | Nobody starts early or from home; the paper is not even sent before the key |
 | Per-exam proctoring switches and three strictness levels | A home exam and a supervised hall need different tolerance |
-| Practical exams (SQL): database once, questions with hidden test cases, own workspace | Practical skills are tested by running code, not by choosing options |
+| Practical exams (SQL and Python): hidden test cases, own workspace; SQL has one database per exam | Practical skills are tested by running code, not by choosing options |
 
 ### During the exam (student)
 
@@ -109,6 +114,8 @@ references an outside host.
 | Face identity + liveness challenge | Stop impersonation, including a photo or a phone screen |
 | ID card at the start (OCR of PRN and name, card photo vs face) | Mettl-style ID check, offline; unsure cases go to a person, never auto-rejected |
 | Calibration of the student's normal head position | A naturally tilted head is not "looking away" |
+| Instruction sheet + consent checkbox before *Begin* (logged) | Students know what is monitored and agree to it, on record |
+| Clock starts when the questions appear (setup up to 15 min not counted) | A slow camera or ID card check must not eat into exam time |
 | Autosave + local journal + retry with backoff | A Wi-Fi drop or a crash never loses an answer |
 | Server-side timer | Refreshing never grants extra time |
 | Mark for review, question filter, jump list | Exam-taking comfort expected from commercial platforms |
@@ -119,6 +126,9 @@ references an outside host.
 | Face scan instructions at the top middle, under the webcam | Reading instructions in a corner turned the face away from the camera |
 | Camera *Try again* with a reason, connection-lost banner | Most rehearsal problems were cameras and Wi-Fi, not cheating |
 | SQL editor with Run in the browser | Students try their query on the sample rows before submitting |
+| Python editor with Run in the browser (Pyodide) | Students try their program on the sample input with no server load |
+| Android app (WebView) | Students with only a phone can sit the exam; the pre-check fits a phone screen |
+| Updates in the sidebar, Clear all | Every role sees what happened (submitted, time up, results out) without asking |
 
 ### During the exam (invigilator)
 
@@ -129,6 +139,19 @@ references an outside host.
 | Pause one student or everyone (the clock really stops) | Fire alarm, power cut, identity check |
 | Extra time for one student, end one attempt | Accommodations and genuine incidents |
 | Extra time for everyone (moves the closing time too); Move a student to another computer | A late start for the hall; a laptop that dies mid-exam |
+| Approve / reject an ID card the system was unsure about, with the photo | OCR on a webcam is not reliable enough to turn anyone away by itself |
+| "Different person" flag from the server's own face check | A stand-in after the start is caught in ~12–16 s, even if the page was tampered with |
+
+### Exam day (admin)
+
+| Feature | Why |
+|---|---|
+| `scripts/preflight.py`: 15 checks, PASS / WARN / FAIL | Weak admin password, a world-readable TLS key or a missing model must be found before the hall fills, not during |
+| SQLite online backup every 5 min, newest 48 kept, can go to a USB stick | A dead disk mid-exam loses at most 5 minutes |
+| systemd user service, `Restart=always`, 65535 open files | A crash comes back in seconds; one socket per student needs more than the usual 1024 files |
+| Calibration and identity face stored in the DB, handed back to the vision worker | A restart does not recalibrate or forget who is writing |
+| `GET /health`: ok / busy for anyone, detail for admin | One place to see load, memory, disk, last backup |
+| Busy guard: new starts wait when the server is full | Students already writing keep their check rate; newcomers retry in a minute |
 
 ### After the exam
 
@@ -154,11 +177,13 @@ graph LR
         CAM[Webcam frame<br/>every 4-15 s]
         MIC[Speech meter<br/>4 numbers / 2 s]
         FA[face-api.js<br/>identity descriptors]
+        PY[Pyodide / sql.js<br/>Run button]
     end
     subgraph Server["Exam server (one machine)"]
         WEB[Flask + Socket.IO<br/>eventlet web process]
         POOL[vision_pool<br/>routing + pacing]
         W1[Vision worker process<br/>OpenVINO models]
+        SB[bubblewrap sandboxes<br/>Python marking]
         DB[(SQLite WAL)]
         EV[Evidence JPEGs]
     end
@@ -171,18 +196,22 @@ graph LR
     WEB --> POOL -- stdin/stdout pipe --> W1
     W1 --> EV
     WEB --> DB
-    STAFF -- HTTPS + 5 s poll --> WEB
+    WEB --> SB
+    STAFF -- HTTPS + Socket.IO push --> WEB
 ```
 
 **Flow of one camera frame.**
 
-1. The browser draws the webcam into a 320×240 canvas and sends a ~20 KB JPEG as binary over the
-   WebSocket.
+1. The browser draws the webcam into a 640×480 canvas (320×240 until December: a held phone was
+   too small to detect) and sends a JPEG as binary over the WebSocket, with the face-api.js
+   descriptor of that frame (512 bytes) when exactly one clear face is in it.
 2. The web process checks the student owns the attempt on this device, applies pacing, and keeps
    a small snapshot for the live console if one is due.
 3. It releases its database connection and hands the frame to the student's vision worker.
-4. The worker decodes it and runs face detection, head pose and (optionally) phone detection,
-   compares against the student's own baseline, and decides normal / warning / terminate.
+4. The worker decodes it and runs phone detection (on by default), face detection and head pose,
+   compares against the student's own baseline, and every 4 s re-identifies the face against the
+   one from the first calibration. It reports normal or a warning; the web process decides
+   auto-submit from the faculty's rules.
 5. On a warning the web process writes the violation (with an evidence photo path) and tells the
    student gently; every reply carries `next_ms`, when the server wants the next frame.
 
@@ -199,11 +228,15 @@ graph LR
 | Realtime | **Flask-SocketIO on eventlet** | Binary frames and server pushes (pause, messages, force-end) to thousands of open connections with green threads |
 | AI runtime | **Intel OpenVINO** | Fast CPU inference, no GPU needed, runs fully offline, ships optimised pretrained models |
 | Image ops | **OpenCV** | JPEG decode, resize, NMS, drawing evidence boxes |
-| Face recognition in browser | **face-api.js** (TensorFlow.js) | The face *descriptor* is computed on the student's machine, so no face image is uploaded for the in-exam identity check |
+| Face recognition in browser | **face-api.js** (TensorFlow.js) | Enrolment, face sign-in and a fast in-exam check; computed on the student's machine |
+| Face re-id on server | **face-reidentification-retail-0095** (OpenVINO, 256-d) | The server cannot trust a browser-computed descriptor; it re-checks from the frame it already decodes |
+| Code Run in browser | **Pyodide 0.26.4** (CPython 3.12 WASM, 14 MB) and **sql.js** (700 KB), vendored, in Web Workers | Instant feedback, no server load, works offline |
+| Code marking on server | **bubblewrap** (`bwrap`) + rlimits + Python audit hook | Real isolation without Docker; already on Ubuntu 24.04 |
+| Phone app | Android **WebView**, built with SDK build tools only (`mobile/android/build.sh`) | No Gradle, no Android Studio; the exam pages are the app |
 | Database | **SQLAlchemy + SQLite (WAL)** | Zero setup for a lab; WAL allows concurrent readers; the URL can point at PostgreSQL |
 | PDFs | **ReportLab** | Result and batch reports |
 | Frontend | Jinja templates + vanilla JS + my own **design system** | No build step, works offline, fast on old lab PCs |
-| Tests | **pytest** (+ node for JS parsing and simulations) | 436 tests, including real worker processes and eventlet behaviour |
+| Tests | **pytest** (+ node for JS parsing and simulations) | 626 tests, including real worker processes, eventlet behaviour and sandbox attacks |
 
 **Why not React / Node / a cloud stack?** A single offline install for a college lab matters more
 than fashion. No bundler, no CDN, no cloud account.
@@ -305,7 +338,10 @@ than fashion. No bundler, no CDN, no cloud account.
   reset it, and every reset is audited.
 - **Matching:** Euclidean distance ≤ **0.52** for a frontal match; **0.68** for the in-exam swap
   check, where head angle varies. Consistency checks reject enrolments whose samples disagree.
-- **Why in the browser:** during the exam only the 128 numbers are sent, never a face image.
+- **Why in the browser:** enrolment and sign-in send numbers, not face images, and the in-exam
+  check costs the server nothing. **The catch:** anything computed in the browser can be faked by
+  someone who edits the page, so since December the server also re-identifies the face itself
+  (§6.12).
 
 ### 6.5 Liveness — presentation attack detection (PAD)
 
@@ -415,19 +451,6 @@ features meet the goal with nothing to download.
   checked by running it), publish to batches. Changing the database re-checks every question's
   correct answer first and saves nothing if one breaks.
 
-### 6.11 Python practicals — running untrusted code safely
-
-- **Same idea as SQL:** compare **outputs** on test inputs (one sample, hidden ones), never code.
-- **Browser Run:** Pyodide (CPython 3.12 in WebAssembly, 14 MB, vendored) in a Web Worker,
-  preloaded during the pre-exam check (~2.5 s), killed and restarted after 4 s of looping.
-- **Server marking — defence in depth:** bubblewrap (all namespaces: no network, project and /etc
-  invisible, read-only system, empty /work) + rlimits (CPU, memory, file size, files) + wall-clock
-  kill of the process group + an **audit hook** inside Python that refuses fork/exec/system,
-  subprocess, sockets and ctypes. Why the hook: the machine can't cap processes per sandbox
-  (RLIMIT_NPROC counts the whole user), so a fork bomb must never start. Audit hooks can't be removed.
-- **Bug I made and caught:** a scripted edit replaced a function body with a placeholder; caught by
-  reading the file before running the tests.
-
 ### 6.10 ID card at the start — OCR and a second face model
 
 - **Flow:** the student holds the ID card next to their face; one frame is read on the server.
@@ -442,6 +465,65 @@ features meet the goal with nothing to download.
 - **Policy:** verified only with the PRN *and* the photo; a covered photo goes to a person. Nothing
   is rejected automatically: the invigilator approves or rejects from the live console, and a
   rejection becomes an identity flag with the photo as evidence.
+
+### 6.11 Python practicals — running untrusted code safely
+
+- **Same idea as SQL:** compare **outputs** on test inputs (one sample, up to 10 in all, the rest
+  hidden), never code. Output is compared line by line; trailing spaces and blank lines at the end
+  never matter; ignore case / extra spaces are options; part marks per test case if wanted. Saving
+  a question runs the teacher's correct program on every input and stores the expected outputs.
+- **Two places code runs, for two different reasons:**
+
+  | | Browser: **Pyodide** | Server: **bubblewrap** |
+  |---|---|---|
+  | Used for | the student's **Run** on the sample input | **marks** (every test case) and the teacher's Check |
+  | Why there | instant, no server CPU, works offline | the browser can be tampered with, and hidden inputs must never leave the server |
+  | Isolation | Web Worker, fresh namespace per run, killed and restarted after 4 s | one sandbox per test case (below) |
+  | Cost | ~2.5 s to load, preloaded during the pre-exam check | ~20 ms per run, at most 4 at once (`NETRA_PY_PARALLEL`) |
+
+- **Server sandbox — defence in depth** (`services/py_judge.py`): bubblewrap with every namespace
+  unshared (no network at all, own PIDs), `/usr` read-only, the project, `/home` and `/etc`
+  invisible, an empty `/work`; rlimits (CPU 3 s, memory 256 MB, file size 1 MB, open files); a
+  wall-clock kill of the whole process group; output capped at 64 000 characters; and an **audit
+  hook** inside Python that refuses fork/exec/system/spawn, subprocess, sockets and ctypes. A
+  program that times out is not run on the other cases.
+- **Why the audit hook:** the machine can't cap processes per sandbox (`RLIMIT_NPROC` counts the
+  whole user), so a fork bomb must never start. Audit hooks can't be removed from inside.
+- **Why bubblewrap and not Docker:** it is already on Ubuntu 24.04, needs no daemon or root, and
+  starts in milliseconds; a container per test case would be slower and one more thing to install
+  in a lab.
+- **Tested:** every attack in `tests/test_python_questions.py` is refused: fork, `os.system`,
+  subprocess, ctypes, a socket, reading the project or `/etc/passwd`, writing to `/usr`, a 10 GB
+  string, a 100 MB file, endless loops, huge output.
+- **Bug I made and caught:** a scripted edit replaced a function body with a placeholder; caught by
+  reading the file before running the tests.
+
+### 6.12 Identity during the exam — why the server checks the face itself
+
+- **Before:** the browser computed a face-api.js descriptor for each frame and the server compared
+  it with the enrolment (2 of the last 3 mismatching at distance 0.68 → flag). Fast, but the
+  descriptor comes from the student's own machine: someone who edits the page can send the
+  registered student's numbers forever while a friend sits the exam. (Self-VAPT finding VAPT-8.)
+- **Now (server-side):** the vision worker already decodes every frame for face detection. At the
+  **first calibration** it turns the face into 256 numbers with
+  `face-reidentification-retail-0095` and stores them in `student_exam.face_ref` (1 KB). Every
+  4 s, when exactly one face is near the camera and at least 60 px wide, it compares (cosine) the
+  frame's face with that reference and up to 5 later clear matches (≥ 0.6, kept so changing light
+  still matches).
+- **Decision:** below **0.3** against all references is a mismatch; **3 of the last 4** checks →
+  `face_mismatch` (high severity, frame as evidence), about 12–16 s after a swap; then quiet for
+  30 s (shared with the browser check, so one swap is reported once). A later calibration (reload,
+  another device) by someone else is compared with the stored face and flagged at once.
+- **Why these numbers:** on rehearsal frames the same student scored 0.46–0.77 and different
+  students mostly ~0.2, so 0.3 sits in the gap; 3 of 4 absorbs a single bad frame. Measured on
+  pictures of 19 students: no false flag on their own pictures; 290 of 342 simulated swaps caught
+  within 6 checks. ~2 ms per check.
+- **Why "exactly one face near the camera":** a classmate behind, or a neighbour, is never the one
+  compared; a hand or phone over the face gives no face and counts neither way.
+- **Survives a restart:** `face_ref` goes back to the worker with the attempt's config.
+- **What is still browser-trusted:** face *sign-in* at the login page (password sign-in is the
+  strong path). A faked camera feed would also fool the server; virtual cameras are flagged as
+  external devices.
 
 ## 7. The integrity score
 
@@ -535,6 +617,11 @@ event loop, not multiplying processes. *Measure before assuming.*
 - An earlier bug: the server opened its listening socket with `SO_REUSEPORT`, so a second copy
   could start on the same port and silently split students between two servers. Fixed: a second
   copy now refuses to start.
+- **Busy guard (Dec):** when the workers cannot keep up even at the 15 s interval
+  (`active / (capacity × 0.85) > 15 s`), memory is under 400 MB, disk under 1 GB or open files over
+  85% of the limit, a *new* exam start is refused with "try again in a minute". Students already
+  writing are never refused. The open-file soft limit is raised to the hard limit at start-up
+  (one socket per student).
 
 ---
 
@@ -560,12 +647,20 @@ event loop, not multiplying processes. *Measure before assuming.*
 | Code execution via calculator | Own parser; no `eval`/`Function` |
 | Tampered model download | Fixed SHA-256 check |
 | Phoning home | OpenVINO telemetry disabled in-process |
+| A faked browser face descriptor during the exam | Server re-identifies the face from the frames (face re-id, 3 of 4 below 0.3) |
+| Untrusted student code (Python) | bubblewrap sandbox per test case, rlimits, wall-clock kill, audit hook; 4 at a time |
+| Untrusted student SQL | Worker processes, new in-memory DB per run, 2 s limit, read-only authorizer |
+| Self-signed certificate in the Android app | Accepted for the one server host only (`onReceivedSslError` checks the host); other links open in the phone's browser; camera/mic granted only to that host |
+| Weak setup on exam day | `scripts/preflight.py`: common admin password, TLS key readable by others, extra open ports |
 
 ### Privacy (good to know India's **DPDP Act 2023** context)
 
 - **No video, ever.** Routine snapshots are analysed in memory and discarded.
 - **Photo only at a flagged moment**, staff-only, deleted 30 days after results.
-- **Face data is 128 numbers per sample**, not images; enrolment is audited.
+- **Face data is 128 numbers per sample**, not images; enrolment is audited. The server's
+  in-exam reference is 256 numbers (1 KB) per attempt, from the first calibration.
+- **Consent:** a plain instruction sheet says what is monitored and kept; the student ticks a
+  consent box before *Begin*, and the tick is logged.
 - **Microphone:** four numbers per two seconds; nothing said can be recovered.
 - **Live console snapshots:** newest one per student, in memory, never on disk.
 - **No cloud:** data never leaves the campus server.
@@ -575,19 +670,20 @@ event loop, not multiplying processes. *Measure before assuming.*
 
 ## 10. Data model
 
-Thirteen SQLAlchemy models. The hub is **`student_exam`** (an attempt).
+Fourteen SQLAlchemy models. The hub is **`student_exam`** (an attempt).
 
 | Model | Role |
 |---|---|
 | `users` | All three roles; PRN for students; department scoping via `created_by` |
 | `exam` | Settings, access key, proctoring JSON, visibility, calculator |
 | `question` | MCQ or written (`question_type`, `accepted_answers`), `section`, `scoring` |
-| `student_exam` | Attempt: status, score, shuffle order, counters, device, marks, pause, extra time, review |
+| `student_exam` | Attempt: status, score, shuffle order, counters, device, marks, pause, extra time, review; `questions_at` (when the clock really started), `face_ref` (server identity), `calibration_state`, `id_card_path` |
 | `student_answer` | Option or text answer, points, manual mark and feedback |
 | `exam_violation` | Each flag: type, severity, message, pose numbers, evidence path |
 | `activity_log` | Browser events, staff actions (pause, messages) |
 | `exam_calibration` | Baseline yaw, pitch, roll |
 | `question_report` | Student reports and their resolution |
+| `notification` | The *Updates* feed; each user's *Clear all* point is `users.notifications_seen_id` |
 | `face_enrollment` / `face_login_attempt` / `face_audit_log` | Biometrics with a full audit trail |
 | `login_throttle` | Persistent lockout counters |
 
@@ -599,8 +695,10 @@ applied with `ALTER TABLE … ADD COLUMN` at start-up, translated for PostgreSQL
 
 ## 11. Testing and quality
 
-- **436 automated tests** in 19 modules: pages, security, exam runtime, every audit finding, each
-  new feature, real worker processes, and eventlet responsiveness.
+- **626 automated tests** in 28 test files (`venv/bin/python -m pytest`, about 4.5 minutes):
+  pages, security, exam runtime, every audit and VAPT finding, each new feature, real worker
+  processes, eventlet responsiveness, sandbox attacks, server identity, clock start and restart
+  resilience.
 - **JavaScript checked by Node:** every inline script on the rendered exam page is parsed; the
   calculator parser and the voice meter are tested under Node.
 - **Simulation:** synthetic audio for voice calibration; synthetic YOLOX outputs for the decoder;
@@ -619,7 +717,7 @@ applied with `ALTER TABLE … ADD COLUMN` at start-up, translated for PostgreSQL
 | Face detection per frame | ~15 ms (CPU, OpenVINO) |
 | Head pose per frame | ~0.7 ms |
 | Phone detector (YOLOX-Nano) | ~6 ms, 3.7 MB, ~1 GFLOP, 416×416 |
-| Frame size sent | 320×240 JPEG, ~10–25 KB |
+| Frame size sent | 640×480 JPEG (320×240 before December) |
 | Default check interval | 4 s (stretches to what the CPU sustains, max 15 s) |
 | Capacity (busy 8-thread laptop) | 300 students at ~7 s checks; 400 at ~10 s |
 | Event-loop stall with 200 frames in flight | 12–15 ms |
@@ -637,11 +735,15 @@ applied with `ALTER TABLE … ADD COLUMN` at start-up, translated for PostgreSQL
 | SQL checker | 2 s per query, new in-memory DB per run, browser Run via sql.js (700 KB) |
 | Capacity measured with 640×480 frames | 160 students, 0 errors, frames judged in 0.65 s typical (checks stretched to ~6 s) |
 | Security check | 91 routes × 6 roles; 1 critical (evidence path) fixed; 25 regression tests |
-| ID card | 3 OMZ models (~24 MB), ~90 ms per card; PRN ≤ 2 wrong digits; photo match ≥ 0.6 (0.3–0.6 needs the name) |
+| ID card | 3 OMZ models (~25 MB), ~90 ms per card; PRN ≤ 2 wrong digits; photo match ≥ 0.6 (0.3–0.6 needs the name) |
 | AI models in total | 9: 6 on the server (face, head pose, YOLOX, text detection, text recognition, face re-id), 3 in the browser (face-api.js) |
 | Identity flag | browser: 2 of 3 checks; server (face re-id, every 4 s): 3 of 4 below 0.3 cosine |
 | Python sandbox | ~20 ms per run; 3 s CPU, 256 MB, no network; 4 at a time |
-| Tests | 616 |
+| Clock start | when the questions appear; setup (camera, calibration, ID card) up to 15 min not counted |
+| Backups | every 5 min, newest 48 kept (4 hours) |
+| Pre-exam check | 15 checks |
+| Busy guard | new starts wait at full vision capacity, < 400 MB memory, < 1 GB disk, > 85% open files |
+| Tests | 626 |
 
 ---
 
@@ -746,6 +848,35 @@ is no longer usable once the loop ends, so a valid SELECT was rejected. Found it
 worker directly in the browser; now the loop only counts statements and the one statement is
 prepared again.
 
+**15. The clock that charged students for setup.**
+*S:* The timer started when the student pressed *Start*, but then came the camera check, the
+microphone, calibration and, on some exams, the ID card. A slow webcam could cost several minutes
+of exam time. *T:* Count only time with the questions on screen, without letting anyone stall with
+the paper loaded. *A:* The page calls `POST /api/exam-begin/<id>` when the questions appear;
+`begin_questions()` moves `started_at` forward by the setup time, capped at 15 minutes, and stores
+`questions_at`. Only the first call counts, so a reload never resets the clock. The deadline
+formula did not change, so pause, extra time and the overdue sweeper kept working. *R:* Setup is
+free up to 15 min; tested in `tests/test_clock_start.py`.
+
+**16. A check the attacker controls is not a check (VAPT-8).**
+*S:* My own security test noted that in-exam identity trusted a face descriptor computed in the
+browser. *T:* Judge identity where the student cannot reach. *A:* The vision worker already decoded
+every frame, so I added a 256-d face re-id model there: reference at the first calibration, a
+check every 4 s, 3 of 4 below 0.3 → flag. Picked 0.3 from measured rehearsal scores (same person
+0.46–0.77, others ~0.2) and compare only when exactly one face is near the camera. *R:* No false
+flags on 19 students' own pictures, 290 of 342 simulated swaps caught within 6 checks, ~2 ms a
+check. Face *sign-in* still trusts the browser; I record that as partly fixed, not fixed.
+
+**17. Making exam day survivable (ops).**
+*S:* Before a tech fest run, the question was "what happens if the laptop reboots mid-exam?".
+Answers and timers were already in the database, but each student's calibration lived only in the
+vision worker. *A:* Stored the calibration (head-pose baseline, background objects) and the identity
+face with the attempt and handed them back to the worker after a restart; added an online SQLite
+backup every 5 minutes (newest 48), a systemd user service with `Restart=always`, `GET /health`, a
+busy guard for new starts, and `scripts/preflight.py` with 15 checks. *R:* A restart costs seconds,
+not recalibration; preflight caught real problems on the exam machine (extra open ports, a TLS key
+readable by everyone).
+
 ---
 
 ## 14. Netra-I compared with Mercer | Mettl
@@ -775,8 +906,9 @@ day). My notes on it are in `~/Downloads/Mettl_Platform_Technical_Analysis.md`.
 
 **Where Netra-I is ahead:** privacy, offline operation, cost, explainable integrity scoring,
 fairness controls, question-fix workflow, liveness challenge.
-**Where Mettl is ahead:** lockdown browser, ID-document verification, human proctor workforce,
-multi-tenant scale and integrations.
+**Where Mettl is ahead:** lockdown browser, human proctor workforce, many coding languages,
+multi-tenant scale and integrations. (Netra-I's ID card check is new and not yet tried with real
+cards.)
 
 ---
 
@@ -790,13 +922,22 @@ multi-tenant scale and integrations.
 - Face identity: the server now checks the face in the frames itself (face re-id against the
   first calibration), so a faked browser descriptor is not enough; a faked camera feed still is
   (virtual cameras are flagged as external devices).
-- SQL practicals run on SQLite (MySQL-only functions do not work); Python practicals not built.
+- SQL practicals run on SQLite (MySQL-only functions do not work); Python practicals use only
+  Python's own library, and only printed output is checked.
+- Face *sign-in* at the login page still trusts the browser's descriptor (VAPT-8 partly fixed).
+- The Android app is built for one server address (`10.212.5.225`); a new address means a rebuild.
+  It accepts any certificate presented for that address, which is host-scoped trust, not true
+  certificate pinning.
+- Still open from the self-VAPT: extra ports open on the exam machine, the TLS key file readable
+  by others, a 6-character minimum for student passwords, open self-registration. Preflight flags
+  the first two.
 - Load tests used Engine.IO polling; browsers use WebSocket, which is lighter.
 - PostgreSQL path untested; single web process (Redis message queue not wired).
 
 **Roadmap step 6:** open it to the public — multiple organisations, self sign-up, Docker install.
-Beyond: ID-document check with OCR, an optional kiosk client (Electron/Tauri), LMS integration,
-client-side detection with server spot-checks to cut server load.
+Beyond: an optional kiosk client (Electron/Tauri), LMS integration, client-side detection with
+server spot-checks to cut server load, Alembic migrations, a tested PostgreSQL path, and pinning
+the Android app to the server certificate's fingerprint.
 
 ---
 
@@ -820,8 +961,11 @@ client-side detection with server spot-checks to cut server load.
 **AI / ML**
 
 6. *Which models do you use and why?* OpenVINO face detection (SSD, MobileNet-style) and head pose
-   (CNN regressing yaw/pitch/roll), YOLOX-Nano for phones/books, face-api.js FaceRecognitionNet
-   for 128-d face embeddings. Chosen for CPU speed, offline use and permissive licences.
+   (CNN regressing yaw/pitch/roll), YOLOX-Nano for phones/books/laptops, face-api.js
+   FaceRecognitionNet for 128-d face embeddings in the browser, and for the ID card and in-exam
+   identity three more Intel models on the server: text detection, text recognition and
+   face-reidentification-retail-0095 (256-d). Six model sets on the server in all. Chosen for CPU
+   speed, offline use and permissive licences.
 7. *How does face recognition work?* A CNN maps an aligned face to a 128-d embedding where the
    same person is close; we compare Euclidean distance to the student's enrolment (≤ 0.52).
 8. *How do you stop a photo being used?* Liveness: a random head-movement challenge measured on
@@ -873,9 +1017,43 @@ client-side detection with server spot-checks to cut server load.
     direct static URLs blocked.
 28. *How do you know the downloaded model isn't tampered with?* Fixed SHA-256 checked before use.
 
+**New in December**
+
+32. *How do you run a student's Python safely?* Twice, for different reasons. Run in the browser
+    with Pyodide (CPython in WebAssembly) in a Web Worker, stopped after 4 s: instant and free for
+    the server. Marks on the server, in a bubblewrap sandbox per test case: no network, project and
+    `/etc` invisible, read-only system, rlimits, wall-clock kill, and an audit hook refusing
+    processes, sockets and ctypes. The browser result never counts.
+33. *Why not just Docker?* bubblewrap is already on Ubuntu, needs no daemon, and a run costs
+    ~20 ms; a container per test case would be slower and one more install in a lab.
+34. *Why the audit hook if you have namespaces?* `RLIMIT_NPROC` counts all of the user's
+    processes, so I can't cap processes per sandbox; a fork bomb must never start.
+35. *Why can't you trust the face descriptor from the browser?* The student controls the browser.
+    Someone who edits the page can send the real student's numbers while a friend sits the exam.
+    So the server re-identifies the face from the frame it already decodes.
+36. *Why 3 of 4 below 0.3?* Measured: same person 0.46–0.77, different people ~0.2. 0.3 sits in
+    the gap; 3 of 4 tolerates one bad frame (blur, light) and still flags in ~12–16 s.
+37. *What if a classmate walks behind?* The check runs only when exactly one face is near the
+    camera, so a background face is never the one compared.
+38. *When does the exam clock start?* When the questions appear. Setup (camera, calibration, ID
+    card) is not counted, up to 15 minutes; a reload never restarts it.
+39. *How does the Android app handle the self-signed certificate?* `onReceivedSslError` proceeds
+    only when the URL's host is the exam server's address; anything else is cancelled, other links
+    open in the phone's browser, and camera/mic are granted only to that host. It is host-scoped,
+    not fingerprint pinning; pinning the certificate's hash is the next step.
+40. *What happens if the server crashes mid-exam?* systemd restarts it in about 3 s. Answers,
+    timers, pauses, warnings, calibration and the identity face are in the database and go back to
+    the vision worker; pages reconnect. Worst case for data: the last 5-minute backup.
+41. *What do you check before an exam?* `scripts/preflight.py`: admin password, TLS key
+    permissions, open ports, server IP vs the app, models, offline libraries, Python sandbox, disk,
+    memory, clock, file limit, database, backup place, session key, server running.
+42. *What if too many students start at once?* The busy guard asks new starters to retry in a
+    minute when vision capacity, memory, disk or open files run out; students already writing are
+    never refused, and the adaptive interval keeps their checks going.
+
 **Process**
 
-29. *How did you test?* 436 pytest tests, Node checks for JS, load tests, simulations, browser
+29. *How did you test?* 626 pytest tests, Node checks for JS, load tests, simulations, browser
     checks.
 30. *What would you do differently?* Start with worker-process vision and a migration tool from
     day one; build the load-test tool earlier.
@@ -915,6 +1093,17 @@ client-side detection with server spot-checks to cut server load.
 | **CSRF** | Cross-site request forgery |
 | **DPDP Act 2023** | India's Digital Personal Data Protection Act |
 | **Integrity score** | Netra-I's 0–100 rating of how much an attempt's flags call it into question |
+| **Face re-identification** | Turning a face into a vector (here 256-d) to tell whether two pictures show the same person; cosine similarity |
+| **Cosine similarity** | Angle-based similarity of two vectors: 1 = same direction, 0 = unrelated |
+| **Pyodide** | CPython compiled to WebAssembly, so Python runs in the browser |
+| **WebAssembly (WASM)** | A compact binary format browsers run at near-native speed |
+| **bubblewrap (bwrap)** | A small Linux tool that runs a program in its own namespaces (no network, private filesystem view) without root |
+| **Namespaces** | Linux feature giving a process its own view of PIDs, network, mounts, users |
+| **rlimit** | Per-process resource limit (CPU seconds, memory, file size, open files) |
+| **Audit hook** | A Python hook (`sys.addaudithook`) called before sensitive operations; it can refuse them and cannot be removed |
+| **WebView** | An Android component that shows web pages inside an app |
+| **systemd user service** | A background service run by Linux's service manager for one user, restarted if it stops |
+| **Preflight** | Checks run before an exam to catch setup problems |
 
 
 

@@ -7,15 +7,18 @@ For a non-technical description, read **[README_OVERVIEW.md](README_OVERVIEW.md)
 installation and configuration, read the main **[README](../README.md)**.
 
 > **Accuracy note.** Everything here was read from the source and checked against the test suite
-> (`tests/`, 436 tests). Where behaviour is incomplete, §13 says so explicitly.
+> (`tests/`, 626 tests in 28 modules). Where behaviour is incomplete, §13 says so explicitly.
 >
 > **What changed recently** (Phase 2 hardening and roadmap steps 1–5, November 2026): one device
 > per attempt, persistent lockouts, a log file with request references, evidence kept 30 days
 > after publishing and restorable exam deletion, the integrity score, marks for review,
 > calculator, question reports with re-marking, sections, written answers with a marking page,
 > the live staff console (snapshots, pause, messages, extra time), server-judged voice
-> detection, phone/book detection, and vision worker processes for scale. §18 lists them with
-> pointers into this document.
+> detection, phone/book detection, and vision worker processes for scale.
+> **December 2026:** rules per case, Updates, the pre-exam check, SQL and Python questions,
+> Practical exams, the ID card check, identity checked on the server, the clock starting when
+> the questions appear, the Android app, and the operations work (restart, backups, `/health`,
+> busy guard, systemd service, preflight). §18 lists them with pointers into this document.
 
 ---
 
@@ -39,6 +42,7 @@ installation and configuration, read the main **[README](../README.md)**.
 16. [Development and testing](#16-development-and-testing)
 17. [Operational scripts](#17-operational-scripts)
 18. [Recent changes](#18-recent-changes)
+- [Running an exam safely (Dec 2026)](#running-an-exam-safely-dec-2026)
 
 ---
 
@@ -58,6 +62,10 @@ installation and configuration, read the main **[README](../README.md)**.
 | PDF | reportlab / fpdf | 4.4.9 / 1.7.2 |
 | Client-side face descriptors | face-api.js (vendored, `static/vendor/face-api`) | 0.22.2 |
 | Phone/book detection | YOLOX-Nano ONNX via OpenVINO (optional download, Apache-2.0) | 0.1.1rc0 |
+| ID card and server identity | Open Model Zoo text detection + recognition, face-reidentification-retail-0095 (`download_models.py --id-card`) | — |
+| SQL Run in the browser | sql.js (SQLite in WebAssembly, vendored) | — |
+| Python Run in the browser | Pyodide (CPython 3.12 in WebAssembly, vendored) | 0.26.4 |
+| Python marking sandbox | bubblewrap (`bwrap`, system package) | — |
 | Database | SQLite (WAL) by default, any SQLAlchemy URL | — |
 | Tests | pytest | not pinned |
 
@@ -74,16 +82,20 @@ Netra-I/
 │
 ├── backend/
 │   ├── database.py                 # db = SQLAlchemy(), login_manager, SQLite WAL pragma
-│   ├── models.py                   # 13 models
+│   ├── models.py                   # 14 models
 │   ├── socket_io.py                # SocketIO() singleton + origin policy
 │   ├── security.py                 # CSRF token issue + check
 │   ├── logging_setup.py            # log format, rotating file, request references
-│   ├── routes/                     # 5 blueprints (~4 600 lines)
-│   │   ├── auth.py      (820)      #   login, register/OTP, password change, face sign-in & checks
-│   │   ├── admin.py     (445)      #   faculty CRUD, all students/exams, deleted-exam restore, SQL console
-│   │   ├── faculty.py  (2272)      #   exams, students, live console, marking, question fixes, review
-│   │   ├── student.py   (346)      #   dashboard, result, PDF, leaderboard, profile
-│   │   └── exam.py      (753)      #   exam runtime + Socket.IO handlers
+│   ├── routes/                     # 8 blueprints + /health (~5 800 lines)
+│   │   ├── __init__.py             #   registers the blueprints; GET /health
+│   │   ├── auth.py      (879)      #   login, register/OTP, password change, face sign-in & checks, Updates API
+│   │   ├── admin.py     (445)      #   faculty CRUD + password reset, all students/exams, deleted-exam restore, SQL console
+│   │   ├── faculty.py  (2415)      #   exams, students, live console, marking, question fixes, review, ID-card photo
+│   │   ├── student.py   (360)      #   dashboard, result, PDF, leaderboard, profile
+│   │   ├── exam.py     (1009)      #   exam runtime, ID card upload, clock start + Socket.IO handlers
+│   │   ├── sql_questions.py (192)  #   SQL question editor and checker
+│   │   ├── python_questions.py (163) # Python question editor and checker
+│   │   └── practical.py (327)      #   Practical exams: list, create, workspace
 │   ├── services/
 │   │   ├── exam_builder.py      (260)   # one validation path for single + batch exam creation
 │   │   ├── exam_service.py              # scoring, shuffle, deadlines, overdue-attempt sweeper
@@ -99,6 +111,18 @@ Netra-I/
 │   │   ├── throttle.py                  # persistent lockouts (login, OTP, key, face, hints)
 │   │   ├── retention.py                 # evidence retention, deleted-exam archives and restore
 │   │   ├── dashboard_service.py         # faculty dashboard figures and to-do items
+│   │   ├── student_dashboard_service.py # one state per exam on the student dashboard
+│   │   ├── proctor_rules.py             # per-case rules: watch / auto-submit, limits, saved defaults
+│   │   ├── attempt_events.py            # one staff timeline of everything flagged in an attempt
+│   │   ├── identity_watch.py            # browser fingerprint compared on every frame (2 of 3)
+│   │   ├── id_card.py                   # ID card at the start: text, PRN/name, card photo vs face
+│   │   ├── notifications.py             # sidebar Updates: who gets what, unread, clear
+│   │   ├── sql_judge.py · sql_pool.py · sql_worker.py  # SQL questions marked in worker processes
+│   │   ├── py_judge.py                  # Python questions marked in a bubblewrap sandbox
+│   │   ├── backup.py                    # SQLite online backup every 5 min, newest 48 kept
+│   │   ├── health.py                    # /health figures, busy guard, open-file limit
+│   │   ├── time_service.py              # hall local time (APP_TIMEZONE) vs stored UTC
+│   │   ├── text_format.py               # question text: escaped, code blocks added back
 │   │   ├── face_service.py      (537)   # enrolment, matching, lockout, audit
 │   │   ├── liveness_service.py  (514)   # challenge-response + presentation-attack detection
 │   │   ├── pdf_generator.py     (801)   # reportlab result + batch reports
@@ -109,28 +133,36 @@ Netra-I/
 │       └── email_utils.py       (319)   # OTP + result emails, console fallback
 │
 ├── frontend/
-│   ├── templates/                  # 26 Jinja2 templates
+│   ├── templates/                  # 44 Jinja2 templates
 │   │   ├── layouts/                # app, auth, exam and public shells (design system)
-│   │   ├── student/take_exam.html  # 3 145 lines — the exam runtime
+│   │   ├── components/ui.html      # shared macros (button, badge, integrity badge, stat, page header, empty state, score chart)
+│   │   ├── student/take_exam.html  # 3 411 lines — the exam runtime
+│   │   ├── practical/              # Practical exams: list, new, workspace
+│   │   ├── faculty/sql_question.html, python_question.html  # 4-step question editors
 │   │   ├── faculty/live.html       # live console
 │   │   ├── faculty/marking.html    # marking written answers
 │   │   ├── student/exam_key.html   # access-key gate
 │   │   └── admin/ faculty/ student/
 │   └── static/
 │       ├── css/ds/                 # design system: tokens, base, layout, components, exam, public
-│       ├── js/   ds/app.js, pages/<page>.js (incl. exam_calculator, exam_voice, live_console), face_liveness.js
+│       ├── js/   ds/app.js, ds/updates.js, pages/<page>.js (incl. exam_calculator, exam_voice, exam_sql,
+│       │         exam_python, exam_id_card, live_console, practical), sql_runner.js (sql.js),
+│       │         py_runner.js (Pyodide in a Web Worker), face_liveness.js
 │       ├── vendor/                 # all third-party JS/CSS/fonts + face-api models (offline)
 │       ├── images/
 │       └── violations/             # evidence JPEGs, runtime-only, gitignored, staff-only
 │
-├── ai_models/                      # OpenVINO IR files + optional yolox_nano.onnx (gitignored)
-├── tests/                          # pytest suite — 19 modules, 436 tests (+ tests/js helpers)
-├── scripts/                        # create_admin, backup_db, load_test, download_models, LAN cert + launcher
-├── deploy/                         # nginx template + installer
-├── docs/                           # this file, overview, LAN guide, diagrams/, samples/, project/
+├── ai_models/                      # OpenVINO IR files + yolox_nano.onnx (gitignored; scripts/download_models.py)
+├── tests/                          # pytest suite — 28 modules, 626 tests (+ tests/js/voice_sim.js)
+├── scripts/                        # create_admin, backup_db, load_test, download_models, preflight,
+│                                   #   install_service, repair_proctor_settings, LAN cert + launcher
+├── deploy/                         # nginx template + installer; netra.service (systemd user service)
+├── mobile/android/                 # Android WebView app for the exam server (build.sh; APK and keystore not committed)
+├── presentation/                   # Netra-I_Presentation.pptx, build_deck.js, canva_prompt.md
+├── docs/                           # this file, overview, design system, LAN guide, audit/, diagrams/, samples/, project/
 ├── archive/                        # retired code, not imported (see archive/README.md)
 ├── certs/                          # cert.pem + key.pem for --ssl (gitignored)
-├── instance/                       # exam_platform.db + .secret_key (gitignored)
+├── instance/                       # exam_platform.db, .secret_key, logs/, backups/ (gitignored)
 ├── data/  backup/                  # local question banks, student lists, DB backups (gitignored)
 ```
 
@@ -195,11 +227,55 @@ app = Flask(__name__,
 1. `db.init_app` · `login_manager.init_app` (`session_protection = 'strong'`)
 2. `socketio.init_app`
 3. `@app.after_request` — `Permissions-Policy: camera=(self), microphone=(self), …` and `no-store`
-4. `register_blueprints(app)` — the five blueprints
+4. `register_blueprints(app)` — the eight blueprints (auth, admin, faculty, student, exam, sql_questions, practical, python_questions) and `GET /health`
 5. `db.create_all()`
 6. `ensure_schema_columns()` — the migration substitute (below)
 7. `@app.before_request` guards — `protect_violation_evidence` and `force_password_change`
 8. Print the route table
+
+### Environment variables
+
+Every variable is optional. `.env.example` lists the common ones; the rest are read where they
+are used. Defaults below are the ones in the code.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SECRET_KEY` | random, kept in `instance/.secret_key` | signs session cookies |
+| `DATABASE_URL` | `sqlite:///exam_platform.db` | any SQLAlchemy URL (PostgreSQL untested, see §13) |
+| `HOST` / `PORT` | `0.0.0.0` / `8800` | listen address (`127.0.0.1` when `FLASK_DEBUG` is on) |
+| `FLASK_DEBUG` | `false` | development only; ignored with `--ssl` |
+| `USE_SSL` | `false` | secure cookies behind an HTTPS proxy |
+| `TRUST_PROXY` | off | `1`/`true`: read the client address from `X-Forwarded-For` (ProxyFix). **Set it behind nginx** (§15); leave it off on a LAN with no proxy, where any browser could set the header |
+| `APP_TIMEZONE` | `Asia/Kolkata` | the hall's time zone; the database stores UTC (`services/time_service.py`) |
+| `SESSION_IDLE_MINUTES` | `60` | sign out an idle session |
+| `MAX_CONTENT_LENGTH` | 16 MB | largest upload |
+| `MAX_CONNECTIONS` | `4000` | eventlet connection cap (its own default is 1024) |
+| `SOCKETIO_CORS_ORIGINS` | empty (same origin) | extra Socket.IO origins, comma-separated |
+| `SMTP_SERVER` / `SMTP_PORT` / `SMTP_USERNAME` / `SMTP_PASSWORD` / `FROM_EMAIL` | `smtp.gmail.com` / `587` / — | OTP and result e-mail; without credentials the OTP is printed to the console |
+| `NETRA_FRAME_INTERVAL_SEC` | `3.0` | seconds between camera frames per student, before pacing stretches it |
+| `NETRA_MODEL_DIR` | `ai_models/` | where the model files are |
+| `NETRA_OBJECT_MODEL` | first of `yolox_nano.onnx`, `yolox_tiny.onnx`, YOLOv4-tiny found | path to a YOLOX ONNX file to use instead |
+| `NETRA_VISION_WORKERS` | `auto` (one per 8 CPU threads, 1–8) | vision worker processes; `0` = in the web process (tests) |
+| `NETRA_OV_THREADS` | CPU threads / workers | OpenVINO threads per worker |
+| `NETRA_VISION_TIMEOUT` | `20` s | longest wait for a worker's reply |
+| `NETRA_MAX_FRAME_AGE` | `3` s | a frame that waited longer in a worker's queue is skipped |
+| `LIVE_THUMB_SECONDS` | `3` | live-console snapshot interval per student |
+| `DEVICE_STALE_SECONDS` | `60` | an attempt quiet this long may move to another device |
+| `NETRA_SQL_WORKERS` | `2` (0–8) | SQL marking processes; `0` = in the web process |
+| `NETRA_SQL_MEMORY_MB` | `512` | memory limit of one SQL worker |
+| `NETRA_SANDBOX_PYTHON` | `/usr/bin/python3` | the Python run inside the bubblewrap sandbox |
+| `NETRA_PY_PARALLEL` | `4` | Python sandboxes running at once |
+| `NETRA_BACKUP_DIR` | `instance/backups` | where database copies go (use a USB stick or second disk) |
+| `NETRA_BACKUP_EVERY` | `300` s | backup interval |
+| `NETRA_BACKUP_KEEP` | `48` | copies kept (4 hours at 5 minutes) |
+| `NETRA_MIN_MEMORY_MB` / `NETRA_MIN_DISK_MB` | `400` / `1000` | below these, new exam starts wait (busy guard, §15) |
+| `EVIDENCE_RETENTION_DAYS` | `30` | evidence kept after results are published |
+| `DELETED_EXAM_RETENTION_DAYS` | `30` | deleted exams restorable for this long |
+| `LOG_DIR` | `instance/logs` | folder for `netra.log` |
+| `LOG_LEVEL` | `INFO` | log level (web process and workers) |
+| `LOG_MAX_MB` / `LOG_BACKUPS` | `10` / `5` | log file size before it rotates, rotated files kept |
+| `SLOW_REQUEST_MS` | `2000` | slower requests are logged as warnings |
+| `NETRA_APP_IP` | `10.212.5.225` | `scripts/preflight.py` only: the address built into the Android app |
 
 ### Schema migration strategy
 
@@ -237,7 +313,7 @@ def force_password_change():
 
 ![Data model](diagrams/data-model.svg)
 
-Thirteen models in [backend/models.py](../backend/models.py).
+Fourteen models in [backend/models.py](../backend/models.py).
 
 ### `users`
 
@@ -302,12 +378,13 @@ The attempt — the hub every runtime table hangs off.
 
 | Model | Purpose |
 |---|---|
-| `question` | Cascades on exam delete. `correct_answer` is A–D, `points` default 1. `question_type` (`mcq` \| `short` \| `long` \| `sql`; written and SQL types store `''` in the option and key columns), `accepted_answers` (JSON list, short answers), `sql_spec` (JSON: tables, test cases, correct query, options, expected results, `shared`), `section`, `scoring` (`normal` \| `free` \| `dropped`, set by a question fix) |
+| `question` | Cascades on exam delete. `correct_answer` is A–D, `points` default 1. `question_type` (`mcq` \| `short` \| `long` \| `sql` \| `python`; written and code types store `''` in the option and key columns), `accepted_answers` (JSON list, short answers), `sql_spec` (JSON: tables, test cases, correct query, options, expected results, `shared`; Python questions keep their test inputs, correct program and starter code here too), `section`, `scoring` (`normal` \| `free` \| `dropped`, set by a question fix) |
 | `student_answer` | `selected_answer`, `is_correct`, `points_earned`. Unanswered questions are materialised at scoring time with `selected_answer = "0"`. Written answers: `answer_text`, `marked_by`, `marked_at` (set when a person gave the mark), `feedback`. SQL answers: `auto_detail` (JSON per test case: passed, message, a key so unchanged answers are not re-run) |
 | `question_report` | A student's report that a question is wrong: `reason` (`no_correct`, `many_correct`, `unclear`, `typo`, `other`), `note`, `status` (`open` \| `resolved` \| `dismissed`), `resolved_by/at`. Unique per (attempt, question) |
 | `exam` (late columns) | `kind` (`mcq` \| `practical`), `practical_spec` (JSON: language, the exam's shared tables and test cases) |
-| `student_exam` (late columns) | `id_card_status` (`verified` \| `review` \| `approved` \| `rejected`), `id_card_detail` (JSON: reasons, PRN/name/photo results, words read), `id_card_path`, `id_card_at`, `id_card_tries` |
+| `student_exam` (late columns) | `id_card_status` (`verified` \| `review` \| `approved` \| `rejected`), `id_card_detail` (JSON: reasons, PRN/name/photo results, words read), `id_card_path`, `id_card_at`, `id_card_tries`; `face_ref` (256 float32 from the first calibration, identity on the server), `questions_at` (when the questions first appeared; the clock starts here), `calibration_state` (JSON: head-pose baseline and objects already in view, handed back to the vision worker after a restart) |
 | `users` (late columns) | `notifications_seen_id`, `notifications_cleared_id` (Updates: read up to / cleared up to), `proctor_defaults` |
+| `notification` | One Update for the sidebar: to one user (`user_id`) or to every user with a `role`; `text`, `tone` (`success` \| `danger` \| `info`), `link`, `created_at` |
 | `login_throttle` | Persistent lockout counters keyed by identifier or IP (`key`, `count`, `window_start`); survive restarts |
 | `activity_log` | Client-reported events (tab switches, recording attempts) and a mirror of every proctoring violation |
 | `exam_calibration` | Three floats — baseline yaw, pitch, roll |
@@ -501,6 +578,8 @@ sequenceDiagram
     F-->>S: identity confirmed (or blocked + flagged)
     S->>F: WS join_exam, calibrationBinary
     F-->>S: calibration_result
+    S->>F: POST /api/exam-begin/<se_id> (questions on screen)
+    F-->>S: remaining_seconds (clock starts now)
 
     loop every FRAME_INTERVAL_SEC
         S->>F: WS frameBinary
@@ -520,7 +599,7 @@ sequenceDiagram
 
 Pre-created attempts (from import) are assignments, not attempts: they are not shown as
 "in progress", and `/take` redirects anything not in `started` back to the dashboard, so the
-clock always starts at Start and a closed or force-ended exam cannot be opened.
+clock never starts before Start and a closed or force-ended exam cannot be opened.
 
 `/start-exam/<id>` acts only on **POST** (a GET redirects to the dashboard), so a link on another
 site cannot start a student's clock. Only students may start. A new attempt requires the exam to
@@ -542,10 +621,20 @@ All timing goes through `exam_service.attempt_deadline()`:
 deadline = started_at + duration + extra_seconds + paused_seconds (+ now − paused_at while paused)
 ```
 
+**The clock starts when the questions appear** (`5556f1e`). Start records `started_at`, then
+the page runs the setup: camera and microphone, devices, calibration and, if the exam asks for
+it, the ID card. When the questions are first shown the page calls `POST /api/exam-begin/<se_id>`;
+`exam_service.begin_questions()` moves `started_at` forward by the setup time, at most
+`SETUP_ALLOWANCE_SEC` (15 minutes), and stores `questions_at`. Only the first call counts, so a
+reload never resets the clock; beyond 15 minutes of setup the clock runs anyway, so nobody can
+sit on the setup screens with the paper in the page.
+
 Time left is computed on the server on every page load and status poll; refreshing does not
-grant time and the client countdown is display only. `extend_time` adds minutes to
-`exam.duration_minutes` for everyone (1–600); the live console adds `extra_seconds` to one
-student. While an attempt is paused the deadline moves with the clock, so the time left is
+grant time and the client countdown is display only. `extend_time` (1–600 minutes,
+`live_console.add_time_to_exam`) adds the minutes to `extra_seconds` of every attempt running
+now, with a note on each, and moves `exam.end_time` by the same amount so the window does not cut
+the extension short; students who start later get the normal duration. The live console adds
+`extra_seconds` to one student. While an attempt is paused the deadline moves with the clock, so the time left is
 frozen and the overdue sweep skips it.
 
 ### Answers
@@ -738,13 +827,13 @@ tab. Marking, results and the marking page use the same per-test-case detail as 
 
 A separate area for hands-on exams (`backend/routes/practical.py`, sidebar "Practical exams"),
 apart from the MCQ pages. `exam.kind = 'practical'`; `exam.practical_spec` holds the language
-(SQL now; Python is shown as coming) and the exam's shared database (tables + test cases).
+(SQL or Python, chosen on the create form) and, for SQL, the exam's shared database (tables + test cases).
 
 | Page | What |
 |---|---|
 | `/faculty/practical` | the teacher's practical exams as cards: status (draft, open, closed, ended), questions, points, attempts |
 | `/faculty/practical/new` | short form: title, language, instructions, timing, pass mark, proctoring preset (Standard / Strict / Light). Created closed, with an access key |
-| `/faculty/practical/<id>` | workspace, three tabs: **Database** (tables, test cases, Check with a preview per case, Save), **Questions** (cards; add/edit opens the SQL question editor), **Students & publish** (timing, preset, all students or chosen batches, open/closed switch, access key, delete) |
+| `/faculty/practical/<id>` | workspace, three tabs: **Database** (tables, test cases, Check with a preview per case, Save), **Questions** (cards; add/edit opens the SQL or Python question editor), **Students & publish** (timing, preset, all students or chosen batches, open/closed switch, access key, delete). A Python practical has no Database tab |
 
 New questions use the exam's database (`sql_spec.shared`); the server always takes the saved
 database for them, never the page's copy, and the editor shows "Uses this exam's database" with an
@@ -804,12 +893,25 @@ nothing is deleted. Admins restore from *All exams → Recently deleted* for
 
 ### Client capture
 
+**Before the paper** the page shows the pre-exam check on one screen in three columns
+(`f00c9e3`): 1 camera and microphone, 2 device and connection, 3 identity and exam monitoring
+(face check, calibration and, when the exam asks for it, the ID card). On a phone the columns
+stack and each card takes its full height. Then a plain instruction sheet with a **consent
+checkbox**: *Begin* stays disabled until it is ticked, and the consent is written to the activity
+log (`consent`). The clock starts when the questions appear (§8 *Timing*).
+
 ```javascript
+const FRAME_W = 640, FRAME_H = 480;
 S.sendFrame = () => {
-    ctx.drawImage(vid, 0, 0, 320, 240);
-    cvs.toBlob(blob => blob.arrayBuffer().then(buf =>
-        socket.emit('frameBinary', { studentExamId: CFG.seId, frame: buf })
-    ), 'image/jpeg', 0.6);
+    ctx.drawImage(vid, 0, 0, FRAME_W, FRAME_H);
+    Promise.all([
+        new Promise(res => cvs.toBlob(b => res(b ? b.arrayBuffer() : null), 'image/jpeg', 0.7)),
+        faceFingerprint(cvs)
+    ]).then(([buf, face]) => {
+        const msg = { studentExamId: CFG.seId, frame: buf };
+        if (face) msg.face = face;                     // identity fingerprint, see §9
+        S.socket.emit('frameBinary', msg);
+    });
     S._frameT = setTimeout(S.sendFrame, S.frameDelay + 3000);   // fallback only
 };
 socket.on('proctor_result', d => {
@@ -819,7 +921,8 @@ socket.on('proctor_result', d => {
 });
 ```
 
-Binary `ArrayBuffer` over the WebSocket — no base64 overhead, roughly 10–25 KB per frame. The
+Binary `ArrayBuffer` over the WebSocket — no base64 overhead. Frames are 640×480 (a held phone
+scored 0.33 at 320×240, below every threshold). The
 loop only runs when `CFG.proctor.camera_enabled !== false` and pauses while staff have paused
 the attempt. A busy server asks for frames less often (`next_ms`), so the page never uploads
 frames that would only be thrown away.
@@ -885,7 +988,8 @@ the one real false alarm in hall photos — and the teacher gets an `object_at_s
 not affect the integrity score. **One flag per place:** something that has not moved since it was
 flagged is not flagged again; a phone that moves is. The evidence image has the box drawn on it. Fetch the model with `scripts/download_models.py` (SHA-256 checked). On 211 real
 exam-hall frames from 42 students it raised no flag at low or medium; a calculator, gamepad and
-headphones were never a phone.
+headphones were never a phone. On the 86 real frames of the December rehearsal every visible
+phone was found, with no false alarms (`b958043`).
 
 **Talking detection** (`js/pages/exam_voice.js` + `services/voice_judge.py`). No audio leaves the
 computer. Every 100 ms the browser takes the spectrum and computes level, the share of power in
@@ -1111,8 +1215,14 @@ ignores the event unless the logged-in user owns an uncompleted attempt.
 
 ## 11. HTTP API surface
 
-All routes except `/`, `/login`, `/register`, OTP, `/password-hint` and the public face sign-in
-endpoints require login.
+All routes except `/`, `/login`, `/register`, OTP, `/password-hint`, the public face sign-in
+endpoints and `/health` require login.
+
+### Health — [routes/\_\_init\_\_.py](../backend/routes/__init__.py)
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/health` | `{"status": "ok" \| "busy"}` for anyone; the full snapshot (`services/health.py`: vision workers, waiting frames, check interval, load, memory, disk, open files, active students, last backup, and the busy reason) for an admin or a request from the server itself (`127.0.0.1` / `::1`). Always 200 |
 
 ### Auth — [auth.py](../backend/routes/auth.py)
 
@@ -1127,6 +1237,9 @@ endpoints require login.
 | GET/POST | `/change-password` | forced for first-login students |
 | POST | `/password-hint` | hint lookup, non-enumerating; 3 per account and 20 per IP per 10 min |
 | GET | `/check-password-status` | JSON |
+| GET | `/api/notifications` | Updates for this user: list and unread count (`no-store`) |
+| POST | `/api/notifications/seen` | mark Updates read |
+| POST | `/api/notifications/clear` | Clear all, for this user only |
 | POST | `/face/challenge` | liveness challenge (`login` public; `enroll`/`exam` signed-in) |
 | POST | `/face/enroll` | one-shot enrolment after liveness |
 | GET | `/face/status` | own enrolment state |
@@ -1152,6 +1265,8 @@ endpoints require login.
 |---|---|---|
 | POST | `/start-exam/<exam_id>` | open or resume an attempt (GET redirects) |
 | GET | `/exam/<exam_id>/take` | key gate or the runtime page |
+| POST | `/api/exam-begin/<se_id>` | the questions are on screen: start the clock (once; setup up to 15 min not counted), returns `remaining_seconds` |
+| POST | `/api/exam/<se_id>/id-card` | one ID-card picture (base64 JPEG ≤ 2 MB, 3 tries), read in a vision worker |
 | POST | `/exam/<exam_id>/verify-key` | access key (throttled) |
 | POST | `/api/save-answer` | autosave of answers and marks for review (owner, current device, in time, not paused or submitted) |
 | POST | `/api/report-question` | report a question as wrong (reason, note); empty reason withdraws |
@@ -1165,14 +1280,16 @@ endpoints require login.
 *Exams* — `GET /faculty/dashboard` · `GET|POST /faculty/exam/create` ·
 `POST /api/faculty/batch-create-exams` · `GET /faculty/exam/<id>` ·
 `GET /faculty/exam/<id>/analytics` · `POST /faculty/exam/<id>/delete` ·
+`POST|DELETE /api/faculty/proctor-defaults` (save / clear this teacher's default proctoring rules) ·
 `GET|POST /faculty/exam/<id>/upload` · `POST /faculty/exam/<id>/preview_questions`
 
 *Question splitter* — `GET /faculty/split-questions` · `POST /faculty/split-questions/preview` ·
 `POST /faculty/split-questions/download` (ZIP of CSV or JSON sets)
 
 *Live console* — `GET /faculty/exam/<id>/live` · `GET /api/faculty/exam/<id>/live` ·
-`GET /faculty/attempt/<se_id>/snapshot.jpg` · `POST /api/faculty/attempt/<se_id>/action` ·
-`POST /api/faculty/exam/<id>/broadcast`
+`GET /faculty/attempt/<se_id>/snapshot.jpg` · `POST /api/faculty/attempt/<se_id>/action`
+(`message`, `pause`, `resume`, `time`, `end`, `release` — Move to another computer, `id_approve`,
+`id_reject`) · `POST /api/faculty/exam/<id>/broadcast` · `GET /faculty/attempt/<se_id>/id-card.jpg`
 
 *Marking and question fixes* — `GET|POST /faculty/exam/<id>/marking` ·
 `POST /faculty/exam/<id>/question/<qid>/fix`
@@ -1205,6 +1322,7 @@ from the last import, bound to the importing session)
 ### Admin — [admin.py](../backend/routes/admin.py)
 
 `GET /admin/dashboard` · `GET /admin/manage-faculty` · `POST /admin/create-faculty` ·
+`POST /admin/faculty/<id>/reset-password` (new temporary password, shown once) ·
 `POST /admin/delete-faculty/<id>` · `GET /admin/students` (search, batch, department filters) ·
 `GET /admin/all-exams` · `POST /admin/deleted-exams/<name>/restore` ·
 `GET /admin/sql_console` · `POST /admin/sql_console/run`
@@ -1233,11 +1351,9 @@ Sample files are in [docs/samples/](samples/).
 | POST | `/api/faculty/practical/<id>/database` | check (and with `save`, store) the shared database; all-or-nothing for shared questions |
 | POST | `/api/faculty/practical/<id>/settings` | timing, preset, who can sit, open/closed |
 | POST | `/faculty/exam/<id>/extend_time` | extra time for every running attempt (form or JSON); moves `end_time` too |
-| POST | `/api/notifications/clear` | Updates: Clear all, for this user only |
 | GET | `/faculty/exam/<id>/python-question[/<qid>]` | the 4-step Python question editor |
 | POST | `/api/faculty/exam/<id>/python-question[/<qid>]`, `.../delete` | save (runs the correct program in the sandbox) / delete before anyone answered |
 | POST | `/api/faculty/python/check` | run the correct program (and a trial answer) on every input |
-| POST | `/api/exam/<attempt>/id-card` | student: one ID-card picture (base64 JPEG ≤ 2 MB, 3 tries), read in a vision worker |
 | GET | `/faculty/attempt/<attempt>/id-card.jpg` | staff of the exam: the ID-card photo (`no-store`) |
 | POST | `/api/faculty/attempt/<attempt>/action` | also `id_approve` / `id_reject` |
 
@@ -1285,38 +1401,60 @@ Sample files are in [docs/samples/](samples/).
 
 The full check (VAPT, 3 Dec 2026: 91 routes × 6 roles, stored XSS on 30 pages, traversal,
 socket, uploads, headers, secrets) is in [audit/VAPT_2026-12-03.md](audit/VAPT_2026-12-03.md);
-open items there: change the default admin password, close other services on the exam server,
-`chmod 600` the TLS key. (The server-side face check for identity is now done.)
+fixed: VAPT-1 to 5 (VAPT-6 improved). Partly fixed: VAPT-8 — identity during the exam is judged on
+the server from the frames, but face sign-in on the login page still trusts the browser's
+descriptor. Open: VAPT-7 (change the admin password), VAPT-9 (other services listening on the
+exam server), VAPT-10 (`chmod 600` the TLS key), VAPT-11 (student passwords may be 6
+characters), VAPT-12 (self-registration is open). `scripts/preflight.py` checks VAPT-7, 9 and 10
+on the exam machine (§17).
 
 ---
 
 ## 13. Known gaps
 
-Open items from the [Phase 1 audit](audit/PHASE1_AUDIT.md) (P2) and longer-term work:
+Open items from the [Phase 1 audit](audit/PHASE1_AUDIT.md), the
+[security check](audit/VAPT_2026-12-03.md) and longer-term work:
 
-- **No Alembic.** Additive schema changes are applied at start-up (`ensure_schema_columns`,
-  `ensure_schema_indexes`); anything else needs a migration tool.
+- **No Alembic** (P1-11, partly fixed). Additive schema changes are applied at start-up
+  (`ensure_schema_columns`, `ensure_schema_indexes`); anything else needs a migration tool.
+- **PostgreSQL is schema-ready but untested.** Its driver is not installed by default.
+- **Face sign-in trusts the browser's descriptor** (VAPT-8, partly fixed). Liveness is judged on
+  the server from the frames, and identity *during the exam* is now checked on the server
+  (§9 *Identity during the exam*), but on the login page the face-api.js descriptor the browser
+  sends decides who the person is. Password sign-in stays the strong path.
+- **Leaderboard scope** (P2-7, partly fixed). Students see the board only when results are
+  published and the teacher turns it on, but it still spans every department and shows PRNs.
 - **Department-level sharing.** Faculty in the same course/department see each other's exams and
   results. If per-teacher isolation is wanted, tighten `_faculty_can_access_exam`.
-- **Unowned students are visible to all faculty.** Accounts created before `created_by` existed,
-  and self-registered ones, have no owner; admin can assign one with the SQL console.
+- **Unowned students are visible to all faculty** (VAPT-13, by design for older data). Accounts
+  created before `created_by` existed, and self-registered ones, have no owner; admin can assign
+  one with the SQL console.
 - **Password hints are still readable by PRN**, now throttled (3 per account, 20 per IP per
   10 minutes) and logged.
-- **Leaderboard scope.** Students see names and PRNs from every published exam with the board on.
+- **Exam-machine settings** (VAPT-7, 9, 10): the admin account uses a common password, other
+  services listen on the network (22, 53, 80, 3000, 5433, 8080, 8600, 11434), and
+  `certs/key.pem` is mode 644. These are settings on the machine, not code; `scripts/preflight.py`
+  reports each one.
+- **Decisions pending** (VAPT-11, 12): students may choose 6-character passwords (the admin's
+  faculty form asks for 8); `/register` is open and says whether a username, e-mail or PRN
+  exists.
+- **Content-Security-Policy does not restrict scripts** (VAPT-6): pages still use inline scripts.
 - **Redis is declared but unused** (`docker-compose.yml`), so the web tier is one process;
-  camera analysis already runs in separate worker processes.
-- **PostgreSQL is schema-ready but untested.** Its driver is not installed by default.
+  camera analysis, SQL marking and Python marking already run in separate processes.
 - **Load tests used Engine.IO polling.** `scripts/load_test.py --transport websocket` does not get
   frame replies yet; browsers use WebSocket, which is lighter, so real capacity should be at least
   the polling figures.
-- **Phone detection has not been seen catching a real phone** on this hardware (no test photo
-  with one); voice thresholds are calibrated on synthetic sound. Check both at a rehearsal.
-- **Not automated:** the camera, liveness, face match, pause screen and message dialog in a real
-  browser.
+- **Voice thresholds are calibrated on synthetic sound.** Phone detection has now been checked on
+  real frames (§9 *The detectors*); check talking detection at a rehearsal.
+- **Python marking needs bubblewrap** (`bwrap`). Without it Python questions cannot be marked;
+  `scripts/preflight.py` checks the sandbox.
+- **Not automated:** the camera, liveness, face match, ID card, pause screen and message dialog
+  in a real browser.
+- **Not started:** roadmap step 6 (public, multi-organisation use, Docker hardening).
 
 Fixed since the Phase 1 audit: persistent lockouts, roll ID no longer a sign-in name, POST
 sign-out, throttled hints, evidence kept after publishing, restorable exam deletion, one device
-per attempt.
+per attempt; all P0/P1 items and P2-1 to 6 and 8 to 14. From the security check: VAPT-1 to 5.
 
 ---
 
@@ -1406,8 +1544,10 @@ Measured on an 8-thread laptop that was also running Chrome and a Docker Airflow
 Worker count: one OpenVINO process already uses every core. On this laptop one worker did 69
 frames/s and four did 40 (they contend for the same CPU), so `NETRA_VISION_WORKERS=auto` means
 one worker per 8 CPU threads. Event-loop stalls with 200 frames in flight: 12-15 ms (before:
-the hub stopped for every frame). Phone detection roughly halves frames/s; turn it on only for
-exams that need it. A dedicated exam server without other load will do better than these
+the hub stopped for every frame). Phone detection roughly halves frames/s. Since December it is on
+by default for new exams and frames are 640×480, while the table above was measured with face
+checks only at 320×240; switch it off for exams that do not need it, and re-measure with the
+exam's real settings. A dedicated exam server without other load will do better than these
 figures; re-run `scripts/load_test.py` on exam-day hardware.
 
 SQLite (WAL) kept up at 400 students (autosave p95 0.06 s), so PostgreSQL is not needed at this
@@ -1455,15 +1595,65 @@ after Python changes (templates still reload). See [LAN_DEPLOYMENT_GUIDE.md](LAN
 checkout's path for the certificate locations, installs it as the `netra-i` site, tests and
 restarts nginx. nginx terminates TLS and proxies to `127.0.0.1:8800`, forwarding
 `X-Forwarded-Proto` so Socket.IO's same-origin check passes. Run the app without `--ssl` and with
-`USE_SSL=true`.
+`USE_SSL=true` and `TRUST_PROXY=1`. Without `TRUST_PROXY` every request seems to come from
+`127.0.0.1`: the per-computer lockouts then count every student as one computer, and `/health`
+gives its full detail to anyone, because it trusts requests from the server itself.
+
+### systemd service (restarts itself)
+
+```bash
+sh scripts/install_service.sh       # copies deploy/netra.service to ~/.config/systemd/user, enables and starts it
+systemctl --user status netra
+journalctl --user -u netra -f       # the log
+```
+
+`deploy/netra.service` runs `venv/bin/python app.py --ssl` from `~/Project2/Netra-I` (edit the
+unit if the project lives elsewhere) with `Restart=always`, `RestartSec=3` and
+`LimitNOFILE=65535`. The installer also runs `loginctl enable-linger`, so the service keeps
+running when nobody is logged in. A commented `Environment=NETRA_BACKUP_DIR=…` line is there for
+a USB stick.
+
+**After a restart** answers, timers, pauses, warnings, the identity face (`face_ref`) and the
+calibration (`calibration_state`) come back from the database and are handed to the vision
+worker; exam pages reconnect and keep sending frames. At start-up the open-file limit is raised to
+the hard limit (`health.raise_file_limit`).
+
+### Database backups
+
+`services/backup.py` starts with the server (`start_backups`): every `NETRA_BACKUP_EVERY`
+seconds (300) it makes an SQLite online backup in small steps (writers are not held up) into
+`NETRA_BACKUP_DIR` (`instance/backups`), as `.part` then renamed, and keeps the newest
+`NETRA_BACKUP_KEEP` (48, four hours). The last backup's time and duration show in `/health`.
+Restore: stop the server, copy the newest file over `instance/exam_platform.db`, start.
+`scripts/backup_db.py` is still there for a copy by hand.
+
+### Busy guard and /health
+
+A **new** exam start waits ("try again in a minute") when the vision workers cannot keep up even
+at the 15 s check interval, free memory is under `NETRA_MIN_MEMORY_MB` (400), free disk under
+`NETRA_MIN_DISK_MB` (1000) or open files above 85% of the limit (`health.busy_reason`). Students
+already writing are never refused. `GET /health` (§11) shows the same figures.
+
+### Android app
+
+`mobile/android/` is a small WebView app that opens `https://10.212.5.225:8800/` (the exam
+server's fixed LAN address, `MainActivity.HOST`), grants camera and microphone to that host only,
+accepts any certificate error when the host is that address (trust scoped to the host; the
+certificate is not pinned, there is no fingerprint check) and opens any other link in the system
+browser. `sh mobile/android/build.sh` builds `Netra-I.apk` with the Android SDK build tools alone
+(aapt2, javac, d8, zipalign, apksigner; no Gradle) and makes a debug keystore if there is none.
+The APK and keystore are not committed. If the server's address changes, rebuild the app or fix
+the router; `scripts/preflight.py` compares the two (`NETRA_APP_IP`).
 
 ### Production checklist
 
 - [ ] `SECRET_KEY` set explicitly (or `instance/.secret_key` preserved across redeploys)
-- [ ] `DATABASE_URL` → PostgreSQL for large cohorts
+- [ ] `DATABASE_URL`: SQLite (WAL) kept up at 400 students (§14); PostgreSQL is schema-ready but untested
 - [ ] `instance/` and `frontend/static/violations/` on persistent, backed-up storage
 - [ ] Offline rehearsal with the WAN unplugged (all assets are vendored; `tests/test_offline.py`)
-- [ ] `python scripts/backup_db.py` before the exam and on a schedule during it
+- [ ] `venv/bin/python scripts/preflight.py` passes (no FAIL) on the exam machine
+- [ ] `NETRA_BACKUP_DIR` on a USB stick or second disk (automatic backups every 5 min); `python scripts/backup_db.py` for an extra copy before the exam
+- [ ] Installed as a service (`sh scripts/install_service.sh`) so it restarts itself
 - [ ] `FLASK_DEBUG` unset
 - [ ] Model files present in `ai_models/` — check the start-up banner for degraded detectors
 - [ ] Measure `check_frame` latency on exam-day hardware (§14)
@@ -1485,7 +1675,7 @@ python app.py                       # http://localhost:8800, reloader on
 ### Tests
 
 ```bash
-python -m pytest
+venv/bin/python -m pytest           # 626 tests in 28 modules, about 4.5 minutes
 ```
 
 `tests/conftest.py` points `DATABASE_URL` and the instance folder at a temporary directory,
@@ -1513,12 +1703,24 @@ socket shares the HTTP session.
 | `test_object_detection.py` | YOLOX letterbox and decode, watched classes, model discovery, 2-of-3 confirmation, form notice |
 | `test_vision_pool.py` | wire format, real worker processes, routing, crash restart, back-pressure, stale skip, pacing, and the eventlet event loop staying free under 200 frames |
 | `test_exam_page_js.py` | every inline script on the rendered exam page parses (node), with and without the new features |
+| `test_proctor_rules.py` | rules per case, limits, saved defaults, identity on every frame, live push, full timeline, full face at enrolment |
+| `test_notifications.py` | Updates: who gets what, unread counts, marking read, Clear all |
+| `test_vapt.py` | the security-check findings (VAPT-1, 2, 3, 5, 6) and every route as every role |
+| `test_sql_questions.py` | SQL checker, the teacher's editor, the exam page, marking |
+| `test_practical.py` | Practical exams: list, short create form, workspace, shared database and questions |
+| `test_python_questions.py` | Python sandbox, marking by output, editor, exam page, practicals (skips without bubblewrap) |
+| `test_id_card.py` | ID card reading and matching (PRN with 2 misread digits, name), the student route, the invigilator's decision |
+| `test_server_identity.py` | identity on the server: reference at the first calibration, later frames compared, later calibration by someone else |
+| `test_clock_start.py` | the clock starts when the questions appear; setup up to 15 min not counted; only once |
+| `test_resilience.py` | calibration survives a restart, backups, `/health` short for strangers, busy guard, file limit |
+| `test_timezone.py` | exam windows typed in local time, stored and compared in UTC |
+| `test_design_system.py` | WCAG AA contrast of every token pairing in both themes, tokens instead of literal colours, the faculty dashboard |
 
 `NETRA_VISION_WORKERS=0` in `conftest.py` keeps analysis in-process for the general suite;
 `test_vision_pool.py` starts real workers. Node-based tests skip when node is missing.
 
-Not automated: the camera, liveness, face match, pause screen and message dialog in a real
-browser.
+Not automated: the camera, liveness, face match, ID card, pause screen and message dialog in a
+real browser.
 
 ---
 
@@ -1529,11 +1731,14 @@ browser.
 | `scripts/create_admin.py` | create (or promote) an admin: `--username --email --password --name`. Gitignored locally because it carries default credentials |
 | `scripts/backup_db.py` | online, integrity-checked SQLite backup into `backup/` (or `--dest`), keeps the newest `--keep` (default 20); safe during an exam |
 | `scripts/load_test.py` | simulated students (sign in, autosave, poll, camera frames) against a running server: `seed`, `run --students N --frame <jpeg>`, `cleanup`. Follows `next_ms` like the browser and reports how often each camera was checked |
-| `scripts/download_models.py` | fetch YOLOX-Nano (or `--tiny`) into `ai_models/`, SHA-256 checked; `--check` verifies |
+| `scripts/download_models.py` | fetch YOLOX-Nano (or `--tiny`) into `ai_models/`; `--id-card` fetches the ID-card and identity models (text detection + recognition, face re-identification, ~25 MB); SHA-256 checked; `--check` verifies |
+| `scripts/preflight.py` | before every exam, on the exam server: 15 checks, each PASS / WARN / FAIL — admin password not a common one, TLS key private, only the exam port open, server IP vs the Android app (`NETRA_APP_IP`), models, offline libraries, Python sandbox, disk, memory, clock synchronised, open-file limit, database integrity, backup place on another disk, session key kept, server listening. Exits 1 on any FAIL; changes nothing |
+| `scripts/install_service.sh` | install `deploy/netra.service` as a systemd user service, enable and start it, enable linger (§15) |
 | `scripts/repair_proctor_settings.py` | repair exams whose `camera_enabled` was saved `false` by an earlier create-exam bug; dry run by default, `--apply` to write |
 | `scripts/generate_lan_cert.sh` | self-signed certificate for LAN HTTPS into `certs/` |
 | `scripts/start_lan_exam.sh` | generate certs if missing, then `python app.py --ssl` |
 | `deploy/deploy_nginx.sh` | install the nginx reverse proxy |
+| `mobile/android/build.sh` | build `Netra-I.apk` with the Android SDK build tools (no Gradle) (§15) |
 
 Older SQLite maintenance scripts (query tool, truncate, rebuild, bulk insert) are retired to
 `archive/scripts/sql_tools/`. They target an outdated schema and path and must not be run
@@ -1575,6 +1780,12 @@ against a live database; use the admin SQL console instead.
 | Security check (VAPT) | evidence path bypass closed, lockout per account and computer, safe CSV cells, CSP and redirect hardening | §12, `audit/VAPT_2026-12-03.md` |
 | Stuck students | camera Try again with a reason per failure, connection-lost banner, Move to another computer in the live console | §9 |
 | UI fixes | Updates panel lives on `<body>` (sticky sidebar clipped it), integrity bands padded, live console spacing | — |
+| Pre-exam check | one screen, three steps (camera + microphone, device + connection, identity + monitoring); instruction sheet with a consent checkbox, logged | §9 *Client capture* |
+| Login and home | login page in three columns on one screen (rail, form, camera + instructions); animated live exam hall on the home page | `templates/login.html`, `index.html` |
+| Identity on the server | face at the first calibration stored (`face_ref`, 256-d re-identification); every 4 s compared; 3 of 4 below 0.3 flags `face_mismatch`; a later calibration by someone else flagged at once | §9 *Identity during the exam* |
+| Clock | starts when the questions appear (`POST /api/exam-begin`); setup up to 15 min not counted; a phone's own microphones are not headsets | §8 *Timing* |
+| Android app | WebView app for the exam server (`mobile/android/`), built with the SDK build tools alone | §15 *Android app* |
+| Operations | calibration survives a restart, SQLite backup every 5 min, `GET /health`, busy guard, open-file limit, systemd user service, `scripts/preflight.py` | §15, §17, *Running an exam safely* |
 
 ---
 
@@ -1582,7 +1793,7 @@ against a live database; use the admin SQL console instead.
 
 | Need | How |
 |---|---|
-| Ready? | `venv/bin/python scripts/preflight.py` before every exam: admin password, TLS key, open ports, server IP vs the Android app, models, offline libraries, Python sandbox, disk, memory, clock, file limit, database check, backup place. FAIL = fix first. |
+| Ready? | `venv/bin/python scripts/preflight.py` before every exam: admin password, TLS key, open ports, server IP vs the Android app, models, offline libraries, Python sandbox, disk, memory, clock, file limit, database check, backup place, session key, server listening (15 checks). FAIL = fix first. |
 | Restarts itself | `sh scripts/install_service.sh` installs `deploy/netra.service` (systemd user service, `Restart=always`, 65535 open files). Log: `journalctl --user -u netra -f`. |
 | Survives a restart | Answers, timers, pauses, warnings, the identity face (`face_ref`) and now the calibration (`calibration_state`: head-pose baseline, objects learned as background) are in the database and handed back to the vision worker; pages reconnect and keep sending frames. |
 | Backups | `services/backup.py`: SQLite online backup every 5 min (`NETRA_BACKUP_EVERY`), newest 48 kept (`NETRA_BACKUP_KEEP`), in `instance/backups` or `NETRA_BACKUP_DIR` (use a USB stick). Restore: stop the server, copy the newest file over `instance/exam_platform.db`, start. |
