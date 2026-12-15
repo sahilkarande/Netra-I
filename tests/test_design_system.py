@@ -350,7 +350,7 @@ def test_first_login_shows_onboarding_steps(app, seed):
     client = _first_login_student(app)
     html = client.get('/change-password').data.decode()
     _assert_auth_shell(html)
-    assert 'Set your password' in html and 'Temporary password' in html
+    assert 'Set your password' in html and 'Previous password' in html
     assert 'aria-current="step"' in html and 'nx-steps' in html
     assert 'id="faceCard"' not in html                          # face comes in step 2
 

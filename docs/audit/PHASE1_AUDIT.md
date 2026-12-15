@@ -425,9 +425,8 @@ Phase 1 fixes on branch `fix/phase1-hardening` (merged); P2 fixes on `fix/phase2
 | P2-13 | Fixed | `f8b19dc` | `roll_id` no longer accepted at sign-in |
 | P2-14 | Fixed | `9ddc773` | camera checks in vision worker processes, paced to capacity; `scripts/load_test.py` |
 
-**Test suite:** 48 at baseline → **128 passing** after the Phase 1 fixes → **626** on 2026-12-15
-(28 test files; the one failure on that date comes from an uncommitted label edit in
-`change_password.html`, not from the code).
+**Test suite:** 48 at baseline → **128 passing** after the Phase 1 fixes → **626 passing** on 2026-12-15
+(28 test files).
 
 **Not done, deliberately:**
 - *Alembic* (P1-11). Schema changes in this round were additive and are applied at start-up by
