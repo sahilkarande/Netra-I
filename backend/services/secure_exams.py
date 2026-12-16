@@ -6,6 +6,7 @@ run) and STEP4_PLAN.md (student answers). Behind NETRA_SECURE_EXAMS=1.
 from __future__ import annotations
 
 import json
+import logging
 import os
 from datetime import datetime
 
@@ -16,6 +17,8 @@ from werkzeug.security import generate_password_hash
 from backend.database import db
 from backend.models import EsoKit, Exam, ExamKey, Question, SecureAudit, StudentAnswer, StudentExam, User
 from backend.services import secure_content as sc
+
+log = logging.getLogger(__name__)
 
 PROTECTED_MARK = '[protected]'
 SEALED_TEXT = '[sealed]'          # plain column of a sealed written answer, until the marking run
@@ -211,6 +214,25 @@ def protect(exam, user):
     db.session.commit()
     del paper_dek, key_dek
     sc._audit('exam_protected', exam_id=exam.id)
+    flush_old_copies()
+
+
+def flush_old_copies(tries=5):
+    """Move the write-ahead log into the database file and empty it, so the plain text that was
+    just overwritten is not left in the log (secure_delete zeroes it in the file itself).
+    Best effort: a reader holding an old snapshot can delay it. Returns True when done."""
+    from sqlalchemy import text
+    import time
+    if db.engine.dialect.name != 'sqlite':
+        return True
+    for i in range(tries):
+        busy = db.session.execute(text('PRAGMA wal_checkpoint(TRUNCATE)')).fetchone()
+        db.session.commit()
+        if busy is None or not busy[0]:
+            return True
+        time.sleep(0.2 * (i + 1))
+    log.warning('Could not empty the database log after protecting; it is emptied at the next checkpoint')
+    return False
 
 
 def edit_refusal(exam):

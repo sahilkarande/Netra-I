@@ -10,7 +10,8 @@
   'kit_created': 'Security key created', 'kit_revoked': 'Security key revoked', 'processing_opened': 'Processing opened',
   'processing_refused': 'Processing refused', 'answer_key_opened': 'Answer key opened',
   'package_built': 'Encrypted answers downloaded', 'package_opened': 'Encrypted answers opened', 'package_refused': 'Encrypted answers refused',
-  'exam_marked': 'Marked', 'answer_failed_check': 'Answer failed its check'} %}
+  'exam_marked': 'Marked', 'answer_failed_check': 'Answer failed its check',
+  'paper_failed_check': 'Paper failed its security check'} %}
 
 {% macro kit_fields(prefix, choices, when) %}
         <div class="nx-field">
@@ -104,7 +105,7 @@
             {% for a in audit %}
             <tr>
               <td class="nx-num" data-label="When">{{ a.created_at|localtime('%d %b, %H:%M:%S') }}</td>
-              <td data-label="What">{{ event_labels.get(a.event, a.event) }}</td>
+              <td data-label="What">{% if a.event == 'unlock_refused' and a.detail and 'IntegrityError' in a.detail %}Key record failed its check{% else %}{{ event_labels.get(a.event, a.event) }}{% endif %}</td>
               <td data-label="Exam">{{ titles.get(a.exam_id, '—') if a.exam_id else '—' }}</td>
               <td data-label="Who">{{ names.get(a.user_id, '—') if a.user_id else 'Server' }}</td>
             </tr>

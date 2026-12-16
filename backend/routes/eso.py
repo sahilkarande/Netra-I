@@ -97,7 +97,11 @@ def eso_unlock():
         flash('This paper can be released only from 15 minutes before the exam opens until it closes.', 'error')
     except sc.Revoked:
         flash('This exam or the security key has been revoked; the paper cannot be released.', 'error')
-    except (sc.AuthorizationError, sc.IntegrityError):
+    except sc.IntegrityError:
+        # The exam's key record failed its check (changed in the database), not a wrong factor
+        flash('This exam\'s key record failed its check, so the paper was not released. It may have been '
+              'changed in the database; see Recent activity.', 'error')
+    except sc.AuthorizationError:
         throttle.record(key, UNLOCK_WINDOW_MIN)
         db.session.commit()
         flash('Wrong passphrase or security key file.', 'error')

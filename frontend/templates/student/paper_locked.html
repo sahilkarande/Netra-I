@@ -1,5 +1,5 @@
 {% extends "layouts/exam.html" %}
-{% block title %}Paper not released yet · {{ exam.title }}{% endblock %}
+{% block title %}{{ 'Paper failed its security check' if failed else 'Paper not released yet' }} · {{ exam.title }}{% endblock %}
 
 {% block content %}
 <div class="nx-gate">
@@ -15,13 +15,19 @@
 
   <main id="main" class="nx-gate__main">
     <div class="nx-gate__card nx-form">
-      <div class="nx-gate__icon" aria-hidden="true"><i class="bi bi-shield-lock"></i></div>
+      <div class="nx-gate__icon" aria-hidden="true"><i class="bi bi-{{ 'shield-exclamation' if failed else 'shield-lock' }}"></i></div>
       <div class="nx-auth-head">
+        {% if failed %}
+        <p class="nx-eyebrow">Paper failed its security check</p>
+        <h1>{{ exam.title }}</h1>
+        <p>This paper could not be opened safely, so nothing is shown. Tell your invigilator now.</p>
+        {% else %}
         <p class="nx-eyebrow">Paper not released yet</p>
         <h1>{{ exam.title }}</h1>
         <p>This paper is protected. It opens once the exam security officer releases it, close to the start time.</p>
+        {% endif %}
       </div>
-      <p class="nx-help">Your clock has not started. Wait for your invigilator's signal, then press Try again.</p>
+      <p class="nx-help">Your clock has not started. {{ 'Press Try again when your invigilator asks you to.' if failed else 'Wait for your invigilator\'s signal, then press Try again.' }}</p>
       <a class="nx-btn nx-btn--primary nx-btn--lg nx-btn--block" href="{{ url_for('exam.take_exam', exam_id=exam.id) }}">
         <i class="bi bi-arrow-clockwise" aria-hidden="true"></i><span>Try again</span>
       </a>

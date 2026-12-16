@@ -222,6 +222,10 @@ def take_exam(exam_id):
             questions = secure_exams.paper_for(exam, questions)
         except secure_content.Locked:
             return render_template('student/paper_locked.html', exam=exam), 423
+        except secure_content.IntegrityError:
+            # A sealed question was moved or changed in the database: nothing is shown
+            secure_content._audit('paper_failed_check', exam_id=exam.id)
+            return render_template('student/paper_locked.html', exam=exam, failed=True), 409
     sections = _section_layout(questions)
 
     existing_answers = {ans.question_id: (ans.answer_text if ans.answer_text is not None else ans.selected_answer)
