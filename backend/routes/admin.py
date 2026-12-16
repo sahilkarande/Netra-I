@@ -122,7 +122,7 @@ def manage_faculty():
     if not is_admin_user():
         return "Access Denied", 403
     
-    faculties = User.query.filter_by(role='faculty').all()
+    faculties = User.query.filter(User.role.in_(('faculty', 'contributor'))).order_by(User.role, User.full_name).all()
     faculty_data = []
     for f in faculties:
         exam_count = Exam.query.filter_by(creator_id=f.id).count()
@@ -157,6 +157,7 @@ def create_faculty():
         employee_id = data.get('employee_id')
         phone = data.get('phone')
         department = data.get('department')
+        role = data.get('role')
     else:
         username = request.form.get('username')
         email = request.form.get('email')
@@ -165,7 +166,10 @@ def create_faculty():
         employee_id = request.form.get('employee_id')
         phone = request.form.get('phone')
         department = request.form.get('department')
-    
+        role = request.form.get('role')
+    # Question contributors (step 7) are added here too; they only add sealed questions
+    role = role if role in ('faculty', 'contributor') else 'faculty'
+
     username = (username or '').strip()
     email = (email or '').strip().lower()
     password = password or ''
@@ -212,7 +216,7 @@ def create_faculty():
         username=username,
         email=email,
         password_hash=generate_password_hash(password, method='pbkdf2:sha256'),
-        role='faculty',
+        role=role,
         full_name=full_name,
         employee_id=emp_id,
         phone=phone.strip() if phone else None,
@@ -241,7 +245,7 @@ def reset_faculty_password(faculty_id):
     if not is_admin_user():
         return jsonify({"success": False, "error": "Access denied"}), 403
     faculty = User.query.get_or_404(faculty_id)
-    if faculty.role != 'faculty':
+    if faculty.role not in ('faculty', 'contributor'):
         return jsonify({"success": False, "error": "Only faculty passwords can be reset here."}), 400
     from werkzeug.security import generate_password_hash
     from backend.services import account_service
@@ -261,7 +265,7 @@ def delete_faculty(faculty_id):
         return jsonify({"success": False, "error": "Access denied"}), 403
     
     faculty = User.query.get_or_404(faculty_id)
-    if faculty.role != 'faculty':
+    if faculty.role not in ('faculty', 'contributor'):
         return jsonify({"success": False, "error": "User is not faculty"}), 400
 
     from backend.services import account_service

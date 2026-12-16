@@ -191,6 +191,10 @@ def take_exam(exam_id):
 
     from backend.services.exam_service import group_by_section, paper_order
     questions = paper_order(Question.query.filter_by(exam_id=exam_id).all())
+    if exam.is_bank:                     # question bank (step 7): this student's drawn paper only
+        from backend.services import question_bank
+        questions = question_bank.attempt_questions(student_exam, questions)
+        db.session.commit()              # keep the draw, so a reload gives the same paper
     reference = list(questions)
 
     # ── Per-student shuffle ──────────────────────────────────────────────
@@ -280,6 +284,10 @@ def _apply_answers(student_exam, answers_dict):
     """
     kinds = {qid: (kind or 'mcq') for qid, kind in
              db.session.query(Question.id, Question.question_type).filter_by(exam_id=student_exam.exam_id)}
+    from backend.services import question_bank
+    drawn = question_bank.drawn_ids(student_exam)
+    if drawn is not None:                # question bank: only questions on this student's paper
+        kinds = {qid: k for qid, k in kinds.items() if qid in set(drawn)}
     existing = {a.question_id: a for a in StudentAnswer.query.filter_by(student_exam_id=student_exam.id)}
     touched = []
 

@@ -270,6 +270,22 @@ def open_(dek: bytes, purpose: str, exam_id: int, record_id, envelope: str) -> b
     return _sym_open(dek, envelope, _aad(purpose, exam_id, record_id))
 
 
+def seal_question(registry: dict, exam_id: int, question_id: int, paper: bytes, key: bytes):
+    """Question bank (step 7): seal a contributor's question as it is saved. The paper goes to
+    the release key, the answer key to the processing key; the server cannot open either again.
+    Returns (paper envelope, key envelope)."""
+    return (_asym_seal(registry['release_pk'], paper, _aad(PAPER, exam_id, question_id)),
+            _asym_seal(registry['processing_pk'], key, _aad(KEY, exam_id, question_id)))
+
+
+def sealed_to_kit(envelope) -> bool:
+    """An envelope sealed to an ESO public key (bank question), not with an exam key."""
+    try:
+        return json.loads(envelope or '{}').get('alg') == _ASYM
+    except (TypeError, ValueError):
+        return False
+
+
 def _check_record(record: dict, registry: dict):
     if record.get('status') == 'revoked':
         raise Revoked('this exam key has been revoked')
@@ -286,8 +302,12 @@ class KeyVault:
         self._keys = {}                 # exam_id -> (paper dek, expires_at, response dek or None)
         self._lock = threading.Lock()
 
-    def unlock_paper(self, record, registry, kit_bytes, passphrase, window_start, window_end, now=None):
+    def unlock_paper(self, record, registry, kit_bytes, passphrase, window_start, window_end, now=None,
+                     bank=None):
+        """bank: [(question id, envelope)] of bank questions sealed to the release key; they are
+        opened with it here and returned as {question id: plaintext} (step 7)."""
         now = now or _now()
+        opened = {}
         exam_id = record.get('exam_id')
         try:
             _check_record(record, registry)
@@ -299,12 +319,15 @@ class KeyVault:
             dek = _asym_open(sk, record['paper_dek'], _aad(PAPER + '-dek', exam_id, 0))
             resp = (_asym_open(sk, record['resp_dek_release'], _aad(RESPONSE + '-dek', exam_id, 1))
                     if record.get('resp_dek_release') else None)
+            for qid, envelope in bank or ():
+                opened[qid] = _asym_open(sk, envelope, _aad(PAPER, exam_id, qid))
         except SecureContentError as exc:
             _audit('unlock_refused', exam_id=exam_id, reason=type(exc).__name__)
             raise
         with self._lock:
             self._keys[exam_id] = (dek, window_end, resp)
         _audit('paper_unlocked', exam_id=exam_id, kit_id=registry['kit_id'], until=window_end.isoformat())
+        return opened
 
     def paper_dek(self, exam_id, now=None) -> bytes:
         return self._entry(exam_id, now)[0]
@@ -405,6 +428,10 @@ class ProcessingSession:
         if not record.get('resp_dek'):
             return None
         return _asym_open(self._sk, record['resp_dek'], _aad(RESPONSE + '-dek', record.get('exam_id'), 2))
+
+    def open_bank_key(self, exam_id, question_id, envelope) -> bytes:
+        """The answer key of a bank question, sealed to the processing key when it was saved."""
+        return _asym_open(self._sk, envelope, _aad(KEY, exam_id, question_id))
 
     def open_response(self, exam_id, attempt_id, question_id, envelope) -> bytes:
         return _asym_open(self._sk, envelope, _response_aad(exam_id, attempt_id, question_id))

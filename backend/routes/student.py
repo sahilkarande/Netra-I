@@ -135,6 +135,8 @@ def _answer_review(student_exam):
     from backend.models import Question
     from backend.services.exam_service import group_by_section, paper_order
     questions = paper_order(Question.query.filter_by(exam_id=student_exam.exam_id).all())
+    from backend.services import question_bank
+    questions = question_bank.attempt_questions(student_exam, questions)
     reference = list(questions)
     order = student_exam.get_question_order() or []
     if order:

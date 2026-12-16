@@ -740,6 +740,7 @@ def view_exam(exam_id):
     sealed_key = secure_exams.has_sealed_key(exam)
     return render_template('faculty/view_exam.html',
                            exam=exam,
+                           bank=_bank_view(exam),
                            protect_problem=protect_problem,
                            sealed_key=sealed_key,
                            marks_pending=sealed_key and exam.marked_at is None,
@@ -753,6 +754,109 @@ def view_exam(exam_id):
                            all_batches=all_batches,
                            student_exam_map=student_exam_map,
                            other_exam_map=other_exam_map)
+
+def _bank_view(exam):
+    """What the Question bank panel shows: tags and counts only, never a question."""
+    from backend.models import ExamContributor
+    from backend.services import question_bank, secure_exams
+    if not secure_exams.enabled() and not exam.is_bank:
+        return None
+    counts = question_bank.tag_counts(exam) if exam.is_bank else {}
+    invited = (User.query.join(ExamContributor, ExamContributor.user_id == User.id)
+               .filter(ExamContributor.exam_id == exam.id).order_by(User.full_name).all())
+    added = dict(db.session.query(Question.contributed_by, db.func.count(Question.id))
+                 .filter(Question.exam_id == exam.id).group_by(Question.contributed_by))
+    rules = exam.get_bank_rules()
+    return {
+        'can_start': not exam.is_bank and not exam.is_protected and not exam.questions
+                     and not exam.is_practical,
+        'editable': exam.is_bank and not exam.is_protected,
+        'rules': [dict(r, available=counts.get((r['section'].lower(), r['difficulty']), 0)) for r in rules],
+        'size': sum(counts.values()),
+        'invited': [{'user': u, 'added': added.get(u.id, 0)} for u in invited],
+        'choices': [u for u in User.query.filter_by(role='contributor').order_by(User.full_name)
+                    if u.id not in {i.id for i in invited}],
+        'problem': question_bank.bank_problem(exam) if exam.is_bank else None,
+        'thin': exam.is_bank and exam.bank_mode == 'per_student' and bool(question_bank.thin_rules(exam)),
+    }
+
+
+def _bank_exam_or_redirect(exam_id):
+    exam = Exam.query.get_or_404(exam_id)
+    if not _faculty_can_access_exam(exam):
+        flash('Unauthorized access', 'error')
+        return None, redirect(url_for('faculty.faculty_dashboard'))
+    return exam, redirect(url_for('faculty.view_exam', exam_id=exam.id) + '#bank-title')
+
+
+@faculty_bp.route('/faculty/exam/<int:exam_id>/bank', methods=['POST'])
+@login_required
+@staff_required
+def exam_bank(exam_id):
+    """Turn on the sealed question bank, or save its mode and rules (STEP7_PLAN.md)."""
+    from backend.services import question_bank, secure_exams
+    exam, back = _bank_exam_or_redirect(exam_id)
+    if exam is None:
+        return back
+    view = _bank_view(exam)
+    mode = request.form.get('mode')
+    if mode not in Exam.BANK_MODES:
+        flash('Choose whether each student gets a different paper or everyone the same one.', 'error')
+        return back
+    if not exam.is_bank:
+        if not (view and view['can_start']) or not secure_exams.enabled():
+            flash('A question bank can be used only on a new exam with no questions yet.', 'error')
+            return back
+        exam.bank_mode = mode
+        db.session.commit()
+        flash('This exam now uses a sealed question bank. Set the rules and invite contributors.', 'success')
+        return back
+    if exam.is_protected:
+        flash(secure_exams.edit_refusal(exam), 'error')
+        return back
+    rows = [{'section': s_, 'difficulty': d, 'count': c, 'points': p}
+            for s_, d, c, p in zip(request.form.getlist('section'), request.form.getlist('difficulty'),
+                                   request.form.getlist('count'), request.form.getlist('points'))]
+    rules, errors = question_bank.normalise_rules(rows)
+    if errors:
+        for e in errors[:5]:
+            flash(e, 'error')
+        return back
+    exam.bank_mode = mode
+    exam.bank_rules = json.dumps(rules)
+    db.session.commit()
+    flash('Question bank rules saved.', 'success')
+    return back
+
+
+@faculty_bp.route('/faculty/exam/<int:exam_id>/bank/contributors', methods=['POST'])
+@login_required
+@staff_required
+def exam_bank_contributors(exam_id):
+    """Invite a question contributor to this exam's bank, or remove one."""
+    from backend.models import ExamContributor
+    exam, back = _bank_exam_or_redirect(exam_id)
+    if exam is None:
+        return back
+    if not exam.is_bank or exam.is_protected:
+        flash('Contributors can be changed only while the question bank is open.', 'error')
+        return back
+    user = db.session.get(User, request.form.get('user_id', type=int) or 0)
+    if not user or user.role != 'contributor':
+        flash('Choose a question contributor.', 'error')
+        return back
+    row = ExamContributor.query.filter_by(exam_id=exam.id, user_id=user.id).first()
+    if request.form.get('action') == 'remove':
+        if row:
+            db.session.delete(row)
+            db.session.commit()
+        flash(f'{user.full_name or user.username} can no longer add questions. Questions already added stay in the bank.', 'success')
+    elif not row:
+        db.session.add(ExamContributor(exam_id=exam.id, user_id=user.id))
+        db.session.commit()
+        flash(f'{user.full_name or user.username} can now add questions to this exam.', 'success')
+    return back
+
 
 @faculty_bp.route('/faculty/exam/<int:exam_id>/protect', methods=['POST'])
 @login_required
@@ -1334,7 +1438,8 @@ def _build_batch_report(selected_batch, selected_exam_ids, exams):
     exam_titles = [e.title for e in selected_exams]
     pass_mark = report_pass_mark(selected_exams)
     # What a full score is on each exam, for students who did not sit it
-    paper_max = {e.id: float(sum((q.points or 1) for q in e.questions) or 100.0) for e in selected_exams}
+    paper_max = {e.id: float((e.bank_total_points() if e.is_bank else sum((q.points or 1) for q in e.questions)) or 100.0)
+                 for e in selected_exams}
 
     students = account_service.scoped_students_query(current_user).filter(
         User.batch == selected_batch).all()

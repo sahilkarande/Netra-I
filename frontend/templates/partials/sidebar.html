@@ -46,6 +46,10 @@
   <nav class="nx-nav" aria-label="Exam security">
     {{ nav_item('Protected exams', 'shield-lock', 'eso.eso_dashboard') }}
   </nav>
+  {% elif current_user.role == 'contributor' %}
+  <nav class="nx-nav" aria-label="Question bank">
+    {{ nav_item('My exams', 'safe', 'contributor.contributor_dashboard', also=('contributor.contributor_exam',)) }}
+  </nav>
   {% elif current_user.role == 'student' %}
   <nav class="nx-nav" aria-label="Student">
     {{ nav_item('Dashboard', 'grid-1x2', 'student.student_dashboard', also=('student.student_exam_result',)) }}

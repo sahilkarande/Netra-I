@@ -68,6 +68,8 @@ def index():
             return redirect(url_for('admin.admin_dashboard'))
         elif current_user.role == 'eso':
             return redirect(url_for('eso.eso_dashboard'))
+        elif current_user.role == 'contributor':
+            return redirect(url_for('contributor.contributor_dashboard'))
     return render_template('index.html')
 
 def _new_otp():
@@ -255,6 +257,8 @@ def login():
                 return redirect(url_for('admin.admin_dashboard'))
             elif user.role == 'eso':
                 return redirect(url_for('eso.eso_dashboard'))
+            elif user.role == 'contributor':
+                return redirect(url_for('contributor.contributor_dashboard'))
             return redirect(url_for('auth.index'))
         else:
             for key, _ in limits:
@@ -706,6 +710,7 @@ def face_login():
         'student': 'student.student_dashboard',
         'admin': 'admin.admin_dashboard',
         'eso': 'eso.eso_dashboard',
+        'contributor': 'contributor.contributor_dashboard',
     }.get(user.role, 'auth.index')
 
     return jsonify({'success': True, 'redirect': url_for(dest)})

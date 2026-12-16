@@ -28,6 +28,9 @@ def calculate_student_score(student_exam_id, finalize=True, key=None):
         
         exam = student_exam.exam
         questions = Question.query.filter_by(exam_id=exam.id).all()
+        if exam.is_bank:                 # question bank (step 7): only this attempt's drawn paper
+            from backend.services import question_bank
+            questions = question_bank.attempt_questions(student_exam, questions)
         
         if not questions:
             student_exam.score = 0

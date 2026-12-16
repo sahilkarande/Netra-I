@@ -1,0 +1,39 @@
+{% extends "layouts/app.html" %}
+{% import 'components/ui.html' as ui %}
+
+{% block title %}My exams{% endblock %}
+{% block topbar_title %}<b>Question bank</b> · my exams{% endblock %}
+
+{% block content %}
+{% call ui.page_header('My exams', rows|length ~ ' exam' ~ ('s' if rows|length != 1 else '') ~ ' you can add questions to. Each question is sealed as you save it; nobody can read it after that, you included.') %}{% endcall %}
+
+<section class="nx-panel nx-enter" style="--i: 1" aria-labelledby="exams-title">
+  <div class="nx-panel__head">
+    <div>
+      <h2 class="nx-panel__title" id="exams-title">Exams</h2>
+      <span class="nx-panel__sub">The bank closes when the exam is protected</span>
+    </div>
+  </div>
+  {% if rows %}
+  <div class="nx-table-wrap">
+    <table class="nx-table nx-table--stack">
+      <thead><tr><th scope="col">Exam</th><th scope="col">Opens</th><th scope="col">Bank</th><th scope="col" class="is-num">Your questions</th><th scope="col" class="is-actions"><span class="nx-visually-hidden">Actions</span></th></tr></thead>
+      <tbody>
+        {% for r in rows %}
+        {% set e = r.exam %}
+        <tr>
+          <td><span class="nx-table__primary">{{ e.title }}</span><span class="nx-table__secondary">{{ (r.owner.full_name or r.owner.username) if r.owner else 'Removed' }}{% if r.owner and r.owner.department %} · {{ r.owner.department }}{% endif %}</span></td>
+          <td data-label="Opens">{{ e.start_time|localtime('%d %b, %H:%M') if e.start_time else '' }}</td>
+          <td data-label="Bank">{% if r.open %}{{ ui.badge('Open', 'success') }}{% else %}{{ ui.badge('Closed', 'neutral') }}{% endif %}</td>
+          <td data-label="Your questions" class="is-num nx-num">{{ r.mine }}</td>
+          <td class="is-actions"><div class="nx-row-actions">{{ ui.button('Open ' ~ e.title, href=url_for('contributor.contributor_exam', exam_id=e.id), variant='ghost', size='sm', icon='chevron-right', icon_only=True) }}</div></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  {% call ui.empty_state('No exams yet', 'Faculty invite you to an exam\'s question bank; it then appears here.', icon='safe') %}{% endcall %}
+  {% endif %}
+</section>
+{% endblock %}

@@ -8,6 +8,7 @@ from .sql_questions import sql_bp
 from .practical import practical_bp
 from .python_questions import py_bp
 from .eso import eso_bp
+from .contributor import contributor_bp
 import logging
 
 log = logging.getLogger(__name__)
@@ -23,6 +24,7 @@ def register_blueprints(app: Flask):
     app.register_blueprint(practical_bp)
     app.register_blueprint(py_bp)
     app.register_blueprint(eso_bp)
+    app.register_blueprint(contributor_bp)
 
     @app.route('/health')
     def health():

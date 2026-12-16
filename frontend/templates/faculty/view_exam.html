@@ -40,7 +40,7 @@
   </div>
   <div class="nx-page-header__actions">
     {{ ui.button('Live console', href=url_for('faculty.live_console_page', exam_id=exam.id), variant=('primary' if status == 'live' else 'secondary'), icon='broadcast') }}
-    {% if not exam.is_protected %}
+    {% if not exam.is_protected and not exam.is_bank %}
     {{ ui.button('Add questions', href=url_for('faculty.upload_questions', exam_id=exam.id), icon='plus-lg') }}
     {{ ui.button('Add SQL question', href=url_for('sql_questions.sql_question_page', exam_id=exam.id), icon='database-add') }}
     {{ ui.button('Add Python question', href=url_for('python_questions.python_question_page', exam_id=exam.id), icon='filetype-py') }}
@@ -49,7 +49,7 @@
   </div>
 </header>
 
-{% if not questions %}
+{% if not questions and not exam.is_bank %}
 <a class="nx-attention__item nx-tone-warning nx-enter" href="{{ url_for('faculty.upload_questions', exam_id=exam.id) }}">
   <span class="nx-attention__icon"><i class="bi bi-journal-plus" aria-hidden="true"></i></span>
   <span class="nx-attention__text">
@@ -173,7 +173,11 @@
         <summary class="nx-panel__head">
           <div>
             <h2 class="nx-panel__title" id="questions-title">Questions</h2>
+            {% if exam.is_bank %}
+            <span class="nx-panel__sub">{{ questions|length }} in the bank · each paper {{ '%g'|format(exam.bank_total_points()) }} points</span>
+            {% else %}
             <span class="nx-panel__sub">{{ questions|length }} on the paper · {{ '%g'|format(questions|map(attribute='points')|map('default', 1, true)|sum) }} points</span>
+            {% endif %}
           </div>
           <i class="bi bi-chevron-down nx-disclosure__icon" aria-hidden="true"></i>
         </summary>
@@ -219,9 +223,13 @@
           {% endfor %}
         </ol>
         {% else %}
+        {% if exam.is_bank %}
+        {% call ui.empty_state('No questions yet', 'Invited contributors add sealed questions to the bank.', icon='safe') %}{% endcall %}
+        {% else %}
         {% call ui.empty_state('No questions yet', 'Upload a question file to build the paper.', icon='journal-plus') %}
           {{ ui.button('Upload questions', href=url_for('faculty.upload_questions', exam_id=exam.id), variant='primary', icon='upload') }}
         {% endcall %}
+        {% endif %}
         {% endif %}
       </details>
     </section>
@@ -289,6 +297,104 @@
         {% endif %}
       </div>
     </section>
+
+    {% if bank and (exam.is_bank or bank.can_start) %}
+    <section class="nx-panel nx-enter" style="--i: 9" aria-labelledby="bank-title">
+      <div class="nx-panel__head">
+        <div>
+          <h2 class="nx-panel__title" id="bank-title">Question bank</h2>
+          <span class="nx-panel__sub">{{ 'Contributors add sealed questions; each paper is drawn at random' if exam.is_bank else 'Let others add sealed questions; draw each paper at random' }}</span>
+        </div>
+      </div>
+      <div class="nx-panel__body nx-stack nx-stack--tight">
+        {% if not exam.is_bank %}
+        <p class="nx-help">Question contributors add questions with answers, sealed as they save them. Nobody, you included, sees the questions or which ones a paper gets.</p>
+        <form method="POST" action="{{ url_for('faculty.exam_bank', exam_id=exam.id) }}" class="nx-stack nx-stack--tight">
+          <label class="nx-label" for="bankModeStart">Papers</label>
+          <select class="nx-input" id="bankModeStart" name="mode">
+            <option value="per_student">A different paper for each student</option>
+            <option value="same">The same paper for everyone</option>
+          </select>
+          <button type="submit" class="nx-btn nx-btn--secondary nx-btn--block" data-nx-confirm="Use a question bank?"><i class="bi bi-safe" aria-hidden="true"></i><span>Use a question bank</span></button>
+        </form>
+        {% else %}
+        <form method="POST" action="{{ url_for('faculty.exam_bank', exam_id=exam.id) }}" class="nx-stack nx-stack--tight">
+          <label class="nx-label" for="bankMode">Papers</label>
+          <select class="nx-input" id="bankMode" name="mode"{% if not bank.editable %} disabled{% endif %}>
+            <option value="per_student"{% if exam.bank_mode == 'per_student' %} selected{% endif %}>A different paper for each student</option>
+            <option value="same"{% if exam.bank_mode == 'same' %} selected{% endif %}>The same paper for everyone</option>
+          </select>
+          <p class="nx-help">Questions each paper takes, by section and difficulty. "In bank" counts the sealed questions with that tag.</p>
+          <div class="nx-table-wrap">
+          <table class="nx-table nx-table--stack">
+            <thead><tr><th scope="col">Section</th><th scope="col">Difficulty</th><th scope="col" class="is-num">Take</th><th scope="col" class="is-num">Points each</th><th scope="col" class="is-num">In bank</th></tr></thead>
+            <tbody>
+              {% set blanks = 2 if bank.editable else 0 %}
+              {% for r in bank.rules + [{}] * blanks %}
+              <tr>
+                <td data-label="Section">{% if bank.editable %}<input class="nx-input nx-input--sm" name="section" value="{{ r.section or '' }}" maxlength="80" aria-label="Section">{% else %}{{ r.section }}{% endif %}</td>
+                <td data-label="Difficulty">{% if bank.editable %}<select class="nx-input nx-input--sm" name="difficulty" aria-label="Difficulty">{% for d in ('easy', 'medium', 'hard') %}<option value="{{ d }}"{% if r.difficulty == d %} selected{% endif %}>{{ d|capitalize }}</option>{% endfor %}</select>{% else %}{{ r.difficulty|capitalize }}{% endif %}</td>
+                <td data-label="Take" class="is-num">{% if bank.editable %}<input type="number" class="nx-input nx-input--sm" name="count" value="{{ r.count or '' }}" min="1" max="200" aria-label="Questions to take">{% else %}{{ r.count }}{% endif %}</td>
+                <td data-label="Points each" class="is-num">{% if bank.editable %}<input type="number" class="nx-input nx-input--sm" name="points" value="{{ '%g'|format(r.points) if r.points else '' }}" min="0.25" max="100" step="0.25" aria-label="Points each">{% else %}{{ '%g'|format(r.points) }}{% endif %}</td>
+                <td data-label="In bank" class="is-num nx-num">{% if r.section %}{% if r.available < r.count %}{{ ui.badge(r.available ~ ' of ' ~ r.count, 'warning') }}{% else %}{{ r.available }}{% endif %}{% endif %}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+          </div>
+          {% if bank.editable %}
+          <p class="nx-help">Leave a row empty to remove it. Save to add more rows.</p>
+          <button type="submit" class="nx-btn nx-btn--secondary nx-btn--block"><i class="bi bi-check2" aria-hidden="true"></i><span>Save the rules</span></button>
+          {% endif %}
+        </form>
+        <p class="nx-help">{{ bank.size }} sealed question{{ 's' if bank.size != 1 }} in the bank · each paper {{ '%g'|format(exam.bank_total_points()) }} points.{% if bank.problem and bank.editable %} {{ bank.problem }}{% endif %}</p>
+        {% if bank.thin %}<p class="nx-help">Some sections have less than twice the questions a paper takes, so students' papers will be much alike.</p>{% endif %}
+
+        <div class="nx-divider-line" role="separator"></div>
+        <h3 class="nx-eyebrow" id="contributors-title">Contributors</h3>
+        {% if bank.invited %}
+        <div class="nx-table-wrap">
+        <table class="nx-table nx-table--stack" aria-labelledby="contributors-title">
+          <thead><tr><th scope="col">Name</th><th scope="col" class="is-num">Added</th><th scope="col" class="is-actions"><span class="nx-visually-hidden">Actions</span></th></tr></thead>
+          <tbody>
+            {% for c in bank.invited %}
+            <tr>
+              <td><span class="nx-table__primary">{{ c.user.full_name or c.user.username }}</span></td>
+              <td data-label="Added" class="is-num nx-num">{{ c.added }}</td>
+              <td class="is-actions">{% if bank.editable %}
+                <div class="nx-row-actions">
+                <form method="POST" action="{{ url_for('faculty.exam_bank_contributors', exam_id=exam.id) }}" class="nx-inline-form">
+                  <input type="hidden" name="user_id" value="{{ c.user.id }}"><input type="hidden" name="action" value="remove">
+                  <button type="submit" class="nx-btn nx-btn--ghost nx-btn--sm nx-btn--icon" data-nx-confirm="Remove?" aria-label="Remove {{ c.user.full_name or c.user.username }}" title="Remove"><i class="bi bi-x-lg" aria-hidden="true"></i><span class="nx-visually-hidden">Remove</span></button>
+                </form>
+                </div>{% endif %}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+        </div>
+        {% else %}
+        <p class="nx-help">No contributors yet.</p>
+        {% endif %}
+        {% if bank.editable %}
+        {% if bank.choices %}
+        <form method="POST" action="{{ url_for('faculty.exam_bank_contributors', exam_id=exam.id) }}" class="nx-extend">
+          <label class="nx-label" for="contributorPick">Invite a contributor</label>
+          <div class="nx-extend__row">
+            <select class="nx-input" id="contributorPick" name="user_id">
+              {% for u in bank.choices %}<option value="{{ u.id }}">{{ u.full_name or u.username }}</option>{% endfor %}
+            </select>
+            <button type="submit" class="nx-btn nx-btn--secondary"><i class="bi bi-person-plus" aria-hidden="true"></i><span>Invite</span></button>
+          </div>
+        </form>
+        {% else %}
+        <p class="nx-help">To invite someone, the administrator first adds them as a question contributor.</p>
+        {% endif %}
+        {% endif %}
+        {% endif %}
+      </div>
+    </section>
+    {% endif %}
 
     {% if exam.is_protected or secure_exams_enabled() %}
     <section class="nx-panel nx-enter" style="--i: 8" aria-labelledby="protect-title">

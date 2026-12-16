@@ -155,7 +155,12 @@ def protect_problem(exam):
     if not exam.start_time or not exam.end_time:
         return 'Set the opening and closing times first: the paper is released only in that window.'
     questions = Question.query.filter_by(exam_id=exam.id).all()
-    if not questions:
+    if exam.is_bank:
+        from backend.services import question_bank
+        problem = question_bank.bank_problem(exam)
+        if problem:
+            return problem
+    elif not questions:
         return 'Add the questions first.'
     if any(q.kind not in PROTECTABLE_KINDS for q in questions):
         return 'This exam has a kind of question that cannot be protected yet.'
@@ -195,7 +200,9 @@ def protect(exam, user):
         raise ValueError(problem)
     _, registry = active_kit()
     record, paper_dek, key_dek = sc.new_exam_keys(registry, exam.id)
-    for q in Question.query.filter_by(exam_id=exam.id).all():
+    if exam.is_bank:
+        _protect_bank(exam)
+    for q in Question.query.filter_by(exam_id=exam.id).all() if not exam.is_bank else ():
         q.paper_env = sc.seal(paper_dek, sc.PAPER, exam.id, q.id, _paper_payload(q))
         q.key_auto = q.kind == 'short' and bool(q.get_accepted())
         q.key_env = sc.seal(key_dek, sc.KEY, exam.id, q.id, _key_payload(q))
@@ -235,10 +242,21 @@ def flush_old_copies(tries=5):
     return False
 
 
+def _protect_bank(exam):
+    """A bank exam's questions were sealed by their contributors as they were saved (step 7):
+    nothing to seal here. Each question takes its rule's points, and a 'same' paper is drawn."""
+    from backend.services import question_bank
+    question_bank.apply_points(exam)
+    if exam.bank_mode == 'same':
+        exam.bank_draw = json.dumps(question_bank.draw(exam))
+
+
 def edit_refusal(exam):
     """Message if the questions of this exam may not be changed, else None."""
     if exam is not None and exam.is_protected:
         return 'This exam is protected: its questions can no longer be changed.'
+    if exam is not None and exam.is_bank:
+        return 'This exam uses a sealed question bank: its contributors add the questions.'
     return None
 
 
@@ -251,7 +269,7 @@ def _no_plain_paper_in_protected_exams(session, flush_context, instances):
             continue
         with session.no_autoflush:
             exam = session.get(Exam, obj.exam_id)
-        if exam is None or not exam.is_protected:
+        if exam is None or not (exam.is_protected or exam.is_bank):
             continue
         if obj.paper_env is None or obj.question_text != PROTECTED_MARK:
             raise PermissionError('Refused to write plain question text into a protected exam.')
@@ -272,6 +290,82 @@ def _no_plain_answers_before_marking(session, flush_context, instances):
             exam = session.get(Exam, attempt.exam_id) if attempt else None
         if exam is not None and exam.marked_at is None and not session.info.get('netra_marking'):
             raise PermissionError('Refused to write a plain answer of a protected exam before marking.')
+
+
+# ── Question bank: contributors (step 7) ─────────────────────────────────────────────────
+
+BANK_KINDS = ('mcq', 'short', 'long')
+
+
+def contribution_problem(exam):
+    """Why questions cannot be added to this exam's bank now, or None."""
+    if not enabled():
+        return 'Protected exams are switched off on this server.'
+    if not exam.is_bank:
+        return 'This exam does not use a question bank.'
+    if exam.is_protected:
+        return 'The bank is closed: the exam is protected.'
+    if active_kit()[0] is None:
+        return 'No exam security officer is set up on this server yet.'
+    return None
+
+
+def contribute(exam, user, data):
+    """Add one question to the bank, sealed as it is saved. data: kind, text, options a-d,
+    correct, accepted (list), section, difficulty. Raises ValueError with the reason."""
+    problem = contribution_problem(exam)
+    if problem:
+        raise ValueError(problem)
+    kind = data.get('kind')
+    text = (data.get('text') or '').strip()
+    section = (data.get('section') or '').strip()
+    difficulty = (data.get('difficulty') or '').strip().lower()
+    options = {k: (data.get(k) or '').strip() for k in 'abcd'}
+    correct = (data.get('correct') or '').strip().upper()
+    accepted = [a.strip() for a in data.get('accepted') or [] if a and a.strip()][:20]
+    if kind not in BANK_KINDS:
+        raise ValueError('Choose multiple choice, short answer or long answer.')
+    if not text:
+        raise ValueError('Write the question.')
+    if len(text) > 5000 or any(len(v) > 1000 for v in options.values()):
+        raise ValueError('The question or an option is too long.')
+    if not section or len(section) > 80:
+        raise ValueError('Choose the section.')
+    if difficulty not in Exam.DIFFICULTIES:
+        raise ValueError('Choose easy, medium or hard.')
+    if kind == 'mcq':
+        if not (options['a'] and options['b']):
+            raise ValueError('A multiple-choice question needs at least options A and B.')
+        if correct not in 'ABCD' or not correct or not options[correct.lower()]:
+            raise ValueError('Choose the correct option.')
+    _, registry = active_kit()
+    q = Question(exam_id=exam.id, question_type=kind, section=section, difficulty=difficulty,
+                 contributed_by=user.id, points=1, correct_answer='', question_text=PROTECTED_MARK,
+                 paper_env='pending', key_env='pending',
+                 key_auto=kind == 'short' and bool(accepted),
+                 **{f'option_{k}': (PROTECTED_MARK if kind == 'mcq' and options[k] else '') for k in 'abcd'})
+    db.session.add(q)
+    db.session.flush()                           # the id goes into what the seals are bound to
+    paper = {'text': text, **(options if kind == 'mcq' else {k: '' for k in 'abcd'})}
+    key = {'correct': correct if kind == 'mcq' else '', 'accepted': accepted if kind == 'short' else []}
+    q.paper_env, q.key_env = sc.seal_question(registry, exam.id, q.id, json.dumps(paper).encode(),
+                                              json.dumps(key).encode())
+    db.session.commit()
+    sc._audit('bank_question_added', exam_id=exam.id, question_id=q.id)
+    return q
+
+
+def remove_contribution(exam, user, question_id):
+    """A contributor removes one of their own questions while the bank is open."""
+    problem = contribution_problem(exam)
+    if problem:
+        raise ValueError(problem)
+    q = Question.query.filter_by(id=question_id, exam_id=exam.id, contributed_by=user.id).first()
+    if q is None:
+        raise ValueError('That question is not one of yours.')
+    db.session.delete(q)
+    db.session.commit()
+    sc._audit('bank_question_removed', exam_id=exam.id, question_id=question_id)
 
 
 # ── Unlock, lock, read ───────────────────────────────────────────────────────────────────
@@ -304,8 +398,18 @@ def unlock(exam, kit_bytes, passphrase, now=None):
     registry = _registry_for(record.get('kit_id'))
     if registry is None:
         raise sc.AuthorizationError('exam was protected for an unknown ESO kit')
-    vault.unlock_paper(record, registry, kit_bytes, passphrase,
-                       exam.start_time, release_horizon(exam), now=now)
+    bank = [(q.id, q.paper_env) for q in Question.query.filter_by(exam_id=exam.id)
+            if sc.sealed_to_kit(q.paper_env)]
+    opened = vault.unlock_paper(record, registry, kit_bytes, passphrase,
+                                exam.start_time, release_horizon(exam), now=now, bank=bank)
+    if opened:
+        # Step 7: bank questions were sealed to the release key; from now on they use the exam's
+        # paper key like any protected question, so the exam page needs only the held key.
+        dek = vault.paper_dek(exam.id, now=now)
+        for q in Question.query.filter(Question.id.in_(list(opened))):
+            q.paper_env = sc.seal(dek, sc.PAPER, exam.id, q.id, opened.pop(q.id))
+        del dek
+        db.session.commit()
 
 
 def lock(exam):
@@ -388,7 +492,10 @@ def mark(exam, kit_bytes, passphrase, user, now=None):
     dek = session.key_dek(record)
     key = {}
     for q in Question.query.filter(Question.exam_id == exam.id, Question.key_env.isnot(None)):
-        key[q.id] = json.loads(sc.open_(dek, sc.KEY, exam.id, q.id, q.key_env))
+        if sc.sealed_to_kit(q.key_env):          # bank question (step 7): sealed to the processing key
+            key[q.id] = json.loads(session.open_bank_key(exam.id, q.id, q.key_env))
+        else:
+            key[q.id] = json.loads(sc.open_(dek, sc.KEY, exam.id, q.id, q.key_env))
     del dek
     attempts = StudentExam.query.filter(
         StudentExam.exam_id == exam.id,

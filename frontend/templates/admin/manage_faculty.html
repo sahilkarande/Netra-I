@@ -36,7 +36,7 @@
                   <span><span class="nx-table__primary">{{ name }}</span><span class="nx-table__secondary">{{ u.email }}{% if u.employee_id %} · {{ u.employee_id }}{% endif %}</span></span>
                 </div>
               </td>
-              <td data-label="Department">{% if u.department %}{{ u.department }}{% else %}<span class="nx-text-warning">None</span>{% endif %}</td>
+              <td data-label="Department">{% if u.role == 'contributor' %}{{ ui.badge('Question contributor', 'accent', plain=True) }}{% elif u.department %}{{ u.department }}{% else %}<span class="nx-text-warning">None</span>{% endif %}</td>
               <td class="is-num nx-num" data-label="Exams">{{ item.exam_count }}</td>
               <td data-label="Password">{% if u.password_changed %}{{ ui.badge('Set', 'success') }}{% else %}{{ ui.badge('Temporary', 'warning') }}{% endif %}</td>
               <td class="is-actions">
@@ -69,6 +69,16 @@
         </div>
       </div>
       <form method="POST" action="{{ url_for('admin.create_faculty') }}" class="nx-panel__body nx-form" id="createFaculty" novalidate>
+        {% if secure_exams_enabled() %}
+        <div class="nx-field">
+          <label class="nx-label" for="role">Account</label>
+          <select class="nx-input" id="role" name="role">
+            <option value="faculty">Faculty</option>
+            <option value="contributor">Question contributor</option>
+          </select>
+          <p class="nx-help">A question contributor only adds sealed questions to the exams faculty invite them to. Leave the department empty.</p>
+        </div>
+        {% endif %}
         <div class="nx-field"><label class="nx-label" for="full_name">Full name</label><input class="nx-input" id="full_name" name="full_name" maxlength="100" autocomplete="off"></div>
         <div class="nx-field" id="f-username"><label class="nx-label" for="username">Username</label><input class="nx-input" id="username" name="username" required maxlength="80" autocomplete="off" autocapitalize="none"></div>
         <div class="nx-field" id="f-email"><label class="nx-label" for="email">Email</label><input class="nx-input" type="email" id="email" name="email" required maxlength="120" autocomplete="off"></div>

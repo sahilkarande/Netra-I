@@ -55,6 +55,9 @@ LATE_COLUMNS = {
         'protected_by': 'INTEGER',
         'marked_at': 'DATETIME',
         'marked_by': 'INTEGER',
+        'bank_mode': 'VARCHAR(12)',
+        'bank_rules': 'TEXT',
+        'bank_draw': 'TEXT',
     },
     'student_exam': {
         'device_token': 'VARCHAR(64)',
@@ -72,6 +75,7 @@ LATE_COLUMNS = {
         'face_ref': 'BLOB',
         'questions_at': 'DATETIME',
         'calibration_state': 'TEXT',
+        'drawn_questions': 'TEXT',
     },
     'question': {
         'scoring': "VARCHAR(10) DEFAULT 'normal'",
@@ -82,6 +86,8 @@ LATE_COLUMNS = {
         'paper_env': 'TEXT',
         'key_env': 'TEXT',
         'key_auto': 'BOOLEAN',
+        'difficulty': 'VARCHAR(10)',
+        'contributed_by': 'INTEGER',
     },
     'student_answer': {
         'answer_text': 'TEXT',

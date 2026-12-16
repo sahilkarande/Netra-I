@@ -193,6 +193,14 @@ class Exam(db.Model):
     # Marking run of a protected exam (docs/security/STEP3_PLAN.md): until then marks wait
     marked_at = db.Column(db.DateTime)
     marked_by = db.Column(db.Integer)
+    # Sealed question bank (docs/security/STEP7_PLAN.md): contributors add sealed questions and
+    # each paper is drawn at random by the rules. bank_mode: None (an ordinary paper),
+    # 'per_student' (a different draw for each student) or 'same' (one draw for everyone).
+    bank_mode = db.Column(db.String(12))
+    # JSON [{section, difficulty, count, points}]: how many questions of each tag a paper takes
+    bank_rules = db.Column(db.Text)
+    # 'same' mode: the question ids drawn for everyone (JSON list)
+    bank_draw = db.Column(db.Text)
 
     # Results publication
     results_published = db.Column(db.Boolean, default=False)
@@ -228,6 +236,23 @@ class Exam(db.Model):
     @property
     def is_practical(self):
         return self.kind == 'practical'
+
+    BANK_MODES = ('per_student', 'same')
+    DIFFICULTIES = ('easy', 'medium', 'hard')
+
+    @property
+    def is_bank(self):
+        return self.bank_mode in self.BANK_MODES
+
+    def get_bank_rules(self):
+        try:
+            data = json.loads(self.bank_rules or '[]')
+        except (TypeError, ValueError):
+            return []
+        return [r for r in data if isinstance(r, dict)] if isinstance(data, list) else []
+
+    def bank_total_points(self):
+        return sum(float(r.get('points') or 1) * int(r.get('count') or 0) for r in self.get_bank_rules())
 
     def get_practical_spec(self):
         try:
@@ -347,6 +372,9 @@ class Question(db.Model):
     # question is marked automatically, kept plain so hand marking can be counted
     key_env = db.Column(db.Text)
     key_auto = db.Column(db.Boolean)
+    # Sealed question bank (step 7): the tag the draw uses, and who added the question
+    difficulty = db.Column(db.String(10))
+    contributed_by = db.Column(db.Integer)
 
     TYPES = ('mcq', 'short', 'long', 'sql', 'python')
     TEXT_LIMIT = {'short': 200, 'long': 5000, 'sql': 5000, 'python': 10000}
@@ -434,6 +462,7 @@ class StudentExam(db.Model):
 
     # Shuffle tracking (per student)
     question_order = db.Column(db.Text)    # JSON list like: "[3, 5, 1, 9]"
+    drawn_questions = db.Column(db.Text)   # question-bank exams: this student's random draw (JSON list)
     option_mapping = db.Column(db.Text, nullable=True)   # JSON dict of {question_id: [A,B,C,D]}
 
     # NEW: AI Proctoring fields
@@ -824,6 +853,17 @@ class ExamKey(db.Model):
     exam_id = db.Column(db.Integer, db.ForeignKey('exam.id', ondelete='CASCADE'), unique=True, nullable=False)
     record = db.Column(db.Text, nullable=False)            # JSON from new_exam_keys
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+
+class ExamContributor(db.Model):
+    """A question contributor invited to add sealed questions to an exam's bank (step 7)."""
+    __tablename__ = 'exam_contributor'
+    __table_args__ = (db.UniqueConstraint('exam_id', 'user_id', name='uq_exam_contributor'),)
+
+    id = db.Column(db.Integer, primary_key=True)
+    exam_id = db.Column(db.Integer, db.ForeignKey('exam.id', ondelete='CASCADE'), nullable=False, index=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
+    invited_at = db.Column(db.DateTime, default=datetime.utcnow)
 
 
 class SecureAudit(db.Model):

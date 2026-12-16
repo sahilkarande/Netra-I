@@ -1,0 +1,108 @@
+{% extends "layouts/app.html" %}
+{% import 'components/ui.html' as ui %}
+
+{% block title %}{{ exam.title }} · question bank{% endblock %}
+{% block topbar_title %}<b>Question bank</b> · {{ exam.title }}{% endblock %}
+
+{% block content %}
+{% call ui.page_header(exam.title, 'You have added ' ~ mine|length ~ ' question' ~ ('s' if mine|length != 1 else '') ~ '. Papers are drawn at random from the bank, so you will not know which of them students get.') %}{% endcall %}
+
+<div class="nx-grid-main">
+  <div class="nx-stack">
+    <section class="nx-panel nx-enter" style="--i: 1" aria-labelledby="mine-title">
+      <div class="nx-panel__head">
+        <div>
+          <h2 class="nx-panel__title" id="mine-title">Your questions</h2>
+          <span class="nx-panel__sub">Tags only: the text and answers are sealed</span>
+        </div>
+      </div>
+      {% if mine %}
+      <div class="nx-table-wrap">
+        <table class="nx-table nx-table--stack">
+          <thead><tr><th scope="col">Question</th><th scope="col">Section</th><th scope="col">Difficulty</th><th scope="col" class="is-actions"><span class="nx-visually-hidden">Actions</span></th></tr></thead>
+          <tbody>
+            {% for q in mine %}
+            <tr>
+              <td><span class="nx-table__primary"><i class="bi bi-shield-lock" aria-hidden="true"></i> Sealed · {{ q.kind_label }}</span><span class="nx-table__secondary nx-num">#{{ q.id }}</span></td>
+              <td data-label="Section">{{ q.section }}</td>
+              <td data-label="Difficulty">{{ (q.difficulty or '')|capitalize }}</td>
+              <td class="is-actions">{% if not problem %}
+                <div class="nx-row-actions">
+                <form method="POST" action="{{ url_for('contributor.contributor_remove', exam_id=exam.id, question_id=q.id) }}" class="nx-inline-form">
+                  <button type="submit" class="nx-btn nx-btn--ghost nx-btn--sm nx-btn--icon" data-nx-confirm="Delete this question?" aria-label="Delete question {{ q.id }}" title="Delete"><i class="bi bi-trash3" aria-hidden="true"></i><span class="nx-visually-hidden">Delete</span></button>
+                </form>
+                </div>{% endif %}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      {% call ui.empty_state('No questions yet', 'Questions you add appear here as sealed entries.', icon='safe') %}{% endcall %}
+      {% endif %}
+    </section>
+  </div>
+
+  <div class="nx-stack">
+    <section class="nx-panel nx-enter" style="--i: 2" aria-labelledby="add-title">
+      <div class="nx-panel__head">
+        <div>
+          <h2 class="nx-panel__title" id="add-title">Add a question</h2>
+          <span class="nx-panel__sub">Sealed as you save it: check it first, it cannot be opened or changed later</span>
+        </div>
+      </div>
+      {% if problem %}
+      <div class="nx-panel__body"><p class="nx-help">{{ problem }}</p></div>
+      {% else %}
+      <form method="POST" action="{{ url_for('contributor.contributor_add', exam_id=exam.id) }}" class="nx-panel__body nx-form">
+        <div class="nx-field">
+          <label class="nx-label" for="cqKind">Kind</label>
+          <select class="nx-input" id="cqKind" name="kind" required>
+            <option value="mcq">Multiple choice</option>
+            <option value="short">Short answer</option>
+            <option value="long">Long answer</option>
+          </select>
+        </div>
+        <div class="nx-form-row">
+          <div class="nx-field">
+            <label class="nx-label" for="cqSection">Section</label>
+            <input class="nx-input" id="cqSection" name="section" list="cqSections" maxlength="80" required>
+            <datalist id="cqSections">{% for s in sections %}<option value="{{ s }}">{% endfor %}</datalist>
+          </div>
+          <div class="nx-field">
+            <label class="nx-label" for="cqDifficulty">Difficulty</label>
+            <select class="nx-input" id="cqDifficulty" name="difficulty" required>
+              <option value="easy">Easy</option>
+              <option value="medium">Medium</option>
+              <option value="hard">Hard</option>
+            </select>
+          </div>
+        </div>
+        <div class="nx-field">
+          <label class="nx-label" for="cqText">Question</label>
+          <textarea class="nx-input nx-textarea" id="cqText" name="text" rows="4" maxlength="5000" required></textarea>
+        </div>
+        {% for k in 'abcd' %}
+        <div class="nx-field">
+          <label class="nx-label" for="cqOption{{ k }}">Option {{ k|upper }} <span class="nx-label__aside">multiple choice{{ ' · optional' if k in 'cd' }}</span></label>
+          <input class="nx-input" id="cqOption{{ k }}" name="option_{{ k }}" maxlength="1000">
+        </div>
+        {% endfor %}
+        <div class="nx-field">
+          <label class="nx-label" for="cqCorrect">Correct option <span class="nx-label__aside">multiple choice</span></label>
+          <select class="nx-input" id="cqCorrect" name="correct">
+            {% for k in 'ABCD' %}<option value="{{ k }}">{{ k }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="nx-field">
+          <label class="nx-label" for="cqAccepted">Accepted answers <span class="nx-label__aside">short answer · one per line</span></label>
+          <textarea class="nx-input nx-textarea" id="cqAccepted" name="accepted" rows="2" maxlength="2000"></textarea>
+          <p class="nx-help">Leave empty to have short answers marked by hand.</p>
+        </div>
+        <button type="submit" class="nx-btn nx-btn--primary nx-btn--block" data-nx-confirm="Seal this question?"><i class="bi bi-shield-lock" aria-hidden="true"></i><span>Save and seal</span></button>
+      </form>
+      {% endif %}
+    </section>
+  </div>
+</div>
+{% endblock %}
