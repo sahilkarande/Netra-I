@@ -32,6 +32,7 @@
     <div class="nx-title-row">
       <h1 class="nx-page-header__title">{{ exam.title }}</h1>
       {{ ui.badge(status_label, status_tone[status], live=(status == 'live')) }}
+      {% if exam.is_protected %}{{ ui.badge('Protected', 'accent', plain=True) }}{% endif %}
     </div>
     <p class="nx-page-header__meta">
       {{ questions|length }} question{{ 's' if questions|length != 1 }} · {{ exam.duration_minutes }} min · pass {{ exam.passing_score|int }}% · {{ 'Classroom' if exam.exam_mode == 'classroom' else 'Home' }} proctoring{{ window }}
@@ -39,9 +40,11 @@
   </div>
   <div class="nx-page-header__actions">
     {{ ui.button('Live console', href=url_for('faculty.live_console_page', exam_id=exam.id), variant=('primary' if status == 'live' else 'secondary'), icon='broadcast') }}
+    {% if not exam.is_protected %}
     {{ ui.button('Add questions', href=url_for('faculty.upload_questions', exam_id=exam.id), icon='plus-lg') }}
     {{ ui.button('Add SQL question', href=url_for('sql_questions.sql_question_page', exam_id=exam.id), icon='database-add') }}
     {{ ui.button('Add Python question', href=url_for('python_questions.python_question_page', exam_id=exam.id), icon='filetype-py') }}
+    {% endif %}
     {{ ui.button('Analytics', href=url_for('faculty.exam_analytics', exam_id=exam.id), variant='primary', icon='graph-up') }}
   </div>
 </header>
@@ -179,6 +182,9 @@
           <li class="nx-qlist__item">
             <span class="nx-review__num nx-num">Q{{ '%02d'|format(loop.index) }}</span>
             <div class="nx-qlist__body">
+              {% if exam.is_protected %}
+              <p class="nx-help"><i class="bi bi-shield-lock" aria-hidden="true"></i> Sealed · {{ q.kind_label }}{% if q.section %} · {{ q.section }}{% endif %}</p>
+              {% else %}
               <div class="nx-prose nx-qlist__text">{{ q.question_text|qtext }}</div>
               {% if q.kind == 'sql' %}
               {% set spec = q.get_sql_spec() %}
@@ -204,6 +210,7 @@
                 <li class="{{ 'is-correct' if letter == (q.correct_answer or '')|upper }}"><span class="nx-review__letter">{{ letter }}</span><span class="nx-prose">{{ text|qtext }}</span></li>
                 {% endfor %}
               </ol>
+              {% endif %}
               {% endif %}
             </div>
             <span class="nx-qlist__pts nx-num">{{ q.points or 1 }} pt{{ 's' if (q.points or 1) != 1 }}</span>
@@ -281,6 +288,29 @@
         {% endif %}
       </div>
     </section>
+
+    {% if exam.is_protected or secure_exams_enabled() %}
+    <section class="nx-panel nx-enter" style="--i: 8" aria-labelledby="protect-title">
+      <div class="nx-panel__head">
+        <div>
+          <h2 class="nx-panel__title" id="protect-title">Protected paper</h2>
+          <span class="nx-panel__sub">{{ 'Sealed. The exam security officer releases it in the exam window' if exam.is_protected else 'Seal the questions so nobody can read them before the exam' }}</span>
+        </div>
+      </div>
+      <div class="nx-panel__body nx-stack nx-stack--tight">
+        {% if exam.is_protected %}
+        <p class="nx-help">{% if exam.protected_at %}Protected {{ exam.protected_at|localtime('%d %b, %H:%M') }}. {% endif %}The questions can no longer be changed, and nobody on this server can read them until they are released.</p>
+        {% elif protect_problem %}
+        <p class="nx-help">{{ protect_problem }}</p>
+        {% else %}
+        <p class="nx-help">After this, you, other staff and the administrator see only the number of questions and their marks, and questions can't be added or changed. This cannot be undone.</p>
+        <form method="POST" action="{{ url_for('faculty.protect_exam', exam_id=exam.id) }}">
+          <button type="submit" class="nx-btn nx-btn--secondary nx-btn--block" data-nx-confirm="Protect the paper?"><i class="bi bi-shield-lock" aria-hidden="true"></i><span>Protect the paper</span></button>
+        </form>
+        {% endif %}
+      </div>
+    </section>
+    {% endif %}
 
     {# ── What students can see ─────────────────────────────── #}
     <section class="nx-panel nx-enter" style="--i: 9" aria-labelledby="visibility-title">

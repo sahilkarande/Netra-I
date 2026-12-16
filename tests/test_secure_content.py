@@ -196,6 +196,21 @@ def test_unlocked_key_expires_at_window_end(kit, protected):
         vault.paper_dek(7, now=DURING)
 
 
+def test_extend_keeps_an_unlocked_key_longer_but_never_unlocks(kit, protected):
+    kit_bytes, registry = kit
+    record, _, _ = protected
+    vault = sc.KeyVault()
+    assert vault.extend(7, END + timedelta(minutes=20)) is False      # locked: nothing to extend
+    with pytest.raises(sc.Locked):
+        vault.paper_dek(7, now=DURING)
+    vault.unlock_paper(record, registry, kit_bytes, PASS, START, END, now=DURING)
+    assert vault.unlocked_until(7, now=DURING) == END
+    assert vault.extend(7, END - timedelta(minutes=5)) is False       # never shortens
+    assert vault.extend(7, END + timedelta(minutes=20)) is True
+    vault.paper_dek(7, now=END + timedelta(minutes=10))
+    assert vault.unlocked_until(7, now=END + timedelta(minutes=30)) is None
+
+
 def test_lock_forgets_the_key(kit, protected):
     kit_bytes, registry = kit
     record, _, _ = protected
@@ -257,6 +272,7 @@ def test_database_dump_and_sql_queries_show_no_plaintext_or_keys(kit, protected)
 def test_no_plaintext_or_secrets_in_logs_or_audit(kit, caplog):
     kit_bytes, registry = kit
     events = []
+    previous = sc._audit_sink
     sc.set_audit_sink(lambda event, **fields: events.append((event, fields)))
     try:
         with caplog.at_level(logging.DEBUG):
@@ -271,7 +287,7 @@ def test_no_plaintext_or_secrets_in_logs_or_audit(kit, caplog):
             session.key_dek(record)
             vault.lock(9)
     finally:
-        sc.set_audit_sink(None)
+        sc.set_audit_sink(previous)          # the app's own sink, for the tests that follow
 
     names = [e for e, _ in events]
     assert {'exam_keys_created', 'paper_unlocked', 'unlock_refused', 'processing_opened',

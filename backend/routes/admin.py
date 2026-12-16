@@ -374,6 +374,10 @@ def restore_deleted_exam(name):
     except FileNotFoundError:
         flash('That deleted exam is no longer available.', 'error')
         return redirect(url_for('admin.admin_all_exams'))
+    except retention.ProtectedArchive:
+        flash('A protected exam cannot be restored yet: its paper is sealed to its old exam number. '
+              'The encrypted copy is kept until it expires.', 'error')
+        return redirect(url_for('admin.admin_all_exams'))
     except Exception:
         db.session.rollback()
         current_app.logger.exception('Restoring %s failed', name)

@@ -50,6 +50,9 @@ LATE_COLUMNS = {
         'allow_calculator': 'BOOLEAN DEFAULT 0',
         'kind': "VARCHAR(20) DEFAULT 'mcq'",
         'practical_spec': 'TEXT',
+        'is_protected': 'BOOLEAN DEFAULT 0',
+        'protected_at': 'DATETIME',
+        'protected_by': 'INTEGER',
     },
     'student_exam': {
         'device_token': 'VARCHAR(64)',
@@ -74,6 +77,7 @@ LATE_COLUMNS = {
         'question_type': "VARCHAR(10) DEFAULT 'mcq'",
         'accepted_answers': 'TEXT',
         'sql_spec': 'TEXT',
+        'paper_env': 'TEXT',
     },
     'student_answer': {
         'answer_text': 'TEXT',
@@ -416,6 +420,9 @@ def create_app():
     with app.app_context():
         from backend.routes import register_blueprints
         register_blueprints(app)
+        from backend.services import secure_exams
+        secure_exams.init_app(app)      # protected-exam audit rows (docs/security/STEP2_PLAN.md)
+        app.jinja_env.globals.update(secure_exams_enabled=secure_exams.enabled)
         db.create_all()
         ensure_schema_columns()
         ensure_schema_indexes()

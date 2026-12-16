@@ -1,0 +1,282 @@
+"""Protected exams inside Netra-I: the glue between secure_content and the app.
+
+Plan: docs/security/STEP2_PLAN.md. Step 2 protects the question paper (text and options);
+the answer key is still plain text until step 3, so this is a preview behind
+NETRA_SECURE_EXAMS=1, not for real exams yet.
+"""
+from __future__ import annotations
+
+import json
+import os
+from datetime import datetime
+
+from sqlalchemy import event
+from sqlalchemy.orm import Session
+from werkzeug.security import generate_password_hash
+
+from backend.database import db
+from backend.models import EsoKit, Exam, ExamKey, Question, SecureAudit, StudentExam, User
+from backend.services import secure_content as sc
+
+PROTECTED_MARK = '[protected]'
+PROTECTABLE_KINDS = ('mcq', 'short', 'long')
+MAX_KIT_BYTES = 16 * 1024
+
+# Paper keys unlocked by the ESO, in this process's memory only (one web process).
+vault = sc.KeyVault()
+
+
+def enabled():
+    return os.environ.get('NETRA_SECURE_EXAMS', '').strip().lower() in ('1', 'true', 'yes', 'on')
+
+
+# ── Audit rows ───────────────────────────────────────────────────────────────────────────
+# secure_content reports events; they are written after the request's own commit, in their
+# own transaction, so an audit row never drags half-finished work into the database.
+
+_pending = []
+
+
+def _sink(event_name, **fields):
+    from flask import g, has_request_context
+    from flask_login import current_user
+    user_id = None
+    if has_request_context():
+        try:
+            user_id = current_user.id if current_user.is_authenticated else None
+        except Exception:
+            user_id = None
+    exam_id = fields.pop('exam_id', None)
+    row = {'event': event_name, 'exam_id': exam_id, 'user_id': user_id,
+           'detail': json.dumps(fields, default=str, sort_keys=True) if fields else None}
+    if has_request_context():
+        g.setdefault('_secure_audit', []).append(row)
+    else:
+        _pending.append(row)
+
+
+def flush_audit(rows=None):
+    """Write waiting audit rows. Called after each request, and by scripts."""
+    from flask import g, has_request_context
+    if rows is None:
+        rows = list(_pending)
+        _pending.clear()
+        if has_request_context():
+            rows += g.pop('_secure_audit', [])
+    if not rows:
+        return
+    for row in rows:
+        db.session.add(SecureAudit(**row))
+    db.session.commit()
+
+
+def init_app(app):
+    sc.set_audit_sink(_sink)
+
+    @app.after_request
+    def _write_secure_audit(response):
+        try:
+            flush_audit()
+        except Exception:
+            db.session.rollback()
+            app.logger.exception('Could not write the secure-content audit rows')
+        return response
+
+
+# ── The ESO and the kit ──────────────────────────────────────────────────────────────────
+
+def active_kit():
+    """(EsoKit row, registry dict) for the one active kit, or (None, None)."""
+    row = EsoKit.query.filter_by(revoked=False).order_by(EsoKit.id.desc()).first()
+    if not row:
+        return None, None
+    registry = json.loads(row.registry)
+    registry['revoked'] = bool(row.revoked)
+    return row, registry
+
+
+def _registry_for(kit_id):
+    row = EsoKit.query.filter_by(kit_id=kit_id).first()
+    if not row:
+        return None
+    registry = json.loads(row.registry)
+    registry['revoked'] = bool(row.revoked)
+    return registry
+
+
+def create_eso(username, email, password, passphrase, full_name=None, revoke_existing=False):
+    """Create the ESO account and kit. Returns (user, key-file bytes for the USB stick).
+
+    Meant for scripts/create_eso.py on the server console, typed by the ESO, so the admin
+    never sees the passphrase.
+    """
+    username, email = (username or '').strip(), (email or '').strip().lower()
+    if not username or not email:
+        raise ValueError('Give a username and an e-mail address.')
+    if len(password or '') < 8:
+        raise ValueError('The ESO password must be at least 8 characters.')
+    if User.query.filter((User.username == username) | (User.email == email)).first():
+        raise ValueError('That username or e-mail address is already in use.')
+    current, _ = active_kit()
+    if current and not revoke_existing:
+        raise ValueError('An ESO kit is already active. Use --revoke-existing to replace it '
+                         '(exams protected with the old kit then stay locked).')
+
+    kit_bytes, registry = sc.create_eso_kit(passphrase)        # checks the passphrase length
+    if current:
+        current.revoked, current.revoked_at = True, datetime.utcnow()
+        sc._audit('kit_revoked', kit_id=current.kit_id)
+    user = User(username=username, email=email, password_hash=generate_password_hash(password),
+                role='eso', full_name=full_name or username, is_verified=True, password_changed=True)
+    db.session.add(user)
+    db.session.flush()
+    db.session.add(EsoKit(kit_id=registry['kit_id'], user_id=user.id, registry=json.dumps(registry)))
+    db.session.commit()
+    flush_audit()
+    return user, kit_bytes
+
+
+# ── Protect ──────────────────────────────────────────────────────────────────────────────
+
+def protect_problem(exam):
+    """Why this exam cannot be protected now, or None."""
+    if not enabled():
+        return 'Protected exams are switched off on this server.'
+    if exam.is_protected:
+        return 'This exam is already protected.'
+    if getattr(exam, 'is_practical', False):
+        return 'Practical exams cannot be protected yet.'
+    if not exam.start_time or not exam.end_time:
+        return 'Set the opening and closing times first: the paper is released only in that window.'
+    questions = Question.query.filter_by(exam_id=exam.id).all()
+    if not questions:
+        return 'Add the questions first.'
+    if any(q.kind not in PROTECTABLE_KINDS for q in questions):
+        return 'Exams with SQL or Python questions cannot be protected yet.'
+    if StudentExam.query.filter(StudentExam.exam_id == exam.id,
+                                StudentExam.status.in_(('started', 'submitted', 'terminated'))).first():
+        return 'Students have already started this exam.'
+    if active_kit()[0] is None:
+        return 'No exam security officer is set up on this server yet.'
+    return None
+
+
+def _paper_payload(q):
+    return json.dumps({'text': q.question_text, 'a': q.option_a, 'b': q.option_b,
+                       'c': q.option_c, 'd': q.option_d}).encode()
+
+
+def protect(exam, user):
+    """Seal every question's text and options. All or nothing. Raises ValueError with the reason."""
+    problem = protect_problem(exam)
+    if problem:
+        raise ValueError(problem)
+    _, registry = active_kit()
+    record, paper_dek, _key_dek = sc.new_exam_keys(registry, exam.id)   # answer key: step 3
+    for q in Question.query.filter_by(exam_id=exam.id).all():
+        q.paper_env = sc.seal(paper_dek, sc.PAPER, exam.id, q.id, _paper_payload(q))
+        q.question_text = PROTECTED_MARK
+        q.option_a = PROTECTED_MARK if q.option_a else q.option_a
+        q.option_b = PROTECTED_MARK if q.option_b else q.option_b
+        q.option_c = PROTECTED_MARK if q.option_c else q.option_c
+        q.option_d = PROTECTED_MARK if q.option_d else q.option_d
+    db.session.add(ExamKey(exam_id=exam.id, record=json.dumps(record)))
+    exam.is_protected = True
+    exam.protected_at = datetime.utcnow()
+    exam.protected_by = user.id
+    db.session.commit()
+    del paper_dek, _key_dek
+    sc._audit('exam_protected', exam_id=exam.id)
+
+
+def edit_refusal(exam):
+    """Message if the questions of this exam may not be changed, else None."""
+    if exam is not None and exam.is_protected:
+        return 'This exam is protected: its questions can no longer be changed.'
+    return None
+
+
+@event.listens_for(Session, 'before_flush')
+def _no_plain_paper_in_protected_exams(session, flush_context, instances):
+    """Safety net under the route checks: a protected exam's questions are never written in
+    plain text, and no question is added to a protected exam outside protect()."""
+    for obj in list(session.new) + list(session.dirty):
+        if not isinstance(obj, Question) or obj.exam_id is None:
+            continue
+        with session.no_autoflush:
+            exam = session.get(Exam, obj.exam_id)
+        if exam is None or not exam.is_protected:
+            continue
+        if obj.paper_env is None or obj.question_text != PROTECTED_MARK:
+            raise PermissionError('Refused to write plain question text into a protected exam.')
+
+
+# ── Unlock, lock, read ───────────────────────────────────────────────────────────────────
+
+def _record(exam):
+    row = ExamKey.query.filter_by(exam_id=exam.id).first()
+    if not row:
+        raise sc.IntegrityError('this exam has no key record')
+    return json.loads(row.record)
+
+
+def release_horizon(exam):
+    """When the paper key may be dropped: the closing time, or later if a running attempt has
+    extra time beyond it."""
+    from backend.services.exam_service import attempt_deadline
+    horizon = exam.end_time
+    for attempt in StudentExam.query.filter_by(exam_id=exam.id, status='started').all():
+        deadline = attempt_deadline(attempt)
+        if deadline and deadline > horizon:
+            horizon = deadline
+    return horizon
+
+
+def unlock(exam, kit_bytes, passphrase, now=None):
+    if not exam.is_protected:
+        raise ValueError('This exam is not protected.')
+    if len(kit_bytes or b'') > MAX_KIT_BYTES:
+        raise sc.AuthorizationError('not an ESO key file')
+    record = _record(exam)
+    registry = _registry_for(record.get('kit_id'))
+    if registry is None:
+        raise sc.AuthorizationError('exam was protected for an unknown ESO kit')
+    vault.unlock_paper(record, registry, kit_bytes, passphrase,
+                       exam.start_time, release_horizon(exam), now=now)
+
+
+def lock(exam):
+    vault.lock(exam.id)
+
+
+def unlocked_until(exam, now=None):
+    return vault.unlocked_until(exam.id, now=now)
+
+
+class PaperView:
+    """A question as the student sees it: decrypted text over the stored row.
+
+    Nothing is ever set on the database row, so the plain text cannot be flushed back.
+    """
+    __slots__ = ('_q', 'question_text', 'option_a', 'option_b', 'option_c', 'option_d')
+
+    def __init__(self, question, data):
+        object.__setattr__(self, '_q', question)
+        object.__setattr__(self, 'question_text', data.get('text'))
+        for key in 'abcd':
+            object.__setattr__(self, f'option_{key}', data.get(key))
+
+    def __getattr__(self, name):
+        return getattr(object.__getattribute__(self, '_q'), name)
+
+    def __setattr__(self, name, value):
+        raise AttributeError('PaperView is read-only')
+
+
+def paper_for(exam, questions, now=None):
+    """Decrypted views of these questions. Raises secure_content.Locked if not released."""
+    vault.extend(exam.id, release_horizon(exam))
+    dek = vault.paper_dek(exam.id, now=now)
+    views = [PaperView(q, json.loads(sc.open_(dek, sc.PAPER, exam.id, q.id, q.paper_env))) for q in questions]
+    del dek
+    return views

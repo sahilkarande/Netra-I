@@ -185,6 +185,12 @@ class Exam(db.Model):
     # JSON {language, tables, test_cases: [{name, data}]}
     practical_spec = db.Column(db.Text)
 
+    # Protected content (docs/security/STEP2_PLAN.md): the paper is sealed with
+    # the exam's own key and only the ESO can unlock it for the exam window.
+    is_protected = db.Column(db.Boolean, default=False)
+    protected_at = db.Column(db.DateTime)
+    protected_by = db.Column(db.Integer)
+
     # Results publication
     results_published = db.Column(db.Boolean, default=False)
     results_published_at = db.Column(db.DateTime)
@@ -331,6 +337,9 @@ class Question(db.Model):
     # SQL questions: tables, test cases, correct query, options and the
     # expected results (JSON, see sql_judge.normalise_spec / prepare)
     sql_spec = db.Column(db.Text)
+    # Protected exams: text and options sealed (services/secure_exams.py); the
+    # plain columns then hold PROTECTED_MARK.
+    paper_env = db.Column(db.Text)
 
     TYPES = ('mcq', 'short', 'long', 'sql', 'python')
     TEXT_LIMIT = {'short': 200, 'long': 5000, 'sql': 5000, 'python': 10000}
@@ -777,6 +786,44 @@ class LoginThrottle(db.Model):
 
     def __repr__(self):
         return f"<LoginThrottle {self.key} {self.count}>"
+
+
+class EsoKit(db.Model):
+    """Public half of an Examination Security Officer's kit (public keys and ids only).
+
+    The passphrase and the key file stay with the ESO; see services/secure_content.py.
+    """
+    __tablename__ = 'eso_kit'
+
+    id = db.Column(db.Integer, primary_key=True)
+    kit_id = db.Column(db.String(64), unique=True, nullable=False)
+    user_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False)
+    registry = db.Column(db.Text, nullable=False)          # JSON from create_eso_kit
+    revoked = db.Column(db.Boolean, default=False, nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    revoked_at = db.Column(db.DateTime)
+
+
+class ExamKey(db.Model):
+    """An exam's two keys, wrapped to the ESO's public keys. Never the keys themselves."""
+    __tablename__ = 'exam_key'
+
+    id = db.Column(db.Integer, primary_key=True)
+    exam_id = db.Column(db.Integer, db.ForeignKey('exam.id', ondelete='CASCADE'), unique=True, nullable=False)
+    record = db.Column(db.Text, nullable=False)            # JSON from new_exam_keys
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+
+class SecureAudit(db.Model):
+    """Who did what with protected content. Ids and reasons only, never text or keys."""
+    __tablename__ = 'secure_audit'
+
+    id = db.Column(db.Integer, primary_key=True)
+    event = db.Column(db.String(40), nullable=False, index=True)
+    exam_id = db.Column(db.Integer, index=True)
+    user_id = db.Column(db.Integer)
+    detail = db.Column(db.Text)                            # JSON of the remaining fields
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, index=True)
 
 
 # ===========================

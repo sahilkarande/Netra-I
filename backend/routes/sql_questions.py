@@ -88,6 +88,9 @@ def _errors(errors, status=400):
 @staff_required
 def save_sql_question(exam_id, question_id=None):
     exam = _exam_or_404(exam_id)
+    from backend.services import secure_exams
+    if secure_exams.edit_refusal(exam):
+        return _errors([secure_exams.edit_refusal(exam)], 409)
     question = _question_or_404(exam, question_id) if question_id else None
     payload = request.get_json(silent=True) or {}
 
@@ -152,6 +155,9 @@ def save_sql_question(exam_id, question_id=None):
 @staff_required
 def delete_sql_question(exam_id, question_id):
     exam = _exam_or_404(exam_id)
+    from backend.services import secure_exams
+    if secure_exams.edit_refusal(exam):
+        return _errors([secure_exams.edit_refusal(exam)], 409)
     question = _question_or_404(exam, question_id)
     if StudentAnswer.query.filter_by(question_id=question.id).first():
         return _errors(['Students have already answered this question. Use "Fix a question" on the analytics '

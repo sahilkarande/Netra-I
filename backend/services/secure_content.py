@@ -314,6 +314,24 @@ class KeyVault:
             raise Locked('the paper for this exam is locked')
         return entry[0]
 
+    def extend(self, exam_id, new_end):
+        """Keep an unlocked paper key until new_end (the closing time moved, or a running
+        attempt has extra time). Never unlocks, never shortens."""
+        with self._lock:
+            entry = self._keys.get(exam_id)
+            if not entry or new_end <= entry[1]:
+                return False
+            self._keys[exam_id] = (entry[0], new_end)
+        _audit('paper_extended', exam_id=exam_id, until=new_end.isoformat())
+        return True
+
+    def unlocked_until(self, exam_id, now=None):
+        """When the paper locks again, or None if it is locked. No key leaves the vault."""
+        now = now or _now()
+        with self._lock:
+            entry = self._keys.get(exam_id)
+        return entry[1] if entry and now <= entry[1] else None
+
     def lock(self, exam_id):
         with self._lock:
             had = self._keys.pop(exam_id, None) is not None

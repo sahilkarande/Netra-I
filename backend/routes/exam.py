@@ -213,6 +213,15 @@ def take_exam(exam_id):
 
     # Sections stay together and in order (shuffling is within a section)
     questions = group_by_section(questions, reference)
+
+    # Protected paper: decrypted in memory for this page only, never written back.
+    # Until the ESO releases it the student waits and the clock does not start.
+    if exam.is_protected:
+        from backend.services import secure_content, secure_exams
+        try:
+            questions = secure_exams.paper_for(exam, questions)
+        except secure_content.Locked:
+            return render_template('student/paper_locked.html', exam=exam), 423
     sections = _section_layout(questions)
 
     existing_answers = {ans.question_id: (ans.answer_text if ans.answer_text is not None else ans.selected_answer)

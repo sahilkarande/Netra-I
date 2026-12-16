@@ -614,6 +614,11 @@ def upload_questions(exam_id):
     exam = Exam.query.get_or_404(exam_id)
     if not _faculty_can_access_exam(exam):
         return redirect(url_for('faculty.faculty_dashboard'))
+    from backend.services import secure_exams
+    refusal = secure_exams.edit_refusal(exam)
+    if refusal:
+        flash(refusal, 'error')
+        return redirect(url_for('faculty.view_exam', exam_id=exam.id))
         
     if request.method == 'POST':
         file = request.files.get('file')
@@ -729,8 +734,12 @@ def view_exam(exam_id):
 
     from backend.services import integrity as integrity_service
 
+    from backend.services import secure_exams
+    protect_problem = (None if exam.is_protected or not secure_exams.enabled()
+                       else secure_exams.protect_problem(exam))
     return render_template('faculty/view_exam.html',
                            exam=exam,
+                           protect_problem=protect_problem,
                            attempts=attempts,
                            integrity=integrity_service.assess_many(attempts, exam),
                            in_progress=in_progress,
@@ -741,6 +750,28 @@ def view_exam(exam_id):
                            all_batches=all_batches,
                            student_exam_map=student_exam_map,
                            other_exam_map=other_exam_map)
+
+@faculty_bp.route('/faculty/exam/<int:exam_id>/protect', methods=['POST'])
+@login_required
+@staff_required
+def protect_exam(exam_id):
+    """Seal the paper so only the ESO can release it in the exam window (STEP2_PLAN.md)."""
+    from backend.services import secure_exams
+    exam = Exam.query.get_or_404(exam_id)
+    if not _faculty_can_access_exam(exam):
+        flash('Unauthorized access', 'error')
+        return redirect(url_for('faculty.faculty_dashboard'))
+    try:
+        secure_exams.protect(exam, current_user)
+    except ValueError as exc:
+        db.session.rollback()
+        flash(str(exc), 'error')
+    else:
+        current_app.logger.info('%s protected exam %s', current_user.username, exam.id)
+        flash('The paper is protected. Only the exam security officer can release it, '
+              'during the exam window.', 'success')
+    return redirect(url_for('faculty.view_exam', exam_id=exam.id))
+
 
 @faculty_bp.route('/faculty/exam/<int:exam_id>/analytics')
 @login_required
@@ -1057,6 +1088,11 @@ def fix_question(exam_id, question_id):
     question = Question.query.filter_by(id=question_id, exam_id=exam.id).first_or_404()
     action = (request.form.get('action') or '').strip()
     back = redirect(url_for('faculty.exam_analytics', exam_id=exam.id) + '#reports-title')
+    from backend.services import secure_exams
+    refusal = secure_exams.edit_refusal(exam)
+    if refusal:
+        flash(refusal + ' Fixing a question comes with result processing (a later step).', 'error')
+        return back
     if action not in QUESTION_FIXES:
         flash('Choose what to do with the question.', 'error')
         return back

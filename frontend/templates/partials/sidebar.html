@@ -42,6 +42,10 @@
     {{ nav_item('SQL console', 'terminal', 'admin.admin_sql_console') }}
     {% endif %}
   </nav>
+  {% elif current_user.role == 'eso' %}
+  <nav class="nx-nav" aria-label="Exam security">
+    {{ nav_item('Protected exams', 'shield-lock', 'eso.eso_dashboard') }}
+  </nav>
   {% elif current_user.role == 'student' %}
   <nav class="nx-nav" aria-label="Student">
     {{ nav_item('Dashboard', 'grid-1x2', 'student.student_dashboard', also=('student.student_exam_result',)) }}

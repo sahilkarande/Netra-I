@@ -231,6 +231,10 @@ def _remap_json(text, id_map, keys=False):
     return json.dumps(data)
 
 
+class ProtectedArchive(Exception):
+    """A protected exam's archive cannot be restored (yet)."""
+
+
 def restore_archive(name, actor):
     """Recreate an archived exam with new ids. Returns (exam, skipped_attempts).
 
@@ -243,6 +247,10 @@ def restore_archive(name, actor):
         raise FileNotFoundError(name)
     with open(path, encoding='utf-8') as fh:
         data = json.load(fh)
+
+    if data['exam'].get('is_protected'):
+        # Its ciphertext is bound to the old exam and question ids (docs/security/STEP2_PLAN.md)
+        raise ProtectedArchive(name)
 
     existing_users = {uid for (uid,) in db.session.query(User.id)}
 
