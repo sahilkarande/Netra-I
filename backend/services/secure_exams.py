@@ -1,8 +1,7 @@
 """Protected exams inside Netra-I: the glue between secure_content and the app.
 
-Plan: docs/security/STEP2_PLAN.md. Step 2 protects the question paper (text and options);
-the answer key is still plain text until step 3, so this is a preview behind
-NETRA_SECURE_EXAMS=1, not for real exams yet.
+Plans: docs/security/STEP2_PLAN.md (the paper) and STEP3_PLAN.md (the answer key and the
+marking run). Student answers are still plain text until step 4. Behind NETRA_SECURE_EXAMS=1.
 """
 from __future__ import annotations
 
@@ -166,15 +165,23 @@ def _paper_payload(q):
                        'c': q.option_c, 'd': q.option_d}).encode()
 
 
+def _key_payload(q):
+    return json.dumps({'correct': q.correct_answer or '', 'accepted': q.get_accepted()}).encode()
+
+
 def protect(exam, user):
     """Seal every question's text and options. All or nothing. Raises ValueError with the reason."""
     problem = protect_problem(exam)
     if problem:
         raise ValueError(problem)
     _, registry = active_kit()
-    record, paper_dek, _key_dek = sc.new_exam_keys(registry, exam.id)   # answer key: step 3
+    record, paper_dek, key_dek = sc.new_exam_keys(registry, exam.id)
     for q in Question.query.filter_by(exam_id=exam.id).all():
         q.paper_env = sc.seal(paper_dek, sc.PAPER, exam.id, q.id, _paper_payload(q))
+        q.key_auto = q.kind == 'short' and bool(q.get_accepted())
+        q.key_env = sc.seal(key_dek, sc.KEY, exam.id, q.id, _key_payload(q))
+        q.correct_answer = ''                # NOT NULL column: empty, the key is in key_env
+        q.accepted_answers = None
         q.question_text = PROTECTED_MARK
         q.option_a = PROTECTED_MARK if q.option_a else q.option_a
         q.option_b = PROTECTED_MARK if q.option_b else q.option_b
@@ -185,7 +192,7 @@ def protect(exam, user):
     exam.protected_at = datetime.utcnow()
     exam.protected_by = user.id
     db.session.commit()
-    del paper_dek, _key_dek
+    del paper_dek, key_dek
     sc._audit('exam_protected', exam_id=exam.id)
 
 
@@ -209,6 +216,8 @@ def _no_plain_paper_in_protected_exams(session, flush_context, instances):
             continue
         if obj.paper_env is None or obj.question_text != PROTECTED_MARK:
             raise PermissionError('Refused to write plain question text into a protected exam.')
+        if obj.key_env and (obj.correct_answer or obj.accepted_answers):
+            raise PermissionError('Refused to write a plain answer key into a protected exam.')
 
 
 # ── Unlock, lock, read ───────────────────────────────────────────────────────────────────
@@ -280,3 +289,61 @@ def paper_for(exam, questions, now=None):
     views = [PaperView(q, json.loads(sc.open_(dek, sc.PAPER, exam.id, q.id, q.paper_env))) for q in questions]
     del dek
     return views
+
+
+# ── Marking run (step 3) ─────────────────────────────────────────────────────────────────
+
+def has_sealed_key(exam):
+    """Protected with the answer key sealed (exams protected in the step 2 preview are not)."""
+    return bool(exam.is_protected and db.session.query(Question.id)
+                .filter(Question.exam_id == exam.id, Question.key_env.isnot(None)).first())
+
+
+def marks_pending(exam):
+    """Marks of this exam wait for the marking run."""
+    return has_sealed_key(exam) and exam.marked_at is None
+
+
+def marking_problem(exam, now=None):
+    """Why the marking run cannot happen now, or None."""
+    now = now or datetime.utcnow()
+    if not has_sealed_key(exam):
+        return 'This exam has no sealed answer key.'
+    if StudentExam.query.filter_by(exam_id=exam.id, status='started').first():
+        return 'Students are still writing this exam.'
+    if not exam.force_ended and exam.end_time and now < exam.end_time:
+        return 'The exam has not closed yet.'
+    return None
+
+
+def mark(exam, kit_bytes, passphrase, user, now=None):
+    """Open the answer key with the ESO's processing key and mark every finished attempt.
+    Can be run again. Returns how many attempts were marked."""
+    from backend.services.exam_service import FINISHED_STATES, calculate_student_score
+    problem = marking_problem(exam, now=now)
+    if problem:
+        raise ValueError(problem)
+    if len(kit_bytes or b'') > MAX_KIT_BYTES:
+        raise sc.AuthorizationError('not an ESO key file')
+    record = _record(exam)
+    registry = _registry_for(record.get('kit_id'))
+    if registry is None:
+        raise sc.AuthorizationError('exam was protected for an unknown ESO kit')
+    session = sc.ProcessingSession(registry, kit_bytes, passphrase)
+    dek = session.key_dek(record)
+    key = {}
+    for q in Question.query.filter(Question.exam_id == exam.id, Question.key_env.isnot(None)):
+        key[q.id] = json.loads(sc.open_(dek, sc.KEY, exam.id, q.id, q.key_env))
+    del dek, session
+    attempts = StudentExam.query.filter(
+        StudentExam.exam_id == exam.id,
+        db.or_(StudentExam.completed == True, StudentExam.status.in_(FINISHED_STATES)),  # noqa: E712
+    ).all()
+    for se in attempts:
+        calculate_student_score(se.id, finalize=False, key=key)
+    key.clear()
+    exam.marked_at = datetime.utcnow()
+    exam.marked_by = user.id
+    db.session.commit()
+    sc._audit('exam_marked', exam_id=exam.id, attempts=len(attempts))
+    return len(attempts)

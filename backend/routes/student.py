@@ -168,9 +168,10 @@ def _answer_review(student_exam):
                 status = 'partial' if earned > 0 else 'incorrect'
         else:
             status = 'skipped' if not chosen else ('correct' if a.is_correct else 'incorrect')
-        options = [(letter, text) for letter, text in
-                   (('A', q.option_a), ('B', q.option_b), ('C', q.option_c), ('D', q.option_d)) if text]
-        review.append({'question': q, 'chosen': chosen, 'status': status, 'options': options,
+        sealed = bool(q.paper_env)       # protected exam: text, options and key stay sealed
+        options = [] if sealed else [(letter, text) for letter, text in
+                                     (('A', q.option_a), ('B', q.option_b), ('C', q.option_c), ('D', q.option_d)) if text]
+        review.append({'question': q, 'chosen': chosen, 'status': status, 'options': options, 'sealed': sealed,
                        'correct': (q.correct_answer or '').strip().upper(),
                        'earned': (a.points_earned or 0) if a else 0,
                        'text': text, 'feedback': a.feedback if a else None,

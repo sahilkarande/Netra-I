@@ -737,9 +737,12 @@ def view_exam(exam_id):
     from backend.services import secure_exams
     protect_problem = (None if exam.is_protected or not secure_exams.enabled()
                        else secure_exams.protect_problem(exam))
+    sealed_key = secure_exams.has_sealed_key(exam)
     return render_template('faculty/view_exam.html',
                            exam=exam,
                            protect_problem=protect_problem,
+                           sealed_key=sealed_key,
+                           marks_pending=sealed_key and exam.marked_at is None,
                            attempts=attempts,
                            integrity=integrity_service.assess_many(attempts, exam),
                            in_progress=in_progress,
@@ -1154,6 +1157,13 @@ def faculty_publish_results(exam_id):
     from backend.services.proctor_service import cleanup_proctor_instance
     for (se_id,) in db.session.query(StudentExam.id).filter_by(exam_id=exam_id):
         cleanup_proctor_instance(se_id)
+
+    # Protected exam with a sealed answer key: nothing is marked before the ESO's run
+    from backend.services import secure_exams
+    if secure_exams.marks_pending(exam):
+        return jsonify({"success": False,
+                        "error": "This exam is not marked yet. The exam security officer runs the marking "
+                                 "after it closes; publish after that."}), 409
 
     # Written answers still waiting for a person would publish as 0
     finished = StudentExam.query.filter(

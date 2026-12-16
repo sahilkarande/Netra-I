@@ -87,7 +87,7 @@
     <li class="nx-review__item nx-review__item--{{ item.status }}" data-status="{{ 'incorrect' if item.status == 'partial' else item.status }}">
       <div class="nx-review__head">
         <span class="nx-review__num nx-num">Q{{ '%02d'|format(loop.index) }}{% if q.section %}<span class="nx-review__sec">{{ q.section }}</span>{% endif %}</span>
-        <div class="nx-review__text nx-prose">{{ q.question_text|qtext }}</div>
+        <div class="nx-review__text nx-prose">{% if item.sealed %}<span class="nx-help"><i class="bi bi-shield-lock" aria-hidden="true"></i> Sealed · {{ q.kind_label }}</span>{% else %}{{ q.question_text|qtext }}{% endif %}</div>
         {% if q.scoring == 'free' %}{{ ui.badge('Marks given to everyone', 'success') }}
         {% elif item.status == 'dropped' %}{{ ui.badge('Not counted', 'neutral') }}
         {% elif item.status == 'pending' %}{{ ui.badge('Awaiting marking', 'warning') }}
@@ -113,7 +113,7 @@
       {% if item.feedback %}<p class="nx-review__feedback"><b>Feedback:</b> {{ item.feedback }}</p>{% endif %}
       {% elif q.is_written %}
       <div class="nx-review__written">{{ item.text or ('Not answered' if not is_staff else 'No answer') }}</div>
-      {% if q.kind == 'short' and q.get_accepted() and item.status not in ('pending',) %}
+      {% if q.kind == 'short' and not item.sealed and q.get_accepted() and item.status not in ('pending',) %}
       <p class="nx-review__feedback">Accepted: {% for a in q.get_accepted() %}<code>{{ a }}</code>{{ ', ' if not loop.last }}{% endfor %}</p>
       {% endif %}
       {% if item.status not in ('pending', 'dropped') %}
@@ -121,6 +121,10 @@
       {% endif %}
       {% if item.feedback %}<p class="nx-review__feedback"><b>Feedback:</b> {{ item.feedback }}</p>{% endif %}
       {% endif %}
+      {% if item.sealed and not q.is_written %}
+      <p class="nx-review__feedback">{{ 'Their' if is_staff else 'Your' }} answer: {{ item.chosen or ('No answer' if is_staff else 'Not answered') }}</p>
+      {% endif %}
+      {% if item.options %}
       <ul class="nx-review__options">
         {% for letter, text in item.options %}
         {% set is_correct = letter == item.correct %}
@@ -138,6 +142,7 @@
         </li>
         {% endfor %}
       </ul>
+      {% endif %}
       {% if (q.points or 1) != 1 %}<p class="nx-review__points">{{ q.points }} points</p>{% endif %}
     </li>
     {% endfor %}

@@ -53,6 +53,8 @@ LATE_COLUMNS = {
         'is_protected': 'BOOLEAN DEFAULT 0',
         'protected_at': 'DATETIME',
         'protected_by': 'INTEGER',
+        'marked_at': 'DATETIME',
+        'marked_by': 'INTEGER',
     },
     'student_exam': {
         'device_token': 'VARCHAR(64)',
@@ -78,6 +80,8 @@ LATE_COLUMNS = {
         'accepted_answers': 'TEXT',
         'sql_spec': 'TEXT',
         'paper_env': 'TEXT',
+        'key_env': 'TEXT',
+        'key_auto': 'BOOLEAN',
     },
     'student_answer': {
         'answer_text': 'TEXT',

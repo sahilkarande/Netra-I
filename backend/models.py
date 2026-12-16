@@ -190,6 +190,9 @@ class Exam(db.Model):
     is_protected = db.Column(db.Boolean, default=False)
     protected_at = db.Column(db.DateTime)
     protected_by = db.Column(db.Integer)
+    # Marking run of a protected exam (docs/security/STEP3_PLAN.md): until then marks wait
+    marked_at = db.Column(db.DateTime)
+    marked_by = db.Column(db.Integer)
 
     # Results publication
     results_published = db.Column(db.Boolean, default=False)
@@ -340,6 +343,10 @@ class Question(db.Model):
     # Protected exams: text and options sealed (services/secure_exams.py); the
     # plain columns then hold PROTECTED_MARK.
     paper_env = db.Column(db.Text)
+    # Sealed answer key (correct option / accepted answers) and whether a short
+    # question is marked automatically, kept plain so hand marking can be counted
+    key_env = db.Column(db.Text)
+    key_auto = db.Column(db.Boolean)
 
     TYPES = ('mcq', 'short', 'long', 'sql', 'python')
     TEXT_LIMIT = {'short': 200, 'long': 5000, 'sql': 5000, 'python': 10000}
@@ -381,6 +388,8 @@ class Question(db.Model):
     @property
     def marked_by_hand(self):
         """Long answers always; short answers when no accepted answer is given."""
+        if self.key_env:                     # sealed: the key is not readable here
+            return self.kind == 'long' or (self.kind == 'short' and not self.key_auto)
         return self.kind == 'long' or (self.kind == 'short' and not self.get_accepted())
 
     answers = db.relationship('StudentAnswer', backref='question', lazy=True, cascade='all, delete-orphan')

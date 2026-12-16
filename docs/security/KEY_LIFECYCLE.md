@@ -54,7 +54,10 @@ cannot be moved to another question, student, exam or purpose without failing au
    e-mailed to the ESO's registered address after the exam (from a connected machine) and
    downloaded from the ESO's login, as off-site backups. They are unreadable without the kit.
 7. **Processing**: `ProcessingSession(registry, key file, passphrase)` opens the answer-key key and
-   the responses in memory; the existing scoring then runs (integration: later steps).
+   the responses in memory; the existing scoring then runs. Built in step 3 as the ESO's
+   **marking run** (`/eso`, "Mark an exam"): after the exam closes and no attempt is running, the
+   answer key is opened in memory, every finished attempt is marked, and the key is dropped.
+   Until then marks are pending and results cannot be published. Responses: step 4.
 
 ## Revocation, rotation, loss
 

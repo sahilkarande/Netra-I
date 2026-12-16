@@ -363,7 +363,7 @@ def create_summary_table(answers_with_questions, styles):
         summary_data.append([
             str(idx),
             your_answer,
-            question.correct_answer,
+            '—' if question.key_env else question.correct_answer,
             Paragraph(result_color, styles['Normal']),
             f"{answer.points_earned:.1f}/{question.points:.1f}"
         ])
@@ -443,7 +443,8 @@ def create_detailed_questions(answers_with_questions, styles):
         question_elements.append(header_table)
         
         # Question text
-        q_text = Paragraph(f"<b>Q.</b> {_esc(question.question_text)}", styles['QuestionText'])
+        q_text = Paragraph(f"<b>Q.</b> {'<i>Sealed question</i>' if question.paper_env else _esc(question.question_text)}",
+                           styles['QuestionText'])
         question_elements.append(Spacer(1, 0.08*inch))
         question_elements.append(q_text)
         question_elements.append(Spacer(1, 0.1*inch))
@@ -452,6 +453,8 @@ def create_detailed_questions(answers_with_questions, styles):
         options = []
         option_labels = ['A', 'B', 'C', 'D']
         option_values = [question.option_a, question.option_b, question.option_c, question.option_d]
+        if question.paper_env:               # protected exam: the options stay sealed
+            option_values = ['Sealed option' if v else v for v in option_values]
         
         for label, option_text in zip(option_labels, option_values):
             if option_text:  # Only show non-empty options

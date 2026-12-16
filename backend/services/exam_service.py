@@ -7,11 +7,16 @@ from backend.models import StudentExam, Question, StudentAnswer
 
 log = logging.getLogger(__name__)
 
-def calculate_student_score(student_exam_id, finalize=True):
+def calculate_student_score(student_exam_id, finalize=True, key=None):
     """Mark an attempt and store its score.
 
     finalize=True (submitting) also closes the attempt. finalize=False only
     re-marks it, keeping its status, e.g. after a question is fixed.
+
+    Protected exams with a sealed answer key (docs/security/STEP3_PLAN.md):
+    `key` ({question id: {'correct', 'accepted'}}) is given only by the ESO's
+    marking run. Without it, before the run the score stays empty (pending);
+    after the run the marks it stored are kept and only totals are recomputed.
 
     Question.scoring: 'free' gives everyone the points, 'dropped' leaves the
     question out of both the score and the total.
@@ -34,6 +39,9 @@ def calculate_student_score(student_exam_id, finalize=True):
         
         student_answers = StudentAnswer.query.filter_by(student_exam_id=student_exam_id).all()
         answer_dict = {ans.question_id: ans for ans in student_answers}
+        sealed = any(q.key_env for q in questions)
+        if sealed and key is None and exam.marked_at is None:
+            return _leave_pending(student_exam, questions, finalize)
         
         earned_points = 0
         total_points = 0
@@ -60,12 +68,19 @@ def calculate_student_score(student_exam_id, finalize=True):
                 earned_points += points
                 continue
 
-            if question.is_written:
-                earned_points += _mark_written(question, student_answer, points)
+            qkey = (key or {}).get(question.id) if question.key_env else None
+            if question.key_env and qkey is None:
+                earned_points += _stored_mark(question, student_answer, points)
                 continue
 
+            if question.is_written:
+                earned_points += _mark_written(question, student_answer, points,
+                                               accepted=qkey['accepted'] if qkey else None)
+                continue
+
+            correct = (qkey['correct'] if qkey else question.correct_answer) or ''
             if student_answer and student_answer.selected_answer:
-                is_correct = (student_answer.selected_answer.upper() == question.correct_answer.upper())
+                is_correct = bool(correct) and student_answer.selected_answer.upper() == correct.upper()
                 
                 if is_correct:
                     earned_points += points
@@ -115,6 +130,37 @@ def calculate_student_score(student_exam_id, finalize=True):
         db.session.rollback()
         return None
 
+def _leave_pending(student_exam, questions, finalize):
+    """Close the attempt without a score: the answer key is sealed until the marking run."""
+    total = sum((q.points or 1.0) for q in questions if (q.scoring or 'normal') != 'dropped')
+    student_exam.score = None
+    student_exam.percentage = None
+    student_exam.passed = None
+    student_exam.total_points = round(total, 2)
+    if finalize:
+        student_exam.status = 'submitted'
+        student_exam.completed = True
+        if student_exam.started_at and student_exam.submitted_at:
+            minutes = (student_exam.submitted_at - student_exam.started_at).total_seconds() / 60
+            student_exam.time_taken_minutes = int(minutes)
+    db.session.commit()
+    return {'score': None, 'total_points': total, 'percentage': None, 'passed': None, 'pending': True}
+
+
+def _stored_mark(question, answer, points):
+    """A sealed question after the marking run: keep the mark the run (or a person) stored."""
+    if answer is None:
+        return 0
+    if question.is_written and question.marked_by_hand and answer.marked_at is None:
+        answer.is_correct = False
+        answer.points_earned = 0
+        return 0
+    earned = max(0.0, min(float(answer.points_earned or 0), points))
+    answer.points_earned = earned
+    answer.is_correct = earned >= points
+    return earned
+
+
 def normalise_text_answer(value):
     """Compare short answers fairly: case, spacing and a trailing full stop
     do not matter; numbers compare as numbers ("2.50" == "2.5")."""
@@ -131,7 +177,7 @@ def answer_matches(value, accepted):
     return bool(got) and any(got == normalise_text_answer(a) for a in accepted)
 
 
-def _mark_written(question, answer, points):
+def _mark_written(question, answer, points, accepted=None):
     """Mark one written answer; returns the points it earns.
 
     A mark a person gave (marked_at set) always stands. Otherwise short
@@ -156,7 +202,7 @@ def _mark_written(question, answer, points):
         answer.is_correct = False
         answer.points_earned = 0
         return 0
-    ok = answer_matches(answer.answer_text, question.get_accepted())
+    ok = answer_matches(answer.answer_text, question.get_accepted() if accepted is None else accepted)
     answer.is_correct = ok
     answer.points_earned = points if ok else 0
     return answer.points_earned

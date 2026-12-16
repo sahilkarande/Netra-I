@@ -164,7 +164,8 @@ def test_questions_of_a_protected_exam_cannot_be_changed(app, seed, eso, as_user
     assert fac.post(f'/api/faculty/exam/{exam_id}/sql-question/{qid}/delete').status_code == 409
     with app.app_context():
         assert Question.query.filter_by(exam_id=exam_id).count() == 2
-        assert Question.query.filter_by(exam_id=exam_id, correct_answer='B').count() == 1
+        assert Question.query.filter_by(exam_id=exam_id, correct_answer='').count() == 2   # key sealed (step 3)
+        assert Question.query.filter_by(exam_id=exam_id, correct_answer='A').count() == 0   # the fix was refused
         # and the safety net under the routes
         exam = db.session.get(Exam, exam_id)
         db.session.add(Question(exam_id=exam.id, question_text='plain', option_a='a', option_b='b',
@@ -217,7 +218,8 @@ def test_answers_and_scoring_still_work_on_a_protected_exam(app, seed, eso, as_u
     student.post(f'/submit_exam/{se_id}', json={})
     with app.app_context():
         se = db.session.get(StudentExam, se_id)
-        assert se.status == 'submitted' and se.score == 2
+        # step 3: the answer key is sealed, so the score waits for the ESO's marking run
+        assert se.status == 'submitted' and se.score is None and se.total_points == 2
 
 
 def test_wrong_factor_or_window_refused_and_audited(app, seed, eso, as_user):

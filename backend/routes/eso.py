@@ -1,7 +1,8 @@
-"""Examination Security Officer: release and lock protected papers (docs/security/STEP2_PLAN.md).
+"""Examination Security Officer: release and lock protected papers, run the marking
+(docs/security/STEP2_PLAN.md, STEP3_PLAN.md).
 
-The ESO sees exam details only, never questions. Unlocking needs the passphrase and the key
-file from the USB stick; both are used in memory for this request and never stored.
+The ESO sees exam details only, never questions. Releasing and marking need the passphrase and
+the key file from the USB stick; both are used in memory for this request and never stored.
 """
 from datetime import datetime
 from functools import wraps
@@ -44,8 +45,10 @@ def _protected_exams():
     for e in exams:
         until = secure_exams.unlocked_until(e, now=now)
         ended = bool(e.end_time and now > e.end_time) and not until
+        sealed_key = secure_exams.has_sealed_key(e)
         rows.append({'exam': e, 'owner': owners.get(e.creator_id), 'questions': counts.get(e.id, 0),
-                     'until': until, 'ended': ended})
+                     'until': until, 'ended': ended, 'sealed_key': sealed_key,
+                     'markable': sealed_key and secure_exams.marking_problem(e, now=now) is None})
     return rows
 
 
@@ -60,7 +63,18 @@ def eso_dashboard():
              for u in User.query.filter(User.id.in_({a.user_id for a in audit if a.user_id} or {0}))}
     titles = {e.id: e.title for e in Exam.query.filter(Exam.id.in_({a.exam_id for a in audit if a.exam_id} or {0}))}
     return render_template('eso/dashboard.html', kit=kit, rows=rows, audit=audit, names=names, titles=titles,
-                           unlockable=[r for r in rows if not r['until'] and not r['ended']])
+                           unlockable=[r for r in rows if not r['until'] and not r['ended']],
+                           markable=[r for r in rows if r['markable']])
+
+
+def _factors(key):
+    """(kit bytes, passphrase) from the form, or None if this ESO is locked out."""
+    locked, minutes = throttle.is_locked_out(key, UNLOCK_FAILURES, UNLOCK_WINDOW_MIN)
+    if locked:
+        flash(f'Too many failed attempts. Try again in {minutes} minute(s).', 'error')
+        return None
+    upload = request.files.get('kit')
+    return (upload.read(secure_exams.MAX_KIT_BYTES + 1) if upload else b''), request.form.get('passphrase', '')
 
 
 @eso_bp.route('/eso/unlock', methods=['POST'])
@@ -72,14 +86,11 @@ def eso_unlock():
         flash('Choose a protected exam.', 'error')
         return redirect(url_for('eso.eso_dashboard'))
     key = f'eso-unlock:{current_user.id}'
-    locked, minutes = throttle.is_locked_out(key, UNLOCK_FAILURES, UNLOCK_WINDOW_MIN)
-    if locked:
-        flash(f'Too many failed attempts. Try again in {minutes} minute(s).', 'error')
+    factors = _factors(key)
+    if factors is None:
         return redirect(url_for('eso.eso_dashboard'))
-    upload = request.files.get('kit')
-    kit_bytes = upload.read(secure_exams.MAX_KIT_BYTES + 1) if upload else b''
     try:
-        secure_exams.unlock(exam, kit_bytes, request.form.get('passphrase', ''))
+        secure_exams.unlock(exam, *factors)
     except sc.OutsideWindow:
         flash('This paper can be released only from 15 minutes before the exam opens until it closes.', 'error')
     except sc.Revoked:
@@ -103,4 +114,37 @@ def eso_lock(exam_id):
     exam = db.get_or_404(Exam, exam_id)
     secure_exams.lock(exam)
     flash(f'"{exam.title}" is locked again. Students who reload will wait until it is released.', 'success')
+    return redirect(url_for('eso.eso_dashboard'))
+
+
+@eso_bp.route('/eso/mark', methods=['POST'])
+@login_required
+@eso_required
+def eso_mark():
+    """Marking run: opens the sealed answer key in memory and marks every finished attempt."""
+    exam = db.session.get(Exam, request.form.get('exam_id', type=int) or 0)
+    if not exam or not exam.is_protected:
+        flash('Choose a protected exam.', 'error')
+        return redirect(url_for('eso.eso_dashboard'))
+    key = f'eso-unlock:{current_user.id}'          # one failure count for every use of the factors
+    factors = _factors(key)
+    if factors is None:
+        return redirect(url_for('eso.eso_dashboard'))
+    try:
+        count = secure_exams.mark(exam, *factors, user=current_user)
+    except ValueError as exc:
+        flash(str(exc), 'error')
+    except sc.Revoked:
+        flash('This exam or the key has been revoked; the answer key cannot be opened.', 'error')
+    except (sc.AuthorizationError, sc.IntegrityError):
+        db.session.rollback()
+        throttle.record(key, UNLOCK_WINDOW_MIN)
+        db.session.commit()
+        flash('Wrong passphrase or key file.', 'error')
+    else:
+        throttle.clear(key)
+        db.session.commit()
+        current_app.logger.info('ESO %s marked exam %s', current_user.username, exam.id)
+        flash(f'"{exam.title}" is marked: {count} attempt{"s" if count != 1 else ""}. '
+              'Faculty can finish any hand marking and publish the results.', 'success')
     return redirect(url_for('eso.eso_dashboard'))

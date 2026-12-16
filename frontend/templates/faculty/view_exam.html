@@ -121,6 +121,7 @@
                 {% if se.status in finished_states and se.percentage is not none %}
                 <span class="nx-score nx-score--{{ 'pass' if se.passed else 'fail' }}">{{ '%.0f'|format(se.percentage) }}%</span>
                 <span class="nx-table__secondary nx-num">{{ '%g'|format(se.score or 0) }} / {{ '%g'|format(se.total_points or 0) }}</span>
+                {% elif se.status in finished_states and marks_pending %}<span class="nx-table__muted">Awaiting marking</span>
                 {% else %}<span class="nx-table__muted">—</span>{% endif %}
               </td>
               <td data-label="Integrity">
@@ -300,6 +301,9 @@
       <div class="nx-panel__body nx-stack nx-stack--tight">
         {% if exam.is_protected %}
         <p class="nx-help">{% if exam.protected_at %}Protected {{ exam.protected_at|localtime('%d %b, %H:%M') }}. {% endif %}The questions can no longer be changed, and nobody on this server can read them until they are released.</p>
+        {% if sealed_key %}
+        <p class="nx-help">{% if exam.marked_at %}Marked {{ exam.marked_at|localtime('%d %b, %H:%M') }} by the exam security officer. Finish any hand marking, then publish.{% else %}The answer key is sealed too: marks wait until the exam security officer runs the marking after the exam closes. Publish after that.{% endif %}</p>
+        {% endif %}
         {% elif protect_problem %}
         <p class="nx-help">{{ protect_problem }}</p>
         {% else %}
