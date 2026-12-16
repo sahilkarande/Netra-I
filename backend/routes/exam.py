@@ -225,7 +225,9 @@ def take_exam(exam_id):
     sections = _section_layout(questions)
 
     existing_answers = {ans.question_id: (ans.answer_text if ans.answer_text is not None else ans.selected_answer)
-                        for ans in student_exam.answers}
+                        for ans in student_exam.answers if not ans.answer_env}
+    if exam.is_protected:
+        existing_answers.update(secure_exams.open_answers(student_exam))
     # SQL questions: the sample tables and rows only, for the Run button in the
     # browser. Hidden test cases and the correct query stay on the server.
     from backend.services import sql_judge
@@ -272,6 +274,7 @@ def _apply_answers(student_exam, answers_dict):
     kinds = {qid: (kind or 'mcq') for qid, kind in
              db.session.query(Question.id, Question.question_type).filter_by(exam_id=student_exam.exam_id)}
     existing = {a.question_id: a for a in StudentAnswer.query.filter_by(student_exam_id=student_exam.id)}
+    touched = []
 
     for q_id_str, selected_answer in answers_dict.items():
         try:
@@ -301,6 +304,11 @@ def _apply_answers(student_exam, answers_dict):
         else:
             answer.selected_answer = value
         answer.answered_at = datetime.utcnow()
+        touched.append((answer, kind))
+
+    # Protected exams: seal what was just written (docs/security/STEP4_PLAN.md)
+    from backend.services import secure_exams
+    secure_exams.seal_answers(student_exam, touched)
 
 
 def _section_layout(questions):

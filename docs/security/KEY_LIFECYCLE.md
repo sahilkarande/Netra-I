@@ -57,7 +57,11 @@ cannot be moved to another question, student, exam or purpose without failing au
    the responses in memory; the existing scoring then runs. Built in step 3 as the ESO's
    **marking run** (`/eso`, "Mark an exam"): after the exam closes and no attempt is running, the
    answer key is opened in memory, every finished attempt is marked, and the key is dropped.
-   Until then marks are pending and results cannot be published. Responses: step 4.
+   Until then marks are pending and results cannot be published. Step 4: the run first opens
+   the sealed student answers and writes a readable copy (D8); the sealed copy stays the original.
+   Answers are sealed with a per-exam **response key**, wrapped to the release key (held in memory
+   with the paper key during the window, so a reload restores the student's answers) and to the
+   processing key; a save while the paper is locked is sealed to the processing public key.
 
 ## Revocation, rotation, loss
 

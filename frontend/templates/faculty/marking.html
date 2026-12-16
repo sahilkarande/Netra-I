@@ -18,7 +18,7 @@
       <li>
         <a href="{{ url_for('faculty.mark_answers', exam_id=exam.id, question=q.id) }}"{% if q.id == question.id %} aria-current="page"{% endif %}>
           <span class="nx-review__num nx-num">Q{{ '%02d'|format(numbers[q.id]) }}</span>
-          <span class="nx-mark-nav__text">{{ q.question_text|replace('\\n', ' ')|replace('`', '')|truncate(60) }}
+          <span class="nx-mark-nav__text">{% if q.paper_env %}Sealed question{% else %}{{ q.question_text|replace('\\n', ' ')|replace('`', '')|truncate(60) }}{% endif %}
             <small>{{ q.kind_label }}{% if q.is_code or (q.kind == 'short' and not q.marked_by_hand) %} · marked automatically{% endif %}</small>
           </span>
           {% if waiting %}{{ ui.badge(waiting, 'warning') }}{% else %}<i class="bi bi-check2 nx-text-success" aria-label="All marked"></i>{% endif %}
@@ -36,7 +36,7 @@
           · {{ rows|length }} answered{% if unanswered %} · {{ unanswered }} left it blank{% endif %}</span>
       </div>
     </div>
-    <div class="nx-mark-question nx-prose">{{ question.question_text|qtext }}</div>
+    <div class="nx-mark-question nx-prose">{% if question.paper_env %}<p class="nx-help"><i class="bi bi-shield-lock" aria-hidden="true"></i> Sealed · {{ question.kind_label }}</p>{% else %}{{ question.question_text|qtext }}{% endif %}</div>
     {% if question.kind == 'short' %}
     <p class="nx-help">
       {% if question.get_accepted() %}Accepted answers: {% for a in question.get_accepted() %}<code>{{ a }}</code>{{ ', ' if not loop.last }}{% endfor %}.

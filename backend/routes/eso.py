@@ -7,7 +7,7 @@ the key file from the USB stick; both are used in memory for this request and ne
 from datetime import datetime
 from functools import wraps
 
-from flask import Blueprint, abort, current_app, flash, redirect, render_template, request, url_for
+from flask import Blueprint, Response, abort, current_app, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 
 from backend.database import db
@@ -48,7 +48,9 @@ def _protected_exams():
         sealed_key = secure_exams.has_sealed_key(e)
         rows.append({'exam': e, 'owner': owners.get(e.creator_id), 'questions': counts.get(e.id, 0),
                      'until': until, 'ended': ended, 'sealed_key': sealed_key,
-                     'markable': sealed_key and secure_exams.marking_problem(e, now=now) is None})
+                     'markable': sealed_key and secure_exams.marking_problem(e, now=now) is None,
+                     'package': (e.force_ended or bool(e.end_time and now > e.end_time))
+                                and secure_exams.seals_answers(e)})
     return rows
 
 
@@ -94,11 +96,11 @@ def eso_unlock():
     except sc.OutsideWindow:
         flash('This paper can be released only from 15 minutes before the exam opens until it closes.', 'error')
     except sc.Revoked:
-        flash('This exam or the key has been revoked; the paper cannot be released.', 'error')
+        flash('This exam or the security key has been revoked; the paper cannot be released.', 'error')
     except (sc.AuthorizationError, sc.IntegrityError):
         throttle.record(key, UNLOCK_WINDOW_MIN)
         db.session.commit()
-        flash('Wrong passphrase or key file.', 'error')
+        flash('Wrong passphrase or security key file.', 'error')
     else:
         throttle.clear(key)
         db.session.commit()
@@ -135,12 +137,17 @@ def eso_mark():
     except ValueError as exc:
         flash(str(exc), 'error')
     except sc.Revoked:
-        flash('This exam or the key has been revoked; the answer key cannot be opened.', 'error')
-    except (sc.AuthorizationError, sc.IntegrityError):
+        flash('This exam or the security key has been revoked; the answer key cannot be opened.', 'error')
+    except sc.IntegrityError:
+        # The factors were right but a sealed record failed its check: changed in the database
+        db.session.rollback()
+        flash('A sealed answer or key record failed its check, so nothing was marked. It may have been '
+              'changed in the database; see Recent activity.', 'error')
+    except sc.AuthorizationError:
         db.session.rollback()
         throttle.record(key, UNLOCK_WINDOW_MIN)
         db.session.commit()
-        flash('Wrong passphrase or key file.', 'error')
+        flash('Wrong passphrase or security key file.', 'error')
     else:
         throttle.clear(key)
         db.session.commit()
@@ -148,3 +155,18 @@ def eso_mark():
         flash(f'"{exam.title}" is marked: {count} attempt{"s" if count != 1 else ""}. '
               'Faculty can finish any hand marking and publish the results.', 'success')
     return redirect(url_for('eso.eso_dashboard'))
+
+
+@eso_bp.route('/eso/exam/<int:exam_id>/answers.netra')
+@login_required
+@eso_required
+def eso_package(exam_id):
+    """Encrypted backup of an exam's sealed answers (D9). Unreadable without the ESO's kit."""
+    exam = db.get_or_404(Exam, exam_id)
+    if not secure_exams.seals_answers(exam):
+        abort(404)
+    body = secure_exams.response_package(exam)
+    db.session.commit()                              # the package_built audit row
+    return Response(body, mimetype='application/octet-stream',
+                    headers={'Content-Disposition': f'attachment; filename="exam-{exam.id}-answers.netra"',
+                             'Cache-Control': 'no-store'})

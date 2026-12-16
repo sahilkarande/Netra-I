@@ -940,6 +940,10 @@ def mark_answers(exam_id):
         flash('Unauthorized access', 'error')
         return redirect(url_for('faculty.faculty_dashboard'))
     finalize_overdue_attempts(exam_ids=[exam.id])
+    from backend.services import secure_exams
+    if secure_exams.marks_pending(exam):
+        flash('The answers are sealed until the exam security officer runs the marking after the exam closes.', 'info')
+        return redirect(url_for('faculty.view_exam', exam_id=exam.id))
 
     questions = [q for q in group_by_section(paper_order(exam.questions)) if q.is_written]
     numbers = {q.id: i for i, q in enumerate(group_by_section(paper_order(exam.questions)), start=1)}

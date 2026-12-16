@@ -1,7 +1,7 @@
 """Protected exams inside Netra-I: the glue between secure_content and the app.
 
-Plans: docs/security/STEP2_PLAN.md (the paper) and STEP3_PLAN.md (the answer key and the
-marking run). Student answers are still plain text until step 4. Behind NETRA_SECURE_EXAMS=1.
+Plans: docs/security/STEP2_PLAN.md (the paper), STEP3_PLAN.md (the answer key and the marking
+run) and STEP4_PLAN.md (student answers). Behind NETRA_SECURE_EXAMS=1.
 """
 from __future__ import annotations
 
@@ -14,10 +14,14 @@ from sqlalchemy.orm import Session
 from werkzeug.security import generate_password_hash
 
 from backend.database import db
-from backend.models import EsoKit, Exam, ExamKey, Question, SecureAudit, StudentExam, User
+from backend.models import EsoKit, Exam, ExamKey, Question, SecureAudit, StudentAnswer, StudentExam, User
 from backend.services import secure_content as sc
 
 PROTECTED_MARK = '[protected]'
+SEALED_TEXT = '[sealed]'          # plain column of a sealed written answer, until the marking run
+SEALED_CHOICE = '*'               # plain column of a sealed choice
+_ENV_RELEASED = 'r1:'             # sealed with the response key held since the release
+_ENV_PUBLIC = 'p1:'               # sealed to the processing key (saved while the paper was locked)
 PROTECTABLE_KINDS = ('mcq', 'short', 'long')
 MAX_KIT_BYTES = 16 * 1024
 
@@ -220,6 +224,21 @@ def _no_plain_paper_in_protected_exams(session, flush_context, instances):
             raise PermissionError('Refused to write a plain answer key into a protected exam.')
 
 
+@event.listens_for(Session, 'before_flush')
+def _no_plain_answers_before_marking(session, flush_context, instances):
+    """A sealed answer keeps only its marker in the plain columns until the marking run."""
+    for obj in list(session.new) + list(session.dirty):
+        if not isinstance(obj, StudentAnswer) or not obj.answer_env:
+            continue
+        if obj.selected_answer in (None, SEALED_CHOICE, '0') and obj.answer_text in (None, SEALED_TEXT):
+            continue
+        with session.no_autoflush:
+            attempt = session.get(StudentExam, obj.student_exam_id)
+            exam = session.get(Exam, attempt.exam_id) if attempt else None
+        if exam is not None and exam.marked_at is None and not session.info.get('netra_marking'):
+            raise PermissionError('Refused to write a plain answer of a protected exam before marking.')
+
+
 # ── Unlock, lock, read ───────────────────────────────────────────────────────────────────
 
 def _record(exam):
@@ -334,16 +353,139 @@ def mark(exam, kit_bytes, passphrase, user, now=None):
     key = {}
     for q in Question.query.filter(Question.exam_id == exam.id, Question.key_env.isnot(None)):
         key[q.id] = json.loads(sc.open_(dek, sc.KEY, exam.id, q.id, q.key_env))
-    del dek, session
+    del dek
     attempts = StudentExam.query.filter(
         StudentExam.exam_id == exam.id,
         db.or_(StudentExam.completed == True, StudentExam.status.in_(FINISHED_STATES)),  # noqa: E712
     ).all()
-    for se in attempts:
-        calculate_student_score(se.id, finalize=False, key=key)
+    opened = _open_answers_for_marking(exam, record, session, [se.id for se in attempts])
+    del session
+    db.session.info['netra_marking'] = True       # the run may write the readable copy (D8)
+    try:
+        for se in attempts:
+            calculate_student_score(se.id, finalize=False, key=key)
+    finally:
+        db.session.info['netra_marking'] = False
     key.clear()
     exam.marked_at = datetime.utcnow()
     exam.marked_by = user.id
     db.session.commit()
-    sc._audit('exam_marked', exam_id=exam.id, attempts=len(attempts))
+    sc._audit('exam_marked', exam_id=exam.id, attempts=len(attempts), answers=opened)
     return len(attempts)
+
+
+# ── Student answers (step 4) ─────────────────────────────────────────────────────────────
+
+def seals_answers(exam):
+    """This exam seals student answers (protected after step 4: its key record has a response key)."""
+    if not exam or not exam.is_protected:
+        return False
+    row = ExamKey.query.filter_by(exam_id=exam.id).first()
+    return bool(row and json.loads(row.record).get('resp_dek'))
+
+
+def _answer_payload(kind, value):
+    return json.dumps({'kind': kind, 'value': value}).encode()
+
+
+def seal_answers(student_exam, touched):
+    """Seal these just-written answers [(answer, kind)] of an attempt; no-op unless the exam
+    seals answers. The plain columns keep only a marker."""
+    exam = student_exam.exam
+    if not touched or not seals_answers(exam):
+        return
+    try:
+        resp = vault.response_dek(exam.id)
+    except sc.Locked:
+        resp = None
+    registry = None if resp else _registry_for(_record(exam).get('kit_id'))
+    for answer, kind in touched:
+        value = answer.answer_text if answer.answer_text is not None else answer.selected_answer
+        if value in (None, SEALED_TEXT, SEALED_CHOICE):
+            if value is None:
+                answer.answer_env = None
+            continue
+        payload = _answer_payload(kind, value)
+        if resp:
+            answer.answer_env = _ENV_RELEASED + sc.seal(resp, sc.RESPONSE, exam.id,
+                                                        f'{student_exam.id}:{answer.question_id}', payload)
+        else:
+            answer.answer_env = _ENV_PUBLIC + sc.seal_response(registry, exam.id, student_exam.id,
+                                                               answer.question_id, payload)
+        if answer.answer_text is not None:
+            answer.answer_text = SEALED_TEXT
+        else:
+            answer.selected_answer = SEALED_CHOICE
+    del resp
+
+
+def open_answers(student_exam, now=None):
+    """{question id: value} of an attempt's sealed answers that can be opened now (during the
+    window, with the held response key). Answers sealed while the paper was locked are left out."""
+    exam = student_exam.exam
+    try:
+        resp = vault.response_dek(exam.id, now=now)
+    except sc.Locked:
+        return {}
+    if not resp:
+        return {}
+    out = {}
+    for a in StudentAnswer.query.filter(StudentAnswer.student_exam_id == student_exam.id,
+                                        StudentAnswer.answer_env.like(_ENV_RELEASED + '%')):
+        data = json.loads(sc.open_(resp, sc.RESPONSE, exam.id, f'{student_exam.id}:{a.question_id}',
+                                   a.answer_env[len(_ENV_RELEASED):]))
+        out[a.question_id] = data['value']
+    del resp
+    return out
+
+
+def _open_answer(exam, a, resp, session):
+    """Open one sealed answer; raises secure_content.IntegrityError (audited) if it fails its check."""
+    env = a.answer_env
+    try:
+        if env.startswith(_ENV_RELEASED):
+            if resp is None:
+                raise sc.IntegrityError('answer sealed with a response key this exam does not have')
+            raw = sc.open_(resp, sc.RESPONSE, exam.id, f'{a.student_exam_id}:{a.question_id}',
+                           env[len(_ENV_RELEASED):])
+        elif env.startswith(_ENV_PUBLIC):
+            raw = session.open_response(exam.id, a.student_exam_id, a.question_id, env[len(_ENV_PUBLIC):])
+        else:
+            raise sc.IntegrityError('unknown answer envelope')
+        return json.loads(raw)
+    except sc.IntegrityError:
+        sc._audit('answer_failed_check', exam_id=exam.id, attempt_id=a.student_exam_id,
+                  question_id=a.question_id)
+        raise
+
+
+def _open_answers_for_marking(exam, record, session, attempt_ids):
+    """Write the readable copy of every sealed answer of these attempts, from the sealed copy
+    (D8). All or nothing. Returns how many were opened."""
+    if not attempt_ids:
+        return 0
+    resp = session.response_dek(record)
+    rows = StudentAnswer.query.filter(StudentAnswer.student_exam_id.in_(attempt_ids),
+                                      StudentAnswer.answer_env.isnot(None)).all()
+    opened = [(a, _open_answer(exam, a, resp, session)) for a in rows]   # check all before writing
+    del resp
+    db.session.info['netra_marking'] = True
+    try:
+        for a, data in opened:
+            if data['kind'] in Question.TEXT_LIMIT:
+                a.answer_text, a.selected_answer = data['value'], None
+            else:
+                a.selected_answer = data['value']
+        db.session.flush()
+    finally:
+        db.session.info['netra_marking'] = False
+    return len(opened)
+
+
+def response_package(exam):
+    """The exam's sealed answers as a verifiable package (D9 backup). Unreadable without the kit."""
+    rows = (db.session.query(StudentAnswer.student_exam_id, StudentAnswer.question_id, StudentAnswer.answer_env)
+            .join(StudentExam, StudentAnswer.student_exam_id == StudentExam.id)
+            .filter(StudentExam.exam_id == exam.id, StudentAnswer.answer_env.isnot(None))
+            .order_by(StudentAnswer.student_exam_id, StudentAnswer.question_id).all())
+    return sc.build_package(exam.id, [(se_id, qid, env) for se_id, qid, env in rows])

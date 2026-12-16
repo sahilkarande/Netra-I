@@ -248,10 +248,16 @@ def new_exam_keys(registry: dict, exam_id: int):
     if registry.get('revoked'):
         raise Revoked('this ESO kit has been revoked')
     paper_dek, key_dek = AESGCM.generate_key(256), AESGCM.generate_key(256)
+    # Response key (step 4): seals student answers. Wrapped to the release key, so a release
+    # also opens it for the exam window, and to the processing key, for the marking run.
+    resp_dek = AESGCM.generate_key(256)
     record = {'format': 'netra-exam-key', 'v': VERSION, 'exam_id': exam_id, 'kit_id': registry['kit_id'],
               'paper_dek': _asym_seal(registry['release_pk'], paper_dek, _aad(PAPER + '-dek', exam_id, 0)),
               'key_dek': _asym_seal(registry['processing_pk'], key_dek, _aad(KEY + '-dek', exam_id, 0)),
+              'resp_dek_release': _asym_seal(registry['release_pk'], resp_dek, _aad(RESPONSE + '-dek', exam_id, 1)),
+              'resp_dek': _asym_seal(registry['processing_pk'], resp_dek, _aad(RESPONSE + '-dek', exam_id, 2)),
               'status': 'active', 'created': _now().isoformat(timespec='seconds')}
+    del resp_dek
     _audit('exam_keys_created', exam_id=exam_id, kit_id=registry['kit_id'])
     return record, paper_dek, key_dek
 
@@ -277,7 +283,7 @@ class KeyVault:
     """Paper keys unlocked by the ESO. Lives in server memory only; a restart forgets them."""
 
     def __init__(self):
-        self._keys = {}                 # exam_id -> (dek, expires_at)
+        self._keys = {}                 # exam_id -> (paper dek, expires_at, response dek or None)
         self._lock = threading.Lock()
 
     def unlock_paper(self, record, registry, kit_bytes, passphrase, window_start, window_end, now=None):
@@ -291,14 +297,24 @@ class KeyVault:
                 raise OutsideWindow('outside the exam window')
             sk = _open_kit(registry, kit_bytes, passphrase, 'release')
             dek = _asym_open(sk, record['paper_dek'], _aad(PAPER + '-dek', exam_id, 0))
+            resp = (_asym_open(sk, record['resp_dek_release'], _aad(RESPONSE + '-dek', exam_id, 1))
+                    if record.get('resp_dek_release') else None)
         except SecureContentError as exc:
             _audit('unlock_refused', exam_id=exam_id, reason=type(exc).__name__)
             raise
         with self._lock:
-            self._keys[exam_id] = (dek, window_end)
+            self._keys[exam_id] = (dek, window_end, resp)
         _audit('paper_unlocked', exam_id=exam_id, kit_id=registry['kit_id'], until=window_end.isoformat())
 
     def paper_dek(self, exam_id, now=None) -> bytes:
+        return self._entry(exam_id, now)[0]
+
+    def response_dek(self, exam_id, now=None):
+        """The exam's response key while the paper is released, or None if it has none.
+        Raises Locked like paper_dek."""
+        return self._entry(exam_id, now)[2]
+
+    def _entry(self, exam_id, now=None):
         now = now or _now()
         with self._lock:
             entry = self._keys.get(exam_id)
@@ -312,7 +328,7 @@ class KeyVault:
             _audit('paper_locked', exam_id=exam_id, reason='window_ended')
         if not entry:
             raise Locked('the paper for this exam is locked')
-        return entry[0]
+        return entry
 
     def extend(self, exam_id, new_end):
         """Keep an unlocked paper key until new_end (the closing time moved, or a running
@@ -321,7 +337,7 @@ class KeyVault:
             entry = self._keys.get(exam_id)
             if not entry or new_end <= entry[1]:
                 return False
-            self._keys[exam_id] = (entry[0], new_end)
+            self._keys[exam_id] = (entry[0], new_end, entry[2])
         _audit('paper_extended', exam_id=exam_id, until=new_end.isoformat())
         return True
 
@@ -382,6 +398,13 @@ class ProcessingSession:
         dek = _asym_open(self._sk, record['key_dek'], _aad(KEY + '-dek', record.get('exam_id'), 0))
         _audit('answer_key_opened', exam_id=record.get('exam_id'))
         return dek
+
+    def response_dek(self, record):
+        """The exam's response key (step 4), or None for exams protected before it."""
+        _check_record(record, self._registry)
+        if not record.get('resp_dek'):
+            return None
+        return _asym_open(self._sk, record['resp_dek'], _aad(RESPONSE + '-dek', record.get('exam_id'), 2))
 
     def open_response(self, exam_id, attempt_id, question_id, envelope) -> bytes:
         return _asym_open(self._sk, envelope, _response_aad(exam_id, attempt_id, question_id))

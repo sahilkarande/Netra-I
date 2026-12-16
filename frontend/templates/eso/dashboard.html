@@ -9,8 +9,8 @@
   'unlock_refused': 'Release refused', 'paper_locked': 'Locked', 'paper_extended': 'Kept open longer',
   'kit_created': 'Security key created', 'kit_revoked': 'Security key revoked', 'processing_opened': 'Processing opened',
   'processing_refused': 'Processing refused', 'answer_key_opened': 'Answer key opened',
-  'package_built': 'Package created', 'package_opened': 'Package opened', 'package_refused': 'Package refused',
-  'exam_marked': 'Marked'} %}
+  'package_built': 'Encrypted answers downloaded', 'package_opened': 'Encrypted answers opened', 'package_refused': 'Encrypted answers refused',
+  'exam_marked': 'Marked', 'answer_failed_check': 'Answer failed its check'} %}
 
 {% macro kit_fields(prefix, choices, when) %}
         <div class="nx-field">
@@ -70,6 +70,9 @@
               </td>
               <td class="is-num nx-num" data-label="Questions">{{ r.questions }}</td>
               <td class="is-actions"><div class="nx-row-actions">
+                {% if r.package %}
+                {{ ui.button('Encrypted answers of ' ~ e.title, href=url_for('eso.eso_package', exam_id=e.id), variant='ghost', size='sm', icon='download', icon_only=True, attrs='download') }}
+                {% endif %}
                 {% if r.until %}
                 <form method="POST" action="{{ url_for('eso.eso_lock', exam_id=e.id) }}" class="nx-inline-form">
                   <button type="submit" class="nx-btn nx-btn--ghost nx-btn--sm" data-nx-confirm="Lock the paper?"><i class="bi bi-lock" aria-hidden="true"></i><span>Lock</span></button>

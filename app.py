@@ -89,6 +89,7 @@ LATE_COLUMNS = {
         'marked_at': 'DATETIME',
         'feedback': 'VARCHAR(1000)',
         'auto_detail': 'TEXT',
+        'answer_env': 'TEXT',
     },
     'users': {
         'password_changed': 'BOOLEAN DEFAULT 0',

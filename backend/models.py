@@ -550,6 +550,9 @@ class StudentAnswer(db.Model):
     marked_by = db.Column(db.Integer, db.ForeignKey('users.id'))   # set when a person gave the mark
     marked_at = db.Column(db.DateTime)
     feedback = db.Column(db.String(1000))
+    # Protected exams (docs/security/STEP4_PLAN.md): the sealed answer. Until the marking run the
+    # plain columns above hold only a marker; the run writes the readable copy from this one.
+    answer_env = db.Column(db.Text)
 
     def get_auto_detail(self):
         try:

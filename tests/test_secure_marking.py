@@ -112,8 +112,8 @@ def test_marks_wait_for_the_run_then_publish(app, seed, eso, as_user):
         assert se.score is None and se.percentage is None and se.passed is None and se.total_points == 8
 
     faculty = as_user('faca')
-    for url in (f'/faculty/exam/{exam_id}', f'/faculty/exam/{exam_id}/marking',
-                f'/faculty/exam/{exam_id}/analytics', '/faculty/dashboard', '/faculty/student_report',
+    assert faculty.get(f'/faculty/exam/{exam_id}/marking').status_code == 302   # answers sealed until the run
+    for url in (f'/faculty/exam/{exam_id}', f'/faculty/exam/{exam_id}/analytics', '/faculty/dashboard', '/faculty/student_report',
                 '/admin/dashboard', '/admin/all-exams'):
         client = as_user('admin1') if url.startswith('/admin') else faculty
         assert client.get(url).status_code == 200, url
