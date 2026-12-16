@@ -231,9 +231,12 @@ def take_exam(exam_id):
     # SQL questions: the sample tables and rows only, for the Run button in the
     # browser. Hidden test cases and the correct query stay on the server.
     from backend.services import sql_judge
-    sql_views = {q.id: sql_judge.student_view(q.get_sql_spec()) for q in questions if q.kind == 'sql'}
     from backend.services import py_judge
-    python_views = {q.id: py_judge.student_view(q.get_sql_spec()) for q in questions if q.kind == 'python'}
+
+    def code_view(q, judge):          # protected: the sample view was sealed with the paper
+        return (getattr(q, 'code_view', None) or {}) if exam.is_protected else judge.student_view(q.get_sql_spec())
+    sql_views = {q.id: code_view(q, sql_judge) for q in questions if q.kind == 'sql'}
+    python_views = {q.id: code_view(q, py_judge) for q in questions if q.kind == 'python'}
 
     # Calculate remaining time in minutes
     left = remaining_seconds(student_exam)

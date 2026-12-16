@@ -75,7 +75,8 @@ def calculate_student_score(student_exam_id, finalize=True, key=None):
 
             if question.is_written:
                 earned_points += _mark_written(question, student_answer, points,
-                                               accepted=qkey['accepted'] if qkey else None)
+                                               accepted=qkey['accepted'] if qkey else None,
+                                               spec=qkey.get('spec') if qkey else None)
                 continue
 
             correct = (qkey['correct'] if qkey else question.correct_answer) or ''
@@ -177,7 +178,7 @@ def answer_matches(value, accepted):
     return bool(got) and any(got == normalise_text_answer(a) for a in accepted)
 
 
-def _mark_written(question, answer, points, accepted=None):
+def _mark_written(question, answer, points, accepted=None, spec=None):
     """Mark one written answer; returns the points it earns.
 
     A mark a person gave (marked_at set) always stands. Otherwise short
@@ -195,9 +196,9 @@ def _mark_written(question, answer, points, accepted=None):
         answer.is_correct = earned >= points
         return earned
     if question.kind == 'sql':
-        return _mark_sql(question, answer, points)
+        return _mark_sql(question, answer, points, spec)
     if question.kind == 'python':
-        return _mark_python(question, answer, points)
+        return _mark_python(question, answer, points, spec)
     if question.marked_by_hand:
         answer.is_correct = False
         answer.points_earned = 0
@@ -208,13 +209,13 @@ def _mark_written(question, answer, points, accepted=None):
     return answer.points_earned
 
 
-def _mark_sql(question, answer, points):
+def _mark_sql(question, answer, points, spec=None):
     """Run the answer on every test case (services/sql_judge.py). Marks per
     test case passed, or all or nothing, as the teacher chose. If the checker
     could not run, the answer waits (shown to the teacher as not marked yet)
     and is tried again the next time the exam is marked."""
     from backend.services import sql_judge, sql_pool
-    spec = question.get_sql_spec()
+    spec = question.get_sql_spec() if spec is None else spec     # protected: opened by the marking run
     previous = answer.get_auto_detail()
     if previous.get('key') == sql_judge.answer_key(spec, answer.answer_text) and 'error' not in previous:
         detail = previous
@@ -233,12 +234,12 @@ def _mark_sql(question, answer, points):
     return earned
 
 
-def _mark_python(question, answer, points):
+def _mark_python(question, answer, points, spec=None):
     """Run the program on every test case in the sandbox (services/py_judge.py).
     Same rules as SQL: part marks or all or nothing; waits if the sandbox could
     not run; unchanged answers are not run again."""
     from backend.services import py_judge
-    spec = question.get_sql_spec()
+    spec = question.get_sql_spec() if spec is None else spec
     previous = answer.get_auto_detail()
     if previous.get('key') == py_judge.answer_key(spec, answer.answer_text) and 'error' not in previous:
         detail = previous

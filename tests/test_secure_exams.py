@@ -121,7 +121,7 @@ def test_protect_seals_the_paper_everywhere(app, seed, eso, as_user):
     assert 'Sealed' in fac.get(f'/faculty/exam/{exam_id}').get_data(as_text=True)
 
 
-@pytest.mark.parametrize('why', ['other_department', 'no_window', 'started', 'sql', 'switched_off', 'no_eso'])
+@pytest.mark.parametrize('why', ['other_department', 'no_window', 'started', 'practical', 'switched_off', 'no_eso'])
 def test_protect_refused(app, seed, as_user, monkeypatch, why):
     if why != 'no_eso':
         with app.app_context():
@@ -137,9 +137,8 @@ def test_protect_refused(app, seed, as_user, monkeypatch, why):
         elif why == 'started':
             db.session.add(StudentExam(student_id=seed['s2'], exam_id=exam_id, status='started',
                                        started_at=datetime.utcnow()))
-        elif why == 'sql':
-            db.session.add(Question(exam_id=exam_id, question_text='q', option_a='', option_b='',
-                                    correct_answer='', question_type='sql', sql_spec='{}'))
+        elif why == 'practical':                 # SQL/Python questions are fine (step 5); practicals not yet
+            exam.kind = 'practical'
         db.session.commit()
     if why == 'switched_off':
         monkeypatch.setenv('NETRA_SECURE_EXAMS', '0')

@@ -14,7 +14,7 @@ question that students already answered re-marks the exam.
 """
 import json
 
-from flask import Blueprint, abort, current_app, jsonify, render_template, request, url_for
+from flask import Blueprint, abort, current_app, flash, jsonify, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 from sqlalchemy import func
 
@@ -52,6 +52,10 @@ def _run(jobs):
 @staff_required
 def sql_question_page(exam_id, question_id=None):
     exam = _exam_or_404(exam_id)
+    from backend.services import secure_exams
+    if secure_exams.edit_refusal(exam):          # protected: the spec is sealed, nothing to edit
+        flash(secure_exams.edit_refusal(exam), 'info')
+        return redirect(url_for('faculty.view_exam', exam_id=exam.id))
     question = _question_or_404(exam, question_id) if question_id else None
     answered = bool(question and StudentAnswer.query.filter_by(question_id=question.id).first())
     data = {'text': question.question_text if question else '', 'points': (question.points or 1) if question else 1,

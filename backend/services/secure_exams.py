@@ -22,7 +22,7 @@ SEALED_TEXT = '[sealed]'          # plain column of a sealed written answer, unt
 SEALED_CHOICE = '*'               # plain column of a sealed choice
 _ENV_RELEASED = 'r1:'             # sealed with the response key held since the release
 _ENV_PUBLIC = 'p1:'               # sealed to the processing key (saved while the paper was locked)
-PROTECTABLE_KINDS = ('mcq', 'short', 'long')
+PROTECTABLE_KINDS = ('mcq', 'short', 'long', 'sql', 'python')
 MAX_KIT_BYTES = 16 * 1024
 
 # Paper keys unlocked by the ESO, in this process's memory only (one web process).
@@ -155,7 +155,7 @@ def protect_problem(exam):
     if not questions:
         return 'Add the questions first.'
     if any(q.kind not in PROTECTABLE_KINDS for q in questions):
-        return 'Exams with SQL or Python questions cannot be protected yet.'
+        return 'This exam has a kind of question that cannot be protected yet.'
     if StudentExam.query.filter(StudentExam.exam_id == exam.id,
                                 StudentExam.status.in_(('started', 'submitted', 'terminated'))).first():
         return 'Students have already started this exam.'
@@ -164,13 +164,25 @@ def protect_problem(exam):
     return None
 
 
+def _code_view(q):
+    """What the exam page may know of a SQL or Python question (the sample only)."""
+    from backend.services import py_judge, sql_judge
+    judge = sql_judge if q.kind == 'sql' else py_judge
+    return judge.student_view(q.get_sql_spec())
+
+
 def _paper_payload(q):
-    return json.dumps({'text': q.question_text, 'a': q.option_a, 'b': q.option_b,
-                       'c': q.option_c, 'd': q.option_d}).encode()
+    data = {'text': q.question_text, 'a': q.option_a, 'b': q.option_b, 'c': q.option_c, 'd': q.option_d}
+    if q.is_code:
+        data['code'] = _code_view(q)
+    return json.dumps(data).encode()
 
 
 def _key_payload(q):
-    return json.dumps({'correct': q.correct_answer or '', 'accepted': q.get_accepted()}).encode()
+    data = {'correct': q.correct_answer or '', 'accepted': q.get_accepted()}
+    if q.is_code:                            # correct query or program, hidden cases, expected results
+        data['spec'] = q.get_sql_spec()
+    return json.dumps(data).encode()
 
 
 def protect(exam, user):
@@ -186,6 +198,7 @@ def protect(exam, user):
         q.key_env = sc.seal(key_dek, sc.KEY, exam.id, q.id, _key_payload(q))
         q.correct_answer = ''                # NOT NULL column: empty, the key is in key_env
         q.accepted_answers = None
+        q.sql_spec = None
         q.question_text = PROTECTED_MARK
         q.option_a = PROTECTED_MARK if q.option_a else q.option_a
         q.option_b = PROTECTED_MARK if q.option_b else q.option_b
@@ -220,7 +233,7 @@ def _no_plain_paper_in_protected_exams(session, flush_context, instances):
             continue
         if obj.paper_env is None or obj.question_text != PROTECTED_MARK:
             raise PermissionError('Refused to write plain question text into a protected exam.')
-        if obj.key_env and (obj.correct_answer or obj.accepted_answers):
+        if obj.key_env and (obj.correct_answer or obj.accepted_answers or obj.sql_spec):
             raise PermissionError('Refused to write a plain answer key into a protected exam.')
 
 
@@ -286,11 +299,12 @@ class PaperView:
 
     Nothing is ever set on the database row, so the plain text cannot be flushed back.
     """
-    __slots__ = ('_q', 'question_text', 'option_a', 'option_b', 'option_c', 'option_d')
+    __slots__ = ('_q', 'question_text', 'option_a', 'option_b', 'option_c', 'option_d', 'code_view')
 
     def __init__(self, question, data):
         object.__setattr__(self, '_q', question)
         object.__setattr__(self, 'question_text', data.get('text'))
+        object.__setattr__(self, 'code_view', data.get('code'))
         for key in 'abcd':
             object.__setattr__(self, f'option_{key}', data.get(key))
 

@@ -45,7 +45,11 @@
     </p>
     {% endif %}
 
-    {% if question.is_code %}
+    {% if question.is_code and question.key_env %}
+    <p class="nx-help">The exam security officer's marking ran each answer on the sealed test cases
+      and compared it with the correct {{ 'query\'s result' if question.kind == 'sql' else 'program\'s output' }}.
+      Give a mark to overrule it, or clear the mark to go back to automatic.</p>
+    {% elif question.is_code %}
     {% set spec = question.get_sql_spec() %}
     <p class="nx-help">Each answer was run on {{ (spec.get('cases') or [])|length }} test case{{ 's' if (spec.get('cases') or [])|length != 1 }}
       and compared with the correct {{ 'query\'s result' if question.kind == 'sql' else 'program\'s output' }}{{ ', part marks per test case' if spec.get('partial', True) else ', all or nothing' }}.
@@ -79,7 +83,7 @@
               <b>{{ c.name }}</b>{% if not c.ok %} · {{ c.message }}{% endif %}</li>
             {% endfor %}
           </ul>
-          {% elif r.detail and r.detail.get('error') %}<p class="nx-help">Not checked yet: {{ r.detail.error }}. It is tried again when the exam is re-marked.</p>{% endif %}
+          {% elif r.detail and r.detail.get('error') %}<p class="nx-help">Not checked yet: {{ r.detail.error }}. It is tried again {{ 'when the exam security officer runs the marking again' if question.key_env else 'when the exam is re-marked' }}.</p>{% endif %}
           {% else %}
           <div class="nx-mark-item__answer">{{ r.text or '(answer removed)' }}</div>
           {% endif %}
