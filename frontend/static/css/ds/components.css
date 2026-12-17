@@ -1415,3 +1415,9 @@ th[aria-sort="descending"] > .nx-sort:not(.nx-sort--mini)::after { content: " â†
 /* Contributor image picker (STEP8_PLAN.md) */
 .nx-image-pick { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-top: var(--space-2); }
 .nx-image-pick__thumb { width: 64px; height: 48px; object-fit: contain; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-subtle); }
+
+/* Faculty exam page tabs (faculty/view_exam.html) */
+.nx-prx-tabs--four { grid-template-columns: repeat(4, 1fr); margin: var(--space-5) 0 var(--space-4); }
+@media (max-width: 1100px) { .nx-prx-tabs--four { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 640px) { .nx-prx-tabs--four { grid-template-columns: 1fr; } }
+.nx-prx-pane .nx-enter { --i: 0 !important; }   /* a tab's panels appear at once, not staggered */

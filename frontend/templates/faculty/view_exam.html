@@ -70,9 +70,31 @@
              meter=exam.get_pass_rate() if submitted else None, meter_tone='success', note='Of submitted attempts', i=4) }}
 </section>
 
+{# The page is split into tabs so faculty reach each part without scrolling past the rest.
+   The tab in use is kept in the address (#tab-…) and for this exam in the browser session,
+   so a form that reloads the page comes back to the same tab (view_exam_tabs.js). #}
+<nav class="nx-prx-tabs nx-prx-tabs--four nx-enter" style="--i: 5" role="tablist" aria-label="Exam" id="examTabs" data-exam-id="{{ exam.id }}">
+  <button type="button" role="tab" data-tab="overview" id="tab-overview" aria-controls="pane-overview">
+    <span class="nx-sqlq__n"><i class="bi bi-broadcast" aria-hidden="true"></i></span><span>Overview</span>
+    <small>{{ in_progress }} in progress · {{ submitted|length }} submitted</small>
+  </button>
+  <button type="button" role="tab" data-tab="paper" id="tab-paper" aria-controls="pane-paper">
+    <span class="nx-sqlq__n"><i class="bi bi-journal-text" aria-hidden="true"></i></span><span>Paper</span>
+    <small>{% if exam.is_bank %}{{ bank.size if bank else questions|length }} in the bank{% else %}{{ questions|length }} question{{ 's' if questions|length != 1 }}{% endif %}{{ ' · protected' if exam.is_protected }}</small>
+  </button>
+  <button type="button" role="tab" data-tab="students" id="tab-students" aria-controls="pane-students">
+    <span class="nx-sqlq__n"><i class="bi bi-people" aria-hidden="true"></i></span><span>Students</span>
+    <small>{{ 'Everyone' if exam.allow_all_students else (allowed_ids|length ~ ' selected') }} · what they see</small>
+  </button>
+  <button type="button" role="tab" data-tab="settings" id="tab-settings" aria-controls="pane-settings">
+    <span class="nx-sqlq__n"><i class="bi bi-sliders" aria-hidden="true"></i></span><span>Settings</span>
+    <small>{{ exam.duration_minutes }} min · pass {{ exam.passing_score|int }}%</small>
+  </button>
+</nav>
+
+<section class="nx-prx-pane" id="pane-overview" role="tabpanel" aria-labelledby="tab-overview">
 <div class="nx-grid-main">
   <div class="nx-stack">
-
     {# ── Attempts ──────────────────────────────────────────── #}
     <section class="nx-panel nx-enter" style="--i: 5" aria-labelledby="attempts-title" id="view-exam"
              data-exam-id="{{ exam.id }}"
@@ -168,79 +190,8 @@
       </div>
       {% endif %}
     </section>
-
-    {# ── Questions ─────────────────────────────────────────── #}
-    <section class="nx-panel nx-enter" style="--i: 6" aria-labelledby="questions-title">
-      <details class="nx-disclosure">
-        <summary class="nx-panel__head">
-          <div>
-            <h2 class="nx-panel__title" id="questions-title">Questions</h2>
-            {% if exam.is_bank %}
-            <span class="nx-panel__sub">{{ questions|length }} in the bank · each paper {{ '%g'|format(exam.bank_total_points()) }} points</span>
-            {% else %}
-            <span class="nx-panel__sub">{{ questions|length }} on the paper · {{ '%g'|format(questions|map(attribute='points')|map('default', 1, true)|sum) }} points</span>
-            {% endif %}
-          </div>
-          <i class="bi bi-chevron-down nx-disclosure__icon" aria-hidden="true"></i>
-        </summary>
-        {% if questions %}
-        <ol class="nx-qlist">
-          {% for q in questions %}
-          <li class="nx-qlist__item">
-            <span class="nx-review__num nx-num">Q{{ '%02d'|format(loop.index) }}</span>
-            <div class="nx-qlist__body">
-              {% if exam.is_protected %}
-              <p class="nx-help"><i class="bi bi-shield-lock" aria-hidden="true"></i> Sealed · {{ q.kind_label }}{% if q.section %} · {{ q.section }}{% endif %}</p>
-              {% else %}
-              <div class="nx-prose nx-qlist__text">{{ q.question_text|qtext }}</div>
-              {% if q.kind == 'sql' %}
-              {% set spec = q.get_sql_spec() %}
-              <p class="nx-help">
-                <span class="nx-badge nx-badge--accent nx-badge--plain"><i class="bi bi-database" aria-hidden="true"></i> SQL · {{ 'SELECT' if spec.get('mode') != 'modify' else 'changes data' }}</span>
-                {{ (spec.get('cases') or [])|length }} test case{{ 's' if (spec.get('cases') or [])|length != 1 }}
-                · <a href="{{ url_for('sql_questions.sql_question_page', exam_id=exam.id, question_id=q.id) }}">edit</a>
-              </p>
-              <pre class="nx-qlist__sql"><code>{{ spec.get('solution', '') }}</code></pre>
-              {% elif q.kind == 'python' %}
-              {% set spec = q.get_sql_spec() %}
-              <p class="nx-help">
-                <span class="nx-badge nx-badge--accent nx-badge--plain"><i class="bi bi-filetype-py" aria-hidden="true"></i> Python program</span>
-                {{ (spec.get('cases') or [])|length }} test case{{ 's' if (spec.get('cases') or [])|length != 1 }}
-                · <a href="{{ url_for('python_questions.python_question_page', exam_id=exam.id, question_id=q.id) }}">edit</a>
-              </p>
-              <pre class="nx-qlist__sql"><code>{{ spec.get('solution', '') }}</code></pre>
-              {% elif q.is_written %}
-              <p class="nx-help">{{ q.kind_label }}{% if q.get_accepted() %} · accepted: {{ q.get_accepted()|join(', ') }}{% endif %}</p>
-              {% else %}
-              <ol class="nx-qlist__opts" type="A">
-                {% for letter, text in (('A', q.option_a), ('B', q.option_b), ('C', q.option_c), ('D', q.option_d)) if text %}
-                <li class="{{ 'is-correct' if letter == (q.correct_answer or '')|upper }}"><span class="nx-review__letter">{{ letter }}</span><span class="nx-prose">{{ text|qtext }}</span></li>
-                {% endfor %}
-              </ol>
-              {% endif %}
-              {% endif %}
-            </div>
-            <span class="nx-qlist__pts nx-num">{{ q.points or 1 }} pt{{ 's' if (q.points or 1) != 1 }}</span>
-          </li>
-          {% endfor %}
-        </ol>
-        {% else %}
-        {% if exam.is_bank %}
-        {% call ui.empty_state('No questions yet', 'Invited contributors add sealed questions to the bank.', icon='safe') %}{% endcall %}
-        {% elif not uploads %}
-        {% call ui.empty_state('No questions yet', 'Turn on the question bank below so contributors can add sealed questions.', icon='safe') %}{% endcall %}
-        {% else %}
-        {% call ui.empty_state('No questions yet', 'Upload a question file to build the paper.', icon='journal-plus') %}
-          {{ ui.button('Upload questions', href=url_for('faculty.upload_questions', exam_id=exam.id), variant='primary', icon='upload') }}
-        {% endcall %}
-        {% endif %}
-        {% endif %}
-      </details>
-    </section>
   </div>
-
   <div class="nx-stack">
-
     {# ── Running the exam ──────────────────────────────────── #}
     <section class="nx-panel nx-enter" style="--i: 7" aria-labelledby="controls-title">
       <div class="nx-panel__head">
@@ -279,7 +230,6 @@
         {% endif %}
       </div>
     </section>
-
     {# ── Access key ────────────────────────────────────────── #}
     <section class="nx-panel nx-enter" style="--i: 8" aria-labelledby="key-title">
       <div class="nx-panel__head">
@@ -301,7 +251,13 @@
         {% endif %}
       </div>
     </section>
+  </div>
+</div>
+</section>
 
+<section class="nx-prx-pane" id="pane-paper" role="tabpanel" aria-labelledby="tab-paper" hidden>
+<div class="nx-grid-main">
+  <div class="nx-stack">
     {% if bank and (exam.is_bank or bank.can_start) %}
     <section class="nx-panel nx-enter" style="--i: 9" aria-labelledby="bank-title">
       <div class="nx-panel__head">
@@ -399,7 +355,76 @@
       </div>
     </section>
     {% endif %}
-
+    {# ── Questions ─────────────────────────────────────────── #}
+    <section class="nx-panel nx-enter" style="--i: 6" aria-labelledby="questions-title">
+      <details class="nx-disclosure">
+        <summary class="nx-panel__head">
+          <div>
+            <h2 class="nx-panel__title" id="questions-title">Questions</h2>
+            {% if exam.is_bank %}
+            <span class="nx-panel__sub">{{ questions|length }} in the bank · each paper {{ '%g'|format(exam.bank_total_points()) }} points</span>
+            {% else %}
+            <span class="nx-panel__sub">{{ questions|length }} on the paper · {{ '%g'|format(questions|map(attribute='points')|map('default', 1, true)|sum) }} points</span>
+            {% endif %}
+          </div>
+          <i class="bi bi-chevron-down nx-disclosure__icon" aria-hidden="true"></i>
+        </summary>
+        {% if questions %}
+        <ol class="nx-qlist">
+          {% for q in questions %}
+          <li class="nx-qlist__item">
+            <span class="nx-review__num nx-num">Q{{ '%02d'|format(loop.index) }}</span>
+            <div class="nx-qlist__body">
+              {% if exam.is_protected %}
+              <p class="nx-help"><i class="bi bi-shield-lock" aria-hidden="true"></i> Sealed · {{ q.kind_label }}{% if q.section %} · {{ q.section }}{% endif %}</p>
+              {% else %}
+              <div class="nx-prose nx-qlist__text">{{ q.question_text|qtext }}</div>
+              {% if q.kind == 'sql' %}
+              {% set spec = q.get_sql_spec() %}
+              <p class="nx-help">
+                <span class="nx-badge nx-badge--accent nx-badge--plain"><i class="bi bi-database" aria-hidden="true"></i> SQL · {{ 'SELECT' if spec.get('mode') != 'modify' else 'changes data' }}</span>
+                {{ (spec.get('cases') or [])|length }} test case{{ 's' if (spec.get('cases') or [])|length != 1 }}
+                · <a href="{{ url_for('sql_questions.sql_question_page', exam_id=exam.id, question_id=q.id) }}">edit</a>
+              </p>
+              <pre class="nx-qlist__sql"><code>{{ spec.get('solution', '') }}</code></pre>
+              {% elif q.kind == 'python' %}
+              {% set spec = q.get_sql_spec() %}
+              <p class="nx-help">
+                <span class="nx-badge nx-badge--accent nx-badge--plain"><i class="bi bi-filetype-py" aria-hidden="true"></i> Python program</span>
+                {{ (spec.get('cases') or [])|length }} test case{{ 's' if (spec.get('cases') or [])|length != 1 }}
+                · <a href="{{ url_for('python_questions.python_question_page', exam_id=exam.id, question_id=q.id) }}">edit</a>
+              </p>
+              <pre class="nx-qlist__sql"><code>{{ spec.get('solution', '') }}</code></pre>
+              {% elif q.is_written %}
+              <p class="nx-help">{{ q.kind_label }}{% if q.get_accepted() %} · accepted: {{ q.get_accepted()|join(', ') }}{% endif %}</p>
+              {% else %}
+              <ol class="nx-qlist__opts" type="A">
+                {% for letter, text in (('A', q.option_a), ('B', q.option_b), ('C', q.option_c), ('D', q.option_d)) if text %}
+                <li class="{{ 'is-correct' if letter == (q.correct_answer or '')|upper }}"><span class="nx-review__letter">{{ letter }}</span><span class="nx-prose">{{ text|qtext }}</span></li>
+                {% endfor %}
+              </ol>
+              {% endif %}
+              {% endif %}
+            </div>
+            <span class="nx-qlist__pts nx-num">{{ q.points or 1 }} pt{{ 's' if (q.points or 1) != 1 }}</span>
+          </li>
+          {% endfor %}
+        </ol>
+        {% else %}
+        {% if exam.is_bank %}
+        {% call ui.empty_state('No questions yet', 'Invited contributors add sealed questions to the bank.', icon='safe') %}{% endcall %}
+        {% elif not uploads %}
+        {% call ui.empty_state('No questions yet', 'Turn on the question bank below so contributors can add sealed questions.', icon='safe') %}{% endcall %}
+        {% else %}
+        {% call ui.empty_state('No questions yet', 'Upload a question file to build the paper.', icon='journal-plus') %}
+          {{ ui.button('Upload questions', href=url_for('faculty.upload_questions', exam_id=exam.id), variant='primary', icon='upload') }}
+        {% endcall %}
+        {% endif %}
+        {% endif %}
+      </details>
+    </section>
+  </div>
+  <div class="nx-stack">
     {% if exam.is_protected or secure_exams_enabled() %}
     <section class="nx-panel nx-enter" style="--i: 8" aria-labelledby="protect-title">
       <div class="nx-panel__head">
@@ -425,7 +450,40 @@
       </div>
     </section>
     {% endif %}
+  </div>
+</div>
+</section>
 
+<section class="nx-prx-pane" id="pane-students" role="tabpanel" aria-labelledby="tab-students" hidden>
+<div class="nx-grid-main">
+  <div class="nx-stack">
+    {# ── Who can sit it ────────────────────────────────────── #}
+    <section class="nx-panel nx-enter" style="--i: 10" aria-labelledby="eligibility-title">
+      <div class="nx-panel__head">
+        <h2 class="nx-panel__title" id="eligibility-title">Who can sit it</h2>
+      </div>
+      <form method="POST" action="{{ url_for('faculty.update_exam_access', exam_id=exam.id) }}" class="nx-panel__body nx-stack nx-stack--tight" id="eligibilityForm">
+        <div class="nx-choice" role="radiogroup" aria-label="Who can sit this exam">
+          <label class="nx-choice__item">
+            <input type="radio" name="access_mode" value="all" {{ 'checked' if exam.allow_all_students }}>
+            <span><b>Everyone</b><small>All students you manage</small></span>
+          </label>
+          <label class="nx-choice__item">
+            <input type="radio" name="access_mode" value="specific" {{ 'checked' if not exam.allow_all_students }}>
+            <span><b>Selected students</b><small id="eligibilityCount">{{ allowed_ids|length }} selected</small></span>
+          </label>
+        </div>
+        <input type="hidden" name="allowed_students" id="allowedStudents" value="{{ exam.allowed_students or '' }}">
+        <div class="nx-btn-row">
+          <button type="button" class="nx-btn nx-btn--secondary nx-btn--sm" id="openPicker"{% if exam.allow_all_students %} hidden{% endif %}>
+            <i class="bi bi-people" aria-hidden="true"></i><span>Choose students</span>
+          </button>
+          <button type="submit" class="nx-btn nx-btn--primary nx-btn--sm"><span>Save</span></button>
+        </div>
+      </form>
+    </section>
+  </div>
+  <div class="nx-stack">
     {# ── What students can see ─────────────────────────────── #}
     <section class="nx-panel nx-enter" style="--i: 9" aria-labelledby="visibility-title">
       <div class="nx-panel__head">
@@ -464,33 +522,13 @@
         {% endif %}
       </div>
     </section>
+  </div>
+</div>
+</section>
 
-    {# ── Who can sit it ────────────────────────────────────── #}
-    <section class="nx-panel nx-enter" style="--i: 10" aria-labelledby="eligibility-title">
-      <div class="nx-panel__head">
-        <h2 class="nx-panel__title" id="eligibility-title">Who can sit it</h2>
-      </div>
-      <form method="POST" action="{{ url_for('faculty.update_exam_access', exam_id=exam.id) }}" class="nx-panel__body nx-stack nx-stack--tight" id="eligibilityForm">
-        <div class="nx-choice" role="radiogroup" aria-label="Who can sit this exam">
-          <label class="nx-choice__item">
-            <input type="radio" name="access_mode" value="all" {{ 'checked' if exam.allow_all_students }}>
-            <span><b>Everyone</b><small>All students you manage</small></span>
-          </label>
-          <label class="nx-choice__item">
-            <input type="radio" name="access_mode" value="specific" {{ 'checked' if not exam.allow_all_students }}>
-            <span><b>Selected students</b><small id="eligibilityCount">{{ allowed_ids|length }} selected</small></span>
-          </label>
-        </div>
-        <input type="hidden" name="allowed_students" id="allowedStudents" value="{{ exam.allowed_students or '' }}">
-        <div class="nx-btn-row">
-          <button type="button" class="nx-btn nx-btn--secondary nx-btn--sm" id="openPicker"{% if exam.allow_all_students %} hidden{% endif %}>
-            <i class="bi bi-people" aria-hidden="true"></i><span>Choose students</span>
-          </button>
-          <button type="submit" class="nx-btn nx-btn--primary nx-btn--sm"><span>Save</span></button>
-        </div>
-      </form>
-    </section>
-
+<section class="nx-prx-pane" id="pane-settings" role="tabpanel" aria-labelledby="tab-settings" hidden>
+<div class="nx-grid-main">
+  <div class="nx-stack">
     {# ── Settings ──────────────────────────────────────────── #}
     <section class="nx-panel nx-enter" style="--i: 11" aria-labelledby="settings-title">
       <div class="nx-panel__head">
@@ -510,6 +548,7 @@
     </section>
   </div>
 </div>
+</section>
 
 {# ── Student picker ─────────────────────────────────────────── #}
 <dialog class="nx-dialog nx-dialog--wide" id="studentPicker" aria-labelledby="pickerTitle">
@@ -603,4 +642,5 @@
 
 {% block extra_js %}
 <script src="{{ url_for('static', filename='js/pages/view_exam.js') }}"></script>
+<script src="{{ url_for('static', filename='js/pages/view_exam_tabs.js') }}"></script>
 {% endblock %}
