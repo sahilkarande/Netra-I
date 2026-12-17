@@ -56,11 +56,11 @@
         </div>
         <div class="nx-field">
           <label class="nx-label" for="pStart">Opens <span class="nx-label__aside">optional</span></label>
-          <input id="pStart" name="start_time" type="datetime-local" class="nx-input" value="{{ form.get('start_time', '') }}">
+          <input id="pStart" name="start_time" type="datetime-local" min="2000-01-01T00:00" max="2099-12-31T23:59" class="nx-input" value="{{ form.get('start_time', '') }}">
         </div>
         <div class="nx-field">
           <label class="nx-label" for="pEnd">Closes <span class="nx-label__aside">optional</span></label>
-          <input id="pEnd" name="end_time" type="datetime-local" class="nx-input" value="{{ form.get('end_time', '') }}">
+          <input id="pEnd" name="end_time" type="datetime-local" min="2000-01-01T00:00" max="2099-12-31T23:59" class="nx-input" value="{{ form.get('end_time', '') }}">
         </div>
       </div>
     </section>

@@ -65,6 +65,9 @@ def _as_float(value, fallback):
         return fallback
 
 
+MIN_YEAR, MAX_YEAR = 2000, 2099         # a mistyped year (e.g. 202615) is refused, not dropped
+
+
 def _as_datetime(value) -> Optional[datetime]:
     """Read an ``<input type="datetime-local">`` value."""
     if not value:
@@ -186,6 +189,11 @@ def validate(form: Dict) -> Tuple[List[str], dict]:
         redirect_to = 'results'
 
     # The form holds the hall's wall-clock time; the database holds UTC
+    for key, label in (('start_time', 'opening'), ('end_time', 'closing')):
+        raw = str(form.get(key) or '').strip()
+        when = _as_datetime(raw)
+        if raw and (when is None or not MIN_YEAR <= when.year <= MAX_YEAR):
+            errors.append(f'The {label} time is not a valid date. Check the year.')
     starts_at = local_to_utc(_as_datetime(form.get('start_time')))
     ends_at = local_to_utc(_as_datetime(form.get('end_time')))
     if starts_at and ends_at and ends_at <= starts_at:

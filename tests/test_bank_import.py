@@ -255,3 +255,14 @@ def test_new_exam_is_a_bank_exam_with_no_upload(app, seed, eso, as_user):
             e = Exam.query.filter_by(title=title).one()
             assert e.is_bank and Question.query.filter_by(exam_id=e.id).count() == 0
             assert ExamContributor.query.filter_by(exam_id=e.id, user_id=cont).count() == 1
+
+
+def test_mistyped_year_is_refused_not_dropped():
+    from werkzeug.datastructures import MultiDict
+    from backend.services import exam_builder
+    base = {'title': 'T', 'duration_minutes': '30', 'passing_score': '40'}
+    for bad in ('202615-12-17T10:42', '1999-01-01T10:00', '2026-13-40T10:00'):
+        errors, _ = exam_builder.validate(MultiDict({**base, 'end_time': bad}))
+        assert any('closing time is not a valid date' in e for e in errors), bad
+    errors, data = exam_builder.validate(MultiDict({**base, 'start_time': '2026-12-17T10:00', 'end_time': '2026-12-17T12:00'}))
+    assert not errors and data['start_time'] and data['end_time']

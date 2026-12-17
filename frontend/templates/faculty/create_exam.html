@@ -235,8 +235,8 @@
           <div class="nx-field" id="field-window">
             <span class="nx-label">Window <span class="nx-label__aside">optional · in the hall's local time</span></span>
             <div class="nx-form-row">
-              <label class="nx-sublabel">Opens<input type="datetime-local" name="start_time" id="cx-start" class="nx-input" value="{{ form.get('start_time', '') }}"></label>
-              <label class="nx-sublabel">Closes<input type="datetime-local" name="end_time" id="cx-end" class="nx-input" value="{{ form.get('end_time', '') }}"></label>
+              <label class="nx-sublabel">Opens<input type="datetime-local" min="2000-01-01T00:00" max="2099-12-31T23:59" name="start_time" id="cx-start" class="nx-input" value="{{ form.get('start_time', '') }}"></label>
+              <label class="nx-sublabel">Closes<input type="datetime-local" min="2000-01-01T00:00" max="2099-12-31T23:59" name="end_time" id="cx-end" class="nx-input" value="{{ form.get('end_time', '') }}"></label>
             </div>
             <p class="nx-help" id="hint-window">Leave both blank to open as soon as the exam is active.</p>
           </div>

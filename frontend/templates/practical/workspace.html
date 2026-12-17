@@ -178,9 +178,9 @@
               <div class="nx-field"><label class="nx-label" for="sPass">Pass mark <span class="nx-label__aside">%</span></label>
                 <input id="sPass" type="number" class="nx-input" min="0" max="100" value="{{ exam.passing_score|int }}"></div>
               <div class="nx-field"><label class="nx-label" for="sStart">Opens <span class="nx-label__aside">optional</span></label>
-                <input id="sStart" type="datetime-local" class="nx-input" value="{{ window.start }}"></div>
+                <input id="sStart" type="datetime-local" min="2000-01-01T00:00" max="2099-12-31T23:59" class="nx-input" value="{{ window.start }}"></div>
               <div class="nx-field"><label class="nx-label" for="sEnd">Closes <span class="nx-label__aside">optional</span></label>
-                <input id="sEnd" type="datetime-local" class="nx-input" value="{{ window.end }}"></div>
+                <input id="sEnd" type="datetime-local" min="2000-01-01T00:00" max="2099-12-31T23:59" class="nx-input" value="{{ window.end }}"></div>
             </div>
           </div>
         </section>

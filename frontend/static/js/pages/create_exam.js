@@ -278,9 +278,11 @@
     var pass = parseFloat($('cx-pass').value);
     ok = mark('field-pass', 'hint-pass', s && !(pass >= 0 && pass <= 100) ? 'Between 0 and 100.' : '') && ok;
     var start = $('cx-start').value, end = $('cx-end').value, hint = $('hint-window');
-    var badWindow = start && end && new Date(end) <= new Date(start);
+    var badDate = !$('cx-start').validity.valid || !$('cx-end').validity.valid;   // e.g. a 6-digit year
+    var badWindow = badDate || (start && end && new Date(end) <= new Date(start));
     $('field-window').classList.toggle('is-invalid', !!badWindow);
-    hint.textContent = badWindow ? 'The window must close after it opens.'
+    hint.textContent = badDate ? 'Check the date: the year must have 4 digits (2000 to 2099).'
+      : badWindow ? 'The window must close after it opens.'
       : (start || end) ? 'Students can only begin inside this window.'
       : 'Leave both blank to open as soon as the exam is active.';
     if (badWindow) ok = false;
