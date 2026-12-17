@@ -439,6 +439,10 @@ MAIN EXAM UI (2-col: left nav + main)
               <div class="qnum-badge">Q{{ '%02d'|format(loop.index) }}</div>
             <div class="q-text" id="qtxt{{ loop.index0 }}" data-raw="{{ q.question_text|e }}"></div>
             </div>
+            {% set q_images = q.images if q.images is defined and q.images else {} %}
+            {% if q_images.get('q') %}
+            <img class="q-img" src="{{ q_images.q }}" alt="Figure for question {{ loop.index }}" draggable="false">
+            {% endif %}
             {% if q.kind == 'sql' %}
             {# SQL: sample tables, an editor, and Run (in this browser, on the sample only).
                Hidden test cases and the correct query are never sent here. #}
@@ -532,6 +536,7 @@ MAIN EXAM UI (2-col: left nav + main)
               data-oa="{{ q.option_a|e }}" data-ob="{{ q.option_b|e }}"
               data-oc="{{ q.option_c|e if q.option_c else '' }}" data-od="{{ q.option_d|e if q.option_d else '' }}"
               data-omap="{{ (option_mapping.get(q.id|string) or [])|join(',') }}"
+              {% for k in 'abcd' %}{% if q_images.get(k) %} data-i{{ k }}="{{ q_images[k] }}"{% endif %}{% endfor %}
               data-sel="{{ existing_answers.get(q.id) or '' }}">
             </div>
             {% endif %}
@@ -1001,9 +1006,15 @@ MAIN EXAM UI (2-col: left nav + main)
 
       const keys = ['A', 'B', 'C', 'D'];
       const texts = { A: oa, B: ob, C: oc, D: od };
+      /* sealed bank questions may have an image per option (step 8); data: URIs only */
+      const imgs = {};
+      keys.forEach(k => {
+        const src = el.dataset['i' + k.toLowerCase()] || '';
+        if (/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(src)) imgs[k] = src;
+      });
 
-      /* only include keys that have non-empty text */
-      const available = keys.filter(k => texts[k].trim() !== '');
+      /* only include keys that have text or an image */
+      const available = keys.filter(k => texts[k].trim() !== '' || imgs[k]);
 
       /* The server decides the order and stores it on the attempt, so the paper
          is stable across refreshes and the arrangement is not derivable from
@@ -1042,6 +1053,14 @@ MAIN EXAM UI (2-col: left nav + main)
         div.setAttribute('data-orig-key', origKey);
         div.onclick = () => pickAns(idx, qid, origKey, div);
         div.innerHTML = `<div class="opt-letter">${dispLetter}</div><div class="opt-text">${formatText(text)}</div>`;
+        if (imgs[origKey]) {
+          const im = document.createElement('img');
+          im.className = 'opt-img';
+          im.src = imgs[origKey];
+          im.alt = `Option ${dispLetter}`;
+          im.draggable = false;
+          div.querySelector('.opt-text').appendChild(im);
+        }
         el.appendChild(div);
       });
     });

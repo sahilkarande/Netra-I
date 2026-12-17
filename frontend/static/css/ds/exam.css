@@ -550,6 +550,9 @@ body.nx-exam { background: var(--bg-canvas); }
 }
 .q-text { font: 500 var(--text-md)/1.65 var(--font-body); white-space: pre-wrap; word-break: break-word; }
 .q-text code, .opt-text code { font-family: var(--font-mono); font-size: 0.92em; background: var(--bg-subtle); padding: 1px 4px; border-radius: 3px; }
+/* Sealed bank images (STEP8_PLAN.md) */
+.q-img { display: block; max-width: 100%; max-height: 420px; margin: var(--space-3) 0 var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg-surface); -webkit-user-select: none; user-select: none; }
+.opt-img { display: block; max-width: 100%; max-height: 220px; margin-top: var(--space-2); border-radius: var(--radius-sm); -webkit-user-select: none; user-select: none; pointer-events: none; }
 
 .exam-code-block {
   margin: var(--space-2) 0; padding: var(--space-3) var(--space-4);

@@ -310,23 +310,22 @@ def contribution_problem(exam):
     return None
 
 
-def contribute(exam, user, data):
-    """Add one question to the bank, sealed as it is saved. data: kind, text, options a-d,
-    correct, accepted (list), section, difficulty. Raises ValueError with the reason."""
-    problem = contribution_problem(exam)
-    if problem:
-        raise ValueError(problem)
-    kind = data.get('kind')
+def clean_contribution(data):
+    """Check one question and return it tidied, or raise ValueError with the reason. data: kind,
+    text, options a-d, correct, accepted (list), section, difficulty, and images: a dict of
+    'q', 'a'-'d' to image data URIs already made safe by bank_import.normalise_image."""
+    kind = (data.get('kind') or '').strip().lower()
     text = (data.get('text') or '').strip()
     section = (data.get('section') or '').strip()
     difficulty = (data.get('difficulty') or '').strip().lower()
     options = {k: (data.get(k) or '').strip() for k in 'abcd'}
+    images = {k: v for k, v in (data.get('images') or {}).items() if k in 'qabcd' and v}
     correct = (data.get('correct') or '').strip().upper()
     accepted = [a.strip() for a in data.get('accepted') or [] if a and a.strip()][:20]
     if kind not in BANK_KINDS:
         raise ValueError('Choose multiple choice, short answer or long answer.')
-    if not text:
-        raise ValueError('Write the question.')
+    if not text and 'q' not in images:
+        raise ValueError('Write the question or add an image for it.')
     if len(text) > 5000 or any(len(v) > 1000 for v in options.values()):
         raise ValueError('The question or an option is too long.')
     if not section or len(section) > 80:
@@ -334,25 +333,65 @@ def contribute(exam, user, data):
     if difficulty not in Exam.DIFFICULTIES:
         raise ValueError('Choose easy, medium or hard.')
     if kind == 'mcq':
-        if not (options['a'] and options['b']):
-            raise ValueError('A multiple-choice question needs at least options A and B.')
-        if correct not in 'ABCD' or not correct or not options[correct.lower()]:
+        filled = {k for k in 'abcd' if options[k] or k in images}
+        if not {'a', 'b'} <= filled:
+            raise ValueError('A multiple-choice question needs at least options A and B (text or image).')
+        if len(correct) != 1 or correct not in 'ABCD' or correct.lower() not in filled:
             raise ValueError('Choose the correct option.')
-    _, registry = active_kit()
-    q = Question(exam_id=exam.id, question_type=kind, section=section, difficulty=difficulty,
+    else:
+        options = {k: '' for k in 'abcd'}
+        images = {k: v for k, v in images.items() if k == 'q'}
+    return {'kind': kind, 'text': text, 'section': section, 'difficulty': difficulty,
+            'options': options, 'images': images,
+            'correct': correct if kind == 'mcq' else '', 'accepted': accepted if kind == 'short' else []}
+
+
+def _seal_new(exam, user, registry, c):
+    q = Question(exam_id=exam.id, question_type=c['kind'], section=c['section'], difficulty=c['difficulty'],
                  contributed_by=user.id, points=1, correct_answer='', question_text=PROTECTED_MARK,
-                 paper_env='pending', key_env='pending',
-                 key_auto=kind == 'short' and bool(accepted),
-                 **{f'option_{k}': (PROTECTED_MARK if kind == 'mcq' and options[k] else '') for k in 'abcd'})
+                 paper_env='pending', key_env='pending', key_auto=c['kind'] == 'short' and bool(c['accepted']),
+                 **{f'option_{k}': (PROTECTED_MARK if c['options'][k] or k in c['images'] else '')
+                    for k in 'abcd'})
     db.session.add(q)
     db.session.flush()                           # the id goes into what the seals are bound to
-    paper = {'text': text, **(options if kind == 'mcq' else {k: '' for k in 'abcd'})}
-    key = {'correct': correct if kind == 'mcq' else '', 'accepted': accepted if kind == 'short' else []}
+    paper = {'text': c['text'], **c['options']}
+    if c['images']:
+        paper['img'] = c['images']               # step 8: images are sealed with the text
+    key = {'correct': c['correct'], 'accepted': c['accepted']}
     q.paper_env, q.key_env = sc.seal_question(registry, exam.id, q.id, json.dumps(paper).encode(),
                                               json.dumps(key).encode())
-    db.session.commit()
-    sc._audit('bank_question_added', exam_id=exam.id, question_id=q.id)
     return q
+
+
+def contribute(exam, user, data):
+    """Add one question to the bank, sealed as it is saved. Raises ValueError with the reason."""
+    return contribute_many(exam, user, [data])[0]
+
+
+def contribute_many(exam, user, rows):
+    """Add questions to the bank, all or none, each sealed as it is saved. Rows are checked
+    with clean_contribution first; raises ValueError naming the first bad row."""
+    problem = contribution_problem(exam)
+    if problem:
+        raise ValueError(problem)
+    cleaned = []
+    for n, data in enumerate(rows, 1):
+        try:
+            cleaned.append(clean_contribution(data))
+        except ValueError as exc:
+            raise ValueError(f'Question {n}: {exc}' if len(rows) > 1 else str(exc)) from None
+    _, registry = active_kit()
+    try:
+        added = [_seal_new(exam, user, registry, c) for c in cleaned]
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        raise
+    if len(added) == 1:
+        sc._audit('bank_question_added', exam_id=exam.id, question_id=added[0].id)
+    else:
+        sc._audit('bank_questions_imported', exam_id=exam.id, count=len(added))
+    return added
 
 
 def remove_contribution(exam, user, question_id):
@@ -425,12 +464,13 @@ class PaperView:
 
     Nothing is ever set on the database row, so the plain text cannot be flushed back.
     """
-    __slots__ = ('_q', 'question_text', 'option_a', 'option_b', 'option_c', 'option_d', 'code_view')
+    __slots__ = ('_q', 'question_text', 'option_a', 'option_b', 'option_c', 'option_d', 'code_view', 'images')
 
     def __init__(self, question, data):
         object.__setattr__(self, '_q', question)
         object.__setattr__(self, 'question_text', data.get('text'))
         object.__setattr__(self, 'code_view', data.get('code'))
+        object.__setattr__(self, 'images', data.get('img') or {})   # step 8: sealed images
         for key in 'abcd':
             object.__setattr__(self, f'option_{key}', data.get(key))
 

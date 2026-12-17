@@ -1,0 +1,71 @@
+{% extends "layouts/app.html" %}
+{% import 'components/ui.html' as ui %}
+
+{% block title %}Check the import · {{ exam.title }}{% endblock %}
+{% block topbar_title %}<b>Check the import</b> · {{ exam.title }}{% endblock %}
+
+{% block content %}
+{% if errors %}
+{% call ui.page_header('Check the import', filename ~ ' · ' ~ errors|length ~ ' of ' ~ total ~ ' question' ~ ('s' if total != 1 else '') ~ ' need fixing. Nothing was saved.') %}
+  {{ ui.button('Choose another file', href=url_for('contributor.contributor_exam', exam_id=exam.id), icon='arrow-left') }}
+{% endcall %}
+{% else %}
+{% call ui.page_header('Check the import', filename ~ ' · ' ~ total ~ ' question' ~ ('s' if total != 1 else '') ~ ' ready. Nothing is saved until you seal them.') %}
+  {{ ui.button('Choose another file', href=url_for('contributor.contributor_exam', exam_id=exam.id), icon='arrow-left') }}
+{% endcall %}
+{% endif %}
+
+{% if errors %}
+<div class="nx-alert nx-tone-danger nx-enter" role="alert">
+  <i class="bi bi-exclamation-triangle" aria-hidden="true"></i>
+  <div class="nx-alert__body">
+    <b>Fix these questions in the file, then choose it again.</b>
+    <span>The import is all or nothing, so no question was added. Numbers count questions in the file, from 1.</span>
+  </div>
+</div>
+<ul class="nx-errors nx-enter" style="--i: 1">
+  {% for n, msg in errors[:50] %}<li>Question {{ n }}: {{ msg }}</li>{% endfor %}
+  {% if errors|length > 50 %}<li>… and {{ errors|length - 50 }} more</li>{% endif %}
+</ul>
+{% else %}
+<section class="nx-panel nx-enter" style="--i: 1" aria-labelledby="rows-title">
+  <div class="nx-panel__head">
+    <div>
+      <h2 class="nx-panel__title" id="rows-title">Questions in the file</h2>
+      <span class="nx-panel__sub">Check the tags and kinds: once sealed, nobody can read or change them, you included</span>
+    </div>
+  </div>
+  <div class="nx-table-wrap">
+    <table class="nx-table nx-table--stack">
+      <thead><tr><th scope="col" class="is-num">#</th><th scope="col">Question</th><th scope="col">Kind</th><th scope="col">Section</th><th scope="col">Difficulty</th><th scope="col" class="is-num">Options</th><th scope="col" class="is-num">Images</th></tr></thead>
+      <tbody>
+        {% for r in rows %}
+        <tr>
+          <td class="is-num nx-num">{{ r.n }}</td>
+          <td><span class="nx-cell-clip">{{ r.text or '(image only)' }}</span></td>
+          <td data-label="Kind">{{ {'mcq': 'Multiple choice', 'short': 'Short answer', 'long': 'Long answer'}[r.kind] }}</td>
+          <td data-label="Section">{{ r.section }}</td>
+          <td data-label="Difficulty">{{ r.difficulty|capitalize }}</td>
+          <td data-label="Options" class="is-num nx-num">{{ r.options or '–' }}</td>
+          <td data-label="Images" class="is-num nx-num">{{ r.images or '–' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="nx-panel__body">
+    <div class="nx-btn-row nx-form-actions">
+      <form method="POST" action="{{ url_for('contributor.contributor_import_cancel', exam_id=exam.id) }}" class="nx-inline-form">
+        <button type="submit" class="nx-btn nx-btn--ghost"><span>Cancel</span></button>
+      </form>
+      <form method="POST" action="{{ url_for('contributor.contributor_import_seal', exam_id=exam.id) }}" class="nx-inline-form">
+        <input type="hidden" name="token" value="{{ token }}">
+        <button type="submit" class="nx-btn nx-btn--primary" data-nx-confirm="Seal {{ total }} question{{ 's' if total != 1 }}? Nobody can read or change them afterwards.">
+          <i class="bi bi-shield-lock" aria-hidden="true"></i><span>Seal {{ total }} question{{ 's' if total != 1 }}</span>
+        </button>
+      </form>
+    </div>
+  </div>
+</section>
+{% endif %}
+{% endblock %}

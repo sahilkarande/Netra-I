@@ -4,12 +4,12 @@ again, by its contributor or anyone else; contributors see only tags and counts.
 """
 from functools import wraps
 
-from flask import Blueprint, abort, current_app, flash, redirect, render_template, request, url_for
+from flask import Blueprint, Response, abort, current_app, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 
 from backend.database import db
 from backend.models import Exam, ExamContributor, Question, User
-from backend.services import secure_exams
+from backend.services import bank_import, secure_exams
 
 contributor_bp = Blueprint('contributor', __name__)
 
@@ -61,6 +61,16 @@ def contributor_exam(exam_id):
                            problem=secure_exams.contribution_problem(exam))
 
 
+def _form_images():
+    """The optional images of the "Add a question" form, made safe (STEP8_PLAN D16)."""
+    images = {}
+    for slot in 'qabcd':
+        upload = request.files.get(f'image_{slot}')
+        if upload and upload.filename:
+            images[slot] = bank_import.normalise_image(upload.read(bank_import.MAX_IMAGE_BYTES + 1))
+    return images
+
+
 @contributor_bp.route('/contributor/exam/<int:exam_id>/question', methods=['POST'])
 @login_required
 @contributor_required
@@ -70,6 +80,11 @@ def contributor_add(exam_id):
     data = {'kind': f.get('kind'), 'text': f.get('text'), 'section': f.get('section'),
             'difficulty': f.get('difficulty'), 'correct': f.get('correct'),
             'accepted': (f.get('accepted') or '').splitlines(), **{k: f.get(f'option_{k}') for k in 'abcd'}}
+    try:
+        data['images'] = _form_images()
+    except ValueError as exc:
+        flash(str(exc), 'error')
+        return redirect(url_for('contributor.contributor_exam', exam_id=exam.id))
     try:
         secure_exams.contribute(exam, current_user, data)
     except ValueError as exc:
@@ -92,4 +107,79 @@ def contributor_remove(exam_id, question_id):
         flash(str(exc), 'error')
     else:
         flash('Question removed from the bank.', 'success')
+    return redirect(url_for('contributor.contributor_exam', exam_id=exam.id))
+
+
+# ── Bulk import (STEP8_PLAN.md) ──────────────────────────────────────────────────────────
+
+@contributor_bp.route('/contributor/import-sample.<fmt>')
+@login_required
+@contributor_required
+def contributor_import_sample(fmt):
+    if fmt not in bank_import.FORMATS:
+        abort(404)
+    body, mime, name = bank_import.sample_file(fmt)
+    return Response(body, mimetype=mime, headers={'Content-Disposition': f'attachment; filename={name}'})
+
+
+@contributor_bp.route('/contributor/exam/<int:exam_id>/import', methods=['POST'])
+@login_required
+@contributor_required
+def contributor_import_check(exam_id):
+    """Read and check a question file; nothing is saved until the contributor seals it."""
+    exam = _invited_exam_or_404(exam_id)
+    back = redirect(url_for('contributor.contributor_exam', exam_id=exam.id))
+    problem = secure_exams.contribution_problem(exam)
+    if problem:
+        flash(problem, 'error')
+        return back
+    upload = request.files.get('file')
+    if not upload or not upload.filename:
+        flash('Choose the question file.', 'error')
+        return back
+    zipped = request.files.get('images')
+    try:
+        rows = bank_import.read_rows(upload.filename, upload.read(bank_import.MAX_FILE_BYTES + 1))
+        images = bank_import.ImageZip(zipped.read(bank_import.MAX_ZIP_BYTES + 1)
+                                      if zipped and zipped.filename else None)
+    except ValueError as exc:
+        flash(str(exc), 'error')
+        return back
+    items, errors = bank_import.to_contributions(rows, images)
+    token = bank_import.hold(current_user.id, exam.id, items, upload.filename) if not errors else None
+    if errors:
+        bank_import.drop(current_user.id, exam.id)
+    return render_template('contributor/import_check.html', exam=exam, filename=upload.filename,
+                           rows=bank_import.preview(items), total=len(rows), errors=errors, token=token)
+
+
+@contributor_bp.route('/contributor/exam/<int:exam_id>/import/seal', methods=['POST'])
+@login_required
+@contributor_required
+def contributor_import_seal(exam_id):
+    exam = _invited_exam_or_404(exam_id)
+    entry = bank_import.held(current_user.id, exam.id, request.form.get('token', ''))
+    if entry is None:
+        flash('That import has expired. Choose the file again.', 'error')
+        return redirect(url_for('contributor.contributor_exam', exam_id=exam.id))
+    try:
+        added = secure_exams.contribute_many(exam, current_user, entry['items'])
+    except ValueError as exc:
+        flash(str(exc), 'error')
+        return redirect(url_for('contributor.contributor_exam', exam_id=exam.id))
+    finally:
+        bank_import.drop(current_user.id, exam.id)
+    current_app.logger.info('contributor %s imported %s questions to exam %s', current_user.id, len(added), exam.id)
+    flash(f'{len(added)} question{"s" if len(added) != 1 else ""} saved and sealed. Nobody can read them now, you included.',
+          'success')
+    return redirect(url_for('contributor.contributor_exam', exam_id=exam.id))
+
+
+@contributor_bp.route('/contributor/exam/<int:exam_id>/import/cancel', methods=['POST'])
+@login_required
+@contributor_required
+def contributor_import_cancel(exam_id):
+    exam = _invited_exam_or_404(exam_id)
+    bank_import.drop(current_user.id, exam.id)
+    flash('Import cancelled. Nothing was saved.', 'success')
     return redirect(url_for('contributor.contributor_exam', exam_id=exam.id))
