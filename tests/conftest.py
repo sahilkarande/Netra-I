@@ -41,6 +41,13 @@ def app():
 
 
 @pytest.fixture(autouse=True)
+def secure_exams_off_by_default(monkeypatch):
+    """The developer's .env may switch protected exams on; tests that need them use the
+    switched_on fixture (tests/test_secure_exams.py), everything else runs with them off."""
+    monkeypatch.delenv('NETRA_SECURE_EXAMS', raising=False)
+
+
+@pytest.fixture(autouse=True)
 def clean_db(app):
     with app.app_context():
         db.drop_all()

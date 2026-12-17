@@ -38,12 +38,12 @@
 <header class="nx-page-header nx-enter">
   <div>
     <h1 class="nx-page-header__title">New exam</h1>
-    <p class="nx-page-header__meta">Set it up once. Create one exam, a batch with the same settings, or split a question bank into sets.</p>
+    <p class="nx-page-header__meta">{% if bank_contributors is not none %}Set it up once. Contributors write the questions; you choose how many of each kind every paper takes.{% else %}Set it up once. Create one exam, a batch with the same settings, or split a question bank into sets.{% endif %}</p>
   </div>
   <div class="nx-segmented" role="group" aria-label="What to create">
     <button type="button" data-mode="single" aria-pressed="true"><i class="bi bi-file-earmark-plus" aria-hidden="true"></i>One exam</button>
     <button type="button" data-mode="batch" aria-pressed="false"><i class="bi bi-stack" aria-hidden="true"></i>Batch</button>
-    <button type="button" data-mode="split" aria-pressed="false"><i class="bi bi-scissors" aria-hidden="true"></i>Split questions</button>
+    {% if bank_contributors is none %}<button type="button" data-mode="split" aria-pressed="false"><i class="bi bi-scissors" aria-hidden="true"></i>Split questions</button>{% endif %}
   </div>
 </header>
 
@@ -51,7 +51,7 @@
       data-batch-url="{{ url_for('faculty.batch_create_exams') }}"
       data-split-preview-url="{{ url_for('faculty.split_questions_preview') }}"
       data-split-download-url="{{ url_for('faculty.split_questions_download') }}"
-      data-exam-url="{{ url_for('faculty.view_exam', exam_id=0) }}">
+      data-exam-url="{{ url_for('faculty.view_exam', exam_id=0) }}"{% if bank_contributors is not none %} data-bank-only{% endif %}>
   <input type="hidden" name="proctor_settings_json" id="proctor_json">
 
   <div class="nx-grid-main">
@@ -79,7 +79,7 @@
         <div class="nx-panel__head">
           <div>
             <h2 class="nx-panel__title" id="batch-title">Exams to create <span class="nx-count" id="batch-count">0</span></h2>
-            <span class="nx-panel__sub">Each gets the settings below and its own access key. Attach a question file to load questions on creation.</span>
+            <span class="nx-panel__sub">Each gets the settings below and its own access key.{% if bank_contributors is none %} Attach a question file to load questions on creation.{% else %} Each has its own question bank with the same rules.{% endif %}</span>
           </div>
           <div class="nx-panel__actions">
             <button type="button" class="nx-btn nx-btn--ghost nx-btn--sm" id="batch-paste-toggle"><i class="bi bi-clipboard" aria-hidden="true"></i><span>Paste titles</span></button>
@@ -143,6 +143,72 @@
           <div class="nx-alert nx-tone-accent" id="split-msg" hidden role="status"></div>
         </div>
       </section>
+
+
+      {# ── Question bank (STEP7_PLAN.md): faculty never upload questions ── #}
+      {% if bank_contributors is not none %}
+      {% set rs = form.getlist('rule_section') if form.getlist is defined else [] %}
+      {% set rd = form.getlist('rule_difficulty') if form.getlist is defined else [] %}
+      {% set rc = form.getlist('rule_count') if form.getlist is defined else [] %}
+      {% set rp = form.getlist('rule_points') if form.getlist is defined else [] %}
+      {% set chosen = form.getlist('contributor_id') if form.getlist is defined else [] %}
+      <section class="nx-panel nx-enter cx-shared" style="--i: 2" aria-labelledby="bank-title">
+        <div class="nx-panel__head">
+          <div>
+            <h2 class="nx-panel__title" id="bank-title">Question bank</h2>
+            <span class="nx-panel__sub">Contributors add the questions, sealed; you never see them. Set what every paper takes.</span>
+          </div>
+        </div>
+        <div class="nx-panel__body nx-form">
+          <div class="nx-field">
+            <span class="nx-label">Papers</span>
+            <div class="nx-choice nx-choice--row" role="radiogroup" aria-label="Papers">
+              <label class="nx-choice__item"><input type="radio" name="bank_mode" value="per_student"{% if form.get('bank_mode', 'per_student') != 'same' %} checked{% endif %}><span><b>Different per student</b><small>Each student gets their own random draw</small></span></label>
+              <label class="nx-choice__item"><input type="radio" name="bank_mode" value="same"{% if form.get('bank_mode') == 'same' %} checked{% endif %}><span><b>Same for everyone</b><small>Drawn once when you protect it</small></span></label>
+            </div>
+          </div>
+          <div class="nx-field">
+            <span class="nx-label" id="rules-label">Each paper takes</span>
+            <div class="nx-table-wrap">
+              <table class="nx-table" aria-labelledby="rules-label">
+                <thead><tr><th scope="col">Section</th><th scope="col">Difficulty</th><th scope="col" class="is-num">Questions</th><th scope="col" class="is-num">Points each</th><th scope="col" class="is-actions"><span class="nx-visually-hidden">Remove</span></th></tr></thead>
+                <tbody id="cx-rules">
+                  {% for i in range([rs|length, 1]|max) %}
+                  <tr data-rule>
+                    <td><input class="nx-input" name="rule_section" maxlength="80" list="cx-sections" placeholder="e.g. DBMS" aria-label="Section" value="{{ rs[i] if i < rs|length else '' }}"></td>
+                    <td><select class="nx-input" name="rule_difficulty" aria-label="Difficulty">
+                      {% for d in ('easy', 'medium', 'hard') %}<option value="{{ d }}"{% if i < rd|length and rd[i] == d %} selected{% endif %}>{{ d|capitalize }}</option>{% endfor %}
+                    </select></td>
+                    <td class="is-num"><input class="nx-input" type="number" name="rule_count" min="1" max="200" aria-label="Questions" value="{{ rc[i] if i < rc|length else '' }}"></td>
+                    <td class="is-num"><input class="nx-input" type="number" name="rule_points" min="0.5" max="100" step="0.5" aria-label="Points each" value="{{ rp[i] if i < rp|length else '1' }}"></td>
+                    <td class="is-actions"><button type="button" class="nx-btn nx-btn--ghost nx-btn--sm nx-btn--icon" data-rule-remove aria-label="Remove this rule" title="Remove"><i class="bi bi-trash3" aria-hidden="true"></i></button></td>
+                  </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+            <datalist id="cx-sections"></datalist>
+            <div class="nx-btn-row">
+              <button type="button" class="nx-btn nx-btn--secondary nx-btn--sm" id="cx-rule-add"><i class="bi bi-plus-lg" aria-hidden="true"></i><span>Add a rule</span></button>
+              <span class="nx-help" id="cx-bank-total"></span>
+            </div>
+            <p class="nx-help">You can change the rules on the exam page until you protect it. Set the opening and closing times too: the paper is released only in that window.</p>
+          </div>
+          <div class="nx-field">
+            <span class="nx-label">Contributors <span class="nx-label__aside">who may add questions · more can be invited later</span></span>
+            {% if bank_contributors %}
+            <div class="nx-choice">
+              {% for u in bank_contributors %}
+              <label class="nx-choice__item"><input type="checkbox" name="contributor_id" value="{{ u.id }}"{% if u.id|string in chosen %} checked{% endif %}><span><b>{{ u.full_name or u.username }}</b><small>{{ u.username }}</small></span></label>
+              {% endfor %}
+            </div>
+            {% else %}
+            <p class="nx-help">No question contributor accounts yet. Ask the administrator to create them, then invite them from the exam page.</p>
+            {% endif %}
+          </div>
+        </div>
+      </section>
+      {% endif %}
 
       {# ── Timing & scoring (shared) ───────────────────────── #}
       <section class="nx-panel nx-enter cx-shared" style="--i: 2" aria-labelledby="timing-title">

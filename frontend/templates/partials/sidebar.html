@@ -30,8 +30,10 @@
     {{ nav_item('Reports', 'file-earmark-bar-graph', 'faculty.faculty_student_report') }}
     {{ nav_item('Leaderboard', 'trophy', 'student.global_leaderboard') }}
 
+    {% if not (secure_exams_enabled is defined and secure_exams_enabled()) %}{# faculty do not handle questions when papers come from sealed banks #}
     <div class="nx-nav__group">Tools</div>
     {{ nav_item('Question splitter', 'scissors', 'faculty.split_questions_page') }}
+    {% endif %}
 
     {% if current_user.role == 'admin' %}
     <div class="nx-nav__group">Administration</div>

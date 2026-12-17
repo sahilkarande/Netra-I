@@ -207,3 +207,51 @@ def test_samples_download_and_bank_closes_on_protect(app, seed, eso, as_user):
     assert 'Import many questions' not in page
     r = _check(c, exam_id, 'q.json', json.dumps(_rows(1)).encode())
     assert r.status_code == 302 and _count(app, exam_id) == 6
+
+
+def test_new_exam_is_a_bank_exam_with_no_upload(app, seed, eso, as_user):
+    from backend.models import ExamContributor
+    from tests.conftest import _user
+    with app.app_context():
+        _user('cont1', 'contributor')
+        db.session.commit()
+        cont = db.session.execute(db.text("SELECT id FROM users WHERE username='cont1'")).scalar()
+    fac = as_user('faca')
+    page = fac.get('/faculty/exam/create').get_data(as_text=True)
+    assert 'Question bank' in page and 'data-bank-only' in page and 'data-mode="split"' not in page
+    assert 'Question splitter' not in page
+    # a bad rule keeps the form and creates nothing
+    with app.app_context():
+        before = Exam.query.count()
+    r = fac.post('/faculty/exam/create', data={'title': 'Bad rules', 'duration_minutes': '30', 'passing_score': '40',
+                                               'rule_section': 'DBMS', 'rule_difficulty': 'easy', 'rule_count': '0',
+                                               'rule_points': '1'})
+    assert r.status_code == 400 and 'value="DBMS"' in r.get_data(as_text=True)
+    with app.app_context():
+        assert Exam.query.count() == before
+    r = fac.post('/faculty/exam/create', data={
+        'title': 'Bank from the start', 'duration_minutes': '30', 'passing_score': '40', 'bank_mode': 'same',
+        'rule_section': ['DBMS', 'SQL'], 'rule_difficulty': ['easy', 'hard'], 'rule_count': ['3', '1'],
+        'rule_points': ['1', '2'], 'contributor_id': [str(cont), str(seed['fac_a'])]})
+    assert r.status_code == 302 and '/faculty/exam/' in r.headers['Location'] and 'upload' not in r.headers['Location']
+    with app.app_context():
+        exam = Exam.query.filter_by(title='Bank from the start').one()
+        assert exam.is_bank and exam.bank_mode == 'same' and exam.bank_total_points() == 5
+        assert [c.user_id for c in ExamContributor.query.filter_by(exam_id=exam.id)] == [cont]   # faculty id ignored
+        exam_id = exam.id
+    page = fac.get(f'/faculty/exam/{exam_id}').get_data(as_text=True)
+    assert 'Add questions' not in page and 'Upload questions' not in page
+    assert fac.get(f'/faculty/exam/{exam_id}/upload').status_code == 302
+    # batch: each exam gets the rules, question files are ignored
+    r = fac.post('/api/faculty/batch-create-exams', data={
+        'exams_json': json.dumps([{'title': 'Batch A'}, {'title': 'Batch B'}]), 'duration_minutes': '30',
+        'passing_score': '40', 'bank_mode': 'per_student', 'rule_section': 'DBMS', 'rule_difficulty': 'easy',
+        'rule_count': '2', 'rule_points': '1', 'contributor_id': str(cont),
+        'file_0': (io.BytesIO(b'question,option_a,option_b,correct_answer\nq,a,b,A\n'), 'q.csv')},
+        content_type='multipart/form-data')
+    assert r.status_code == 200, r.get_data(as_text=True)
+    with app.app_context():
+        for title in ('Batch A', 'Batch B'):
+            e = Exam.query.filter_by(title=title).one()
+            assert e.is_bank and Question.query.filter_by(exam_id=e.id).count() == 0
+            assert ExamContributor.query.filter_by(exam_id=e.id, user_id=cont).count() == 1

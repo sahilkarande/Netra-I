@@ -19,6 +19,7 @@
     download: form.getAttribute('data-split-download-url'),
     exam: form.getAttribute('data-exam-url')
   };
+  var BANK_ONLY = form.hasAttribute('data-bank-only');   // questions come from contributors
   var mode = 'single';
   var busy = false;
   var touched = false;
@@ -28,6 +29,7 @@
   var LABELS = { single: ['Create exam', 'bi-plus-lg'], batch: ['Create all exams', 'bi-check2-all'], split: ['Split and download', 'bi-download'] };
 
   function setMode(next) {
+    if (BANK_ONLY && next === 'split') return;
     if (!PANELS[next]) return;
     mode = next;
     document.querySelectorAll('[data-mode]').forEach(function (b) {
@@ -307,14 +309,15 @@
     row.innerHTML =
       '<span class="nx-brow__num nx-num"></span>' +
       '<input type="text" class="nx-input nx-brow__title" maxlength="200" placeholder="Exam title" aria-label="Exam title">' +
+      (BANK_ONLY ? '<span></span>' :
       '<label class="nx-btn nx-btn--ghost nx-btn--sm nx-brow__file"><i class="bi bi-paperclip" aria-hidden="true"></i><span>Questions</span>' +
-      '<input type="file" class="nx-visually-hidden" accept=".csv,.json,.xlsx,.xls"></label>' +
+      '<input type="file" class="nx-visually-hidden" accept=".csv,.json,.xlsx,.xls"></label>') +
       '<button type="button" class="nx-btn nx-btn--ghost nx-btn--sm nx-btn--icon" aria-label="Remove this exam"><i class="bi bi-trash3" aria-hidden="true"></i></button>';
     var input = row.querySelector('.nx-brow__title');
     input.value = title || '';
     input.id = 'brow-title-' + id;
     var file = row.querySelector('input[type=file]');
-    file.addEventListener('change', function () {
+    if (file) file.addEventListener('change', function () {
       var f = file.files[0];
       row.querySelector('.nx-brow__file span').textContent = f ? f.name : 'Questions';
       row.querySelector('.nx-brow__file').classList.toggle('has-file', !!f);
@@ -433,7 +436,8 @@
       var title = row.querySelector('.nx-brow__title').value.trim();
       if (!title) return;
       items.push({ title: title });
-      files.push(row.querySelector('input[type=file]').files[0] || null);
+      var picked = row.querySelector('input[type=file]');
+      files.push(picked && picked.files[0] || null);
     });
     if (!items.length) { toast('Add at least one exam with a title.', 'warning'); return; }
 
@@ -452,6 +456,15 @@
       fd.append(name, el && el.checked ? 'true' : 'false');
     });
     files.forEach(function (f, i) { if (f) fd.append('file_' + i, f); });
+    if (BANK_ONLY) {
+      ['rule_section', 'rule_difficulty', 'rule_count', 'rule_points', 'contributor_id'].forEach(function (name) {
+        form.querySelectorAll('[name="' + name + '"]').forEach(function (el) {
+          if (el.type !== 'checkbox' || el.checked) fd.append(name, el.value);
+        });
+      });
+      var bm = form.querySelector('[name=bank_mode]:checked');
+      fd.append('bank_mode', bm ? bm.value : 'per_student');
+    }
 
     var list = $('ov-list');
     list.textContent = '';
@@ -538,4 +551,40 @@
   setMode(PANELS[start] ? start : 'single');
   syncFeatures();
   updateSummary();
+
+  /* ── Question bank rules (bank-only servers) ─────────────── */
+  (function () {
+    var body = $('cx-rules');
+    if (!body) return;
+    function total() {
+      var n = 0, pts = 0;
+      body.querySelectorAll('[data-rule]').forEach(function (row) {
+        var c = parseInt(row.querySelector('[name=rule_count]').value, 10) || 0;
+        var p = parseFloat(row.querySelector('[name=rule_points]').value) || 0;
+        n += c; pts += c * p;
+      });
+      $('cx-bank-total').textContent = n ? 'Each paper: ' + n + ' question' + (n === 1 ? '' : 's') + ', ' + (Math.round(pts * 10) / 10) + ' points' : '';
+    }
+    function wire(row) {
+      row.querySelector('[data-rule-remove]').addEventListener('click', function () {
+        if (body.querySelectorAll('[data-rule]').length > 1) row.remove();
+        else row.querySelectorAll('input').forEach(function (i) { i.value = i.name === 'rule_points' ? '1' : ''; });
+        total();
+      });
+      row.querySelectorAll('input').forEach(function (i) { i.addEventListener('input', total); });
+    }
+    body.querySelectorAll('[data-rule]').forEach(wire);
+    $('cx-rule-add').addEventListener('click', function () {
+      var rows = body.querySelectorAll('[data-rule]');
+      var last = rows[rows.length - 1];
+      var row = last.cloneNode(true);
+      row.querySelectorAll('input').forEach(function (i) { i.value = i.name === 'rule_points' ? '1' : ''; });
+      row.querySelector('[name=rule_section]').value = last.querySelector('[name=rule_section]').value;
+      body.appendChild(row);
+      wire(row);
+      row.querySelector('[name=rule_count]').focus();
+      total();
+    });
+    total();
+  })();
 })();

@@ -27,6 +27,8 @@
   {%- endif -%}
 {%- endset %}
 
+{# With protected exams on, faculty never upload questions: papers come from sealed banks. #}
+{% set uploads = not exam.is_protected and not exam.is_bank and not secure_exams_enabled() %}
 <header class="nx-page-header nx-enter">
   <div>
     <div class="nx-title-row">
@@ -40,7 +42,7 @@
   </div>
   <div class="nx-page-header__actions">
     {{ ui.button('Live console', href=url_for('faculty.live_console_page', exam_id=exam.id), variant=('primary' if status == 'live' else 'secondary'), icon='broadcast') }}
-    {% if not exam.is_protected and not exam.is_bank %}
+    {% if uploads %}
     {{ ui.button('Add questions', href=url_for('faculty.upload_questions', exam_id=exam.id), icon='plus-lg') }}
     {{ ui.button('Add SQL question', href=url_for('sql_questions.sql_question_page', exam_id=exam.id), icon='database-add') }}
     {{ ui.button('Add Python question', href=url_for('python_questions.python_question_page', exam_id=exam.id), icon='filetype-py') }}
@@ -49,7 +51,7 @@
   </div>
 </header>
 
-{% if not questions and not exam.is_bank %}
+{% if not questions and uploads %}
 <a class="nx-attention__item nx-tone-warning nx-enter" href="{{ url_for('faculty.upload_questions', exam_id=exam.id) }}">
   <span class="nx-attention__icon"><i class="bi bi-journal-plus" aria-hidden="true"></i></span>
   <span class="nx-attention__text">
@@ -225,6 +227,8 @@
         {% else %}
         {% if exam.is_bank %}
         {% call ui.empty_state('No questions yet', 'Invited contributors add sealed questions to the bank.', icon='safe') %}{% endcall %}
+        {% elif not uploads %}
+        {% call ui.empty_state('No questions yet', 'Turn on the question bank below so contributors can add sealed questions.', icon='safe') %}{% endcall %}
         {% else %}
         {% call ui.empty_state('No questions yet', 'Upload a question file to build the paper.', icon='journal-plus') %}
           {{ ui.button('Upload questions', href=url_for('faculty.upload_questions', exam_id=exam.id), variant='primary', icon='upload') }}

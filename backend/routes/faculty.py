@@ -333,6 +333,39 @@ def faculty_set_results_visibility():
     return jsonify(state)
 
 
+def _bank_setup_from_form(form):
+    """New exams are question-bank exams while protected exams are on: faculty set the paper's
+    rules and contributors here and never upload questions. Returns (setup or None, errors)."""
+    from backend.services import question_bank, secure_exams
+    if not secure_exams.enabled():
+        return None, []
+    mode = form.get('bank_mode') or 'per_student'
+    errors = [] if mode in Exam.BANK_MODES else ['Choose a different paper per student or the same paper for all.']
+    rows = [{'section': s_, 'difficulty': d, 'count': c, 'points': p}
+            for s_, d, c, p in zip(form.getlist('rule_section'), form.getlist('rule_difficulty'),
+                                   form.getlist('rule_count'), form.getlist('rule_points'))]
+    rules, rule_errors = question_bank.normalise_rules(rows)
+    ids = {int(i) for i in form.getlist('contributor_id') if str(i).isdigit()}
+    people = User.query.filter(User.id.in_(ids or [0]), User.role == 'contributor').all()
+    return {'mode': mode, 'rules': rules, 'contributors': people}, errors + rule_errors
+
+
+def _apply_bank_setup(exam, setup):
+    """Make a just-flushed exam a question-bank exam with these rules and contributors."""
+    from backend.models import ExamContributor
+    exam.bank_mode = setup['mode']
+    exam.bank_rules = json.dumps(setup['rules'])
+    for person in setup['contributors']:
+        db.session.add(ExamContributor(exam_id=exam.id, user_id=person.id))
+
+
+def _contributor_choices():
+    from backend.services import secure_exams
+    if not secure_exams.enabled():
+        return None
+    return User.query.filter_by(role='contributor').order_by(User.full_name).all()
+
+
 @faculty_bp.route('/faculty/exam/create', methods=['GET', 'POST'])
 @login_required
 @staff_required
@@ -349,6 +382,8 @@ def create_exam():
 
     if request.method == 'POST':
         errors, new_exam = exam_builder.build_exam(request.form, current_user)
+        bank, bank_errors = _bank_setup_from_form(request.form)
+        errors = (errors or []) + bank_errors
 
         if errors:
             for message in errors:
@@ -360,6 +395,8 @@ def create_exam():
         try:
             db.session.add(new_exam)
             db.session.flush()
+            if bank:
+                _apply_bank_setup(new_exam, bank)
             notifications.exam_created(new_exam, current_user)
             db.session.commit()
         except Exception as e:
@@ -372,6 +409,12 @@ def create_exam():
         summary = exam_builder.summarise(new_exam)
         key_note = (f" Access key: {summary['access_key']}."
                     if summary['access_key'] else '')
+        if bank:
+            who = len(bank['contributors'])
+            flash(f"Exam \"{new_exam.title}\" created.{key_note} "
+                  + (f"{who} contributor{'s' if who != 1 else ''} can now add questions to its bank."
+                     if who else 'Invite contributors to fill its question bank.'), 'success')
+            return redirect(url_for('faculty.view_exam', exam_id=new_exam.id) + '#bank-title')
         flash(f"Exam \"{new_exam.title}\" created.{key_note} Now add questions.", 'success')
         return redirect(url_for('faculty.upload_questions', exam_id=new_exam.id))
 
@@ -415,6 +458,7 @@ def _proctor_form_context(form):
         start = saved or standard
     return {'proctor_start': start, 'proctor_standard': standard,
             'proctor_has_saved': saved is not None, 'proctor_cases': proctor_rules.CASES,
+            'bank_contributors': _contributor_choices(),
             'proctor_limits': {'warnings': (proctor_rules.WARNINGS_MIN, proctor_rules.WARNINGS_MAX),
                                'tabs': (proctor_rules.TABS_MIN, proctor_rules.TABS_MAX)}}
 
@@ -1937,6 +1981,9 @@ def batch_create_exams():
     shared = {k: v for k, v in request.form.items() if k != 'exams_json'}
 
     created, failed = [], []
+    bank, bank_errors = _bank_setup_from_form(request.form)
+    if bank_errors:
+        return jsonify({"success": False, "error": ' '.join(bank_errors[:5])}), 400
 
     try:
         for index, row in enumerate(exams_data):
@@ -1956,9 +2003,11 @@ def batch_create_exams():
             db.session.add(new_exam)
             db.session.flush()              # need the id for question rows
             notifications.exam_created(new_exam, current_user)
+            if bank:                        # question-bank exam: no question files
+                _apply_bank_setup(new_exam, bank)
 
             questions_count = 0
-            upload = request.files.get(f'file_{index}')
+            upload = None if bank else request.files.get(f'file_{index}')
             if upload and upload.filename:
                 questions, q_errors = question_splitter.validate_questions(
                     secure_filename(upload.filename), upload.read())
