@@ -379,11 +379,14 @@ introduced it. Do not edit §3–§5 except to mark items fixed.
 
 | Date | Commit | Issue | Status |
 |---|---|---|---|
-| — | — | *(none yet)* | — |
+| 2026-11-20 | inherited (found after baseline) | Exam open/close times typed in local time were compared with UTC: in IST an exam opened 5.5 h late | Fixed in `c2e00b8` (`time_service`, `APP_TIMEZONE`, one-off conversion of old exams) |
+| 2026-11-28 | `6ba044c` (P0-4 fix) | About 1 import in 32 lost the one-time credentials sheet (`secure_filename()` stripped `_` from the token) | Fixed in `cb7ca78` (hex tokens) |
+| 2026-12-03 | — | Security check found evidence photos reachable via `/static/./violations/...` and abusable password lockouts, among others | See [VAPT_2026-12-03.md](VAPT_2026-12-03.md); fixed in `da79730` |
+| 2026-12-10 | — | Pre-exam setup time (camera, calibration, ID card) was counted against the exam clock | Fixed in `5556f1e`: the clock starts when the questions appear (setup up to 15 min not counted) |
 
 ### Fix tracking
 
-Branch `fix/phase1-hardening`. Tests live in `tests/test_phase1_hardening.py` (named
+Phase 1 fixes on branch `fix/phase1-hardening` (merged); P2 fixes on `fix/phase2-hardening`. Tests live in `tests/test_phase1_hardening.py` (named
 `test_<id>_…`) and `tests/test_offline.py`.
 
 | ID | Status | Commit | Regression tests |
@@ -412,9 +415,18 @@ Branch `fix/phase1-hardening`. Tests live in `tests/test_phase1_hardening.py` (n
 | P2-3 | Fixed | `c2e2987` | `test_p2_3_*` |
 | P2-9 | Fixed | `6ba044c` | covered by `test_p1_10_indexes_added_to_existing_database` |
 | P2-12 | Fixed | `c2e2987` | `test_p2_12_*` |
-| P2-4, 5, 6, 7, 8, 10, 11, 13, 14 | Open | — | Phase 2 |
+| P2-4 | Fixed | `f8b19dc` | face lockouts use the database-backed `throttle` service, so a restart keeps them |
+| P2-5 | Fixed | `5b49430` | log file `instance/logs/netra.log`, request references, no `print()` |
+| P2-6 | Fixed | `f8b19dc` | sign-out is POST with CSRF |
+| P2-7 | Partly fixed | — | students see the board only when results are published and the teacher opens it; it still spans every department and shows PRNs |
+| P2-8 | Fixed (rate-limited) | `f8b19dc` | hint and `face/available` lookups throttled per account and per computer; `face/available` gives the same answer for "no account" and "no face" |
+| P2-10 | Fixed | `e8b4c60` | evidence kept 30 days after publishing; deleted exams restorable for 30 days |
+| P2-11 | Fixed | `eb14817` | one attempt, one device; hand-over after 60 s or by staff *Move* (`73cbe20`) |
+| P2-13 | Fixed | `f8b19dc` | `roll_id` no longer accepted at sign-in |
+| P2-14 | Fixed | `9ddc773` | camera checks in vision worker processes, paced to capacity; `scripts/load_test.py` |
 
-**Test suite:** 48 at baseline → **128 passing** after these fixes.
+**Test suite:** 48 at baseline → **128 passing** after the Phase 1 fixes → **626 passing** on 2026-12-15
+(28 test files).
 
 **Not done, deliberately:**
 - *Alembic* (P1-11). Schema changes in this round were additive and are applied at start-up by

@@ -1,0 +1,114 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 640" width="1000" height="640" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif">
+  <title>How a Netra-I protected exam works</title>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#64748b"/>
+    </marker>
+    <style>
+      .stage { font-size: 13px; font-weight: 700; letter-spacing: .08em; fill: #475569; }
+      .who   { font-size: 12px; font-weight: 700; letter-spacing: .04em; }
+      .title { font-size: 16px; font-weight: 700; fill: #0f172a; }
+      .body  { font-size: 13px; fill: #334155; }
+      .lock  { font-size: 12px; font-weight: 600; fill: #0f5132; }
+      .line  { stroke: #64748b; stroke-width: 2; fill: none; marker-end: url(#arrow); }
+    </style>
+  </defs>
+
+  <rect width="1000" height="640" fill="#ffffff"/>
+  <text x="500" y="38" text-anchor="middle" font-size="22" font-weight="800" fill="#0f172a">How a Netra-I protected exam works</text>
+  <text x="500" y="62" text-anchor="middle" class="body">Nobody who teaches or runs the exam can read the questions. Each student gets a random paper.</text>
+
+  <!-- stage bands -->
+  <rect x="20" y="84" width="960" height="164" rx="14" fill="#f8fafc" stroke="#e2e8f0"/>
+  <rect x="20" y="262" width="960" height="164" rx="14" fill="#f8fafc" stroke="#e2e8f0"/>
+  <rect x="20" y="440" width="960" height="164" rx="14" fill="#f8fafc" stroke="#e2e8f0"/>
+  <text x="40" y="110" class="stage">1 · BEFORE THE EXAM</text>
+  <text x="40" y="288" class="stage">2 · DURING THE EXAM</text>
+  <text x="40" y="466" class="stage">3 · AFTER THE EXAM</text>
+
+  <!-- row 1 -->
+  <g>
+    <rect x="40" y="122" width="280" height="110" rx="12" fill="#ecfeff" stroke="#0891b2"/>
+    <text x="56" y="144" class="who" fill="#0e7490">FACULTY</text>
+    <text x="56" y="168" class="title">Creates exam, sets rules</text>
+    <text x="56" y="190" class="body">Window, e.g. "DBMS: 2 easy +</text>
+    <text x="56" y="207" class="body">1 hard", invites contributors.</text>
+    <text x="56" y="224" class="body">No question upload at all.</text>
+  </g>
+  <g>
+    <rect x="360" y="122" width="280" height="110" rx="12" fill="#eef2ff" stroke="#6366f1"/>
+    <text x="376" y="144" class="who" fill="#4338ca">QUESTION CONTRIBUTOR</text>
+    <text x="376" y="168" class="title">Adds questions + images</text>
+    <text x="376" y="190" class="body">One by one, or import Excel,</text>
+    <text x="376" y="207" class="body">XML or JSON + ZIP of images.</text>
+    <text x="376" y="224" class="body">Sealed as saved, even from them.</text>
+  </g>
+  <g>
+    <rect x="680" y="122" width="280" height="110" rx="12" fill="#f0fdf4" stroke="#16a34a"/>
+    <text x="696" y="144" class="who" fill="#15803d">SEALED QUESTION BANK</text>
+    <text x="696" y="168" class="title">Faculty protect it</text>
+    <text x="696" y="190" class="body">Faculty see only counts per topic.</text>
+    <text x="696" y="207" class="body">Database and backups: "[protected]".</text>
+    <text x="696" y="224" class="lock">Text + images AES-256 encrypted</text>
+  </g>
+  <path class="line" d="M320 177 H356"/>
+  <path class="line" d="M640 177 H676"/>
+
+  <!-- row 2 -->
+  <g>
+    <rect x="40" y="300" width="280" height="110" rx="12" fill="#fff7ed" stroke="#ea580c"/>
+    <text x="56" y="322" class="who" fill="#c2410c">EXAM SECURITY OFFICER (ESO)</text>
+    <text x="56" y="346" class="title">Releases the paper</text>
+    <text x="56" y="368" class="body">USB key file + passphrase, only</text>
+    <text x="56" y="385" class="body">from 15 min before the start.</text>
+    <text x="56" y="402" class="body">Locks again when it closes.</text>
+  </g>
+  <g>
+    <rect x="360" y="300" width="280" height="110" rx="12" fill="#fefce8" stroke="#ca8a04"/>
+    <text x="376" y="322" class="who" fill="#a16207">NETRA-I</text>
+    <text x="376" y="346" class="title">Draws a random paper</text>
+    <text x="376" y="368" class="body">Different questions per student,</text>
+    <text x="376" y="385" class="body">same marks for all, images too.</text>
+    <text x="376" y="402" class="body">A reload gives the same paper.</text>
+  </g>
+  <g>
+    <rect x="680" y="300" width="280" height="110" rx="12" fill="#eef2ff" stroke="#6366f1"/>
+    <text x="696" y="322" class="who" fill="#4338ca">STUDENT</text>
+    <text x="696" y="346" class="title">Writes the exam</text>
+    <text x="696" y="368" class="body">Live AI proctoring. Answers are</text>
+    <text x="696" y="385" class="body">encrypted as they are saved.</text>
+    <text x="696" y="402" class="lock">Answers sealed until marking</text>
+  </g>
+  <path class="line" d="M320 355 H356"/>
+  <path class="line" d="M640 355 H676"/>
+  <path class="line" d="M820 232 V255 H290 V296"/>
+
+  <!-- row 3 -->
+  <g>
+    <rect x="40" y="478" width="280" height="110" rx="12" fill="#fff7ed" stroke="#ea580c"/>
+    <text x="56" y="500" class="who" fill="#c2410c">ESO</text>
+    <text x="56" y="524" class="title">Runs the marking</text>
+    <text x="56" y="546" class="body">Opens the answer key and the</text>
+    <text x="56" y="563" class="body">answers, marks every paper.</text>
+    <text x="56" y="580" class="body">Tampering stops it and is logged.</text>
+  </g>
+  <g>
+    <rect x="360" y="478" width="280" height="110" rx="12" fill="#ecfeff" stroke="#0891b2"/>
+    <text x="376" y="500" class="who" fill="#0e7490">FACULTY</text>
+    <text x="376" y="524" class="title">Hand-marks, publishes</text>
+    <text x="376" y="546" class="body">Marks long answers, then</text>
+    <text x="376" y="563" class="body">publishes the results.</text>
+  </g>
+  <g>
+    <rect x="680" y="478" width="280" height="110" rx="12" fill="#eef2ff" stroke="#6366f1"/>
+    <text x="696" y="500" class="who" fill="#4338ca">STUDENT</text>
+    <text x="696" y="524" class="title">Sees the result</text>
+    <text x="696" y="546" class="body">Marks and their own answers.</text>
+    <text x="696" y="563" class="body">The questions stay sealed.</text>
+  </g>
+  <path class="line" d="M320 533 H356"/>
+  <path class="line" d="M640 533 H676"/>
+  <path class="line" d="M820 410 V433 H290 V474"/>
+
+  <text x="500" y="626" text-anchor="middle" font-size="12" fill="#64748b">The administrator runs the server but can never read a question, an answer key or an answer.</text>
+</svg>

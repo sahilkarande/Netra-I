@@ -1,0 +1,105 @@
+{% extends "layouts/app.html" %}
+{% import 'components/ui.html' as ui %}
+
+{% block title %}Live · {{ exam.title }}{% endblock %}
+{% block topbar_title %}<b>Live</b> · {{ exam.title }}{% endblock %}
+
+{% block content %}
+{% call ui.page_header(exam.title, 'Live console · flags and snapshots appear as they happen') %}
+  {{ ui.button('Exam page', href=url_for('faculty.view_exam', exam_id=exam.id), icon='arrow-left') }}
+  {{ ui.button('Analytics', href=url_for('faculty.exam_analytics', exam_id=exam.id), icon='graph-up') }}
+{% endcall %}
+
+<div id="live" class="nx-stack" data-feed="{{ url_for('faculty.live_console_data', exam_id=exam.id) }}"
+     data-action="{{ url_for('faculty.live_attempt_action', student_exam_id=0) }}"
+     data-snapshot="{{ url_for('faculty.live_snapshot', student_exam_id=0) }}"
+     data-broadcast="{{ url_for('faculty.live_broadcast', exam_id=exam.id) }}"
+     data-events="{{ url_for('faculty.proctor_status', student_exam_id=0) }}"
+     data-idcard="{{ url_for('faculty.id_card_photo', student_exam_id=0) }}"
+     data-exam-id="{{ exam.id }}">
+
+  <section class="nx-grid-stats" aria-label="Right now">
+    {{ ui.stat('Writing', '—', icon='broadcast', i=1) }}
+    {{ ui.stat('Need a look', '—', icon='flag', note='Integrity medium or low', i=2) }}
+    {{ ui.stat('Offline', '—', icon='wifi-off', note='No contact for 30 s', i=3) }}
+    {{ ui.stat('Submitted', '—', icon='check2-circle', i=4) }}
+  </section>
+
+  <section class="nx-panel nx-enter" style="--i: 5" aria-labelledby="live-title">
+    <div class="nx-panel__head">
+      <div>
+        <h2 class="nx-panel__title" id="live-title">Students writing now</h2>
+        <span class="nx-panel__sub" id="liveStatus" role="status">Connecting…</span>
+      </div>
+      <div class="nx-panel__actions">
+        <label class="nx-search">
+          <span class="nx-visually-hidden">Search students</span>
+          <i class="bi bi-search" aria-hidden="true"></i>
+          <input type="search" id="liveSearch" class="nx-input" placeholder="Name or PRN" autocomplete="off">
+        </label>
+        <div class="nx-segmented" role="group" aria-label="Show">
+          <button type="button" data-live-filter="all" aria-pressed="true">All</button>
+          <button type="button" data-live-filter="attention" aria-pressed="false">Need a look</button>
+          <button type="button" data-live-filter="offline" aria-pressed="false">Offline</button>
+          <button type="button" data-live-filter="paused" aria-pressed="false">Paused</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="nx-live-bar">
+      <button type="button" class="nx-btn nx-btn--secondary nx-btn--sm" data-broadcast-open="message"><i class="bi bi-megaphone" aria-hidden="true"></i><span>Message everyone</span></button>
+      <button type="button" class="nx-btn nx-btn--secondary nx-btn--sm" data-broadcast-open="pause"><i class="bi bi-pause-circle" aria-hidden="true"></i><span>Pause everyone</span></button>
+      <button type="button" class="nx-btn nx-btn--ghost nx-btn--sm" data-broadcast="resume" data-nx-confirm="Resume everyone?"><i class="bi bi-play-circle" aria-hidden="true"></i><span>Resume everyone</span></button>
+      <span class="nx-help nx-live-bar__note">Camera snapshots are kept in memory only, one per student, refreshed about every {{ thumb_seconds }} s, and never saved.</span>
+    </div>
+
+    <ul class="nx-live-grid" id="liveGrid" aria-live="off"></ul>
+    <div id="liveEmpty" hidden>{% call ui.empty_state('Nobody is writing', 'Students appear here as soon as they start the exam.', icon='hourglass') %}{% endcall %}</div>
+    <div id="liveNoMatch" hidden>{% call ui.empty_state('Nobody here', 'No students match this filter.', icon='funnel') %}{% endcall %}</div>
+  </section>
+</div>
+
+{# Every flag of one student #}
+<dialog class="nx-dialog nx-dialog--wide" id="eventsDialog" aria-labelledby="eventsTitle">
+  <div class="nx-dialog__head">
+    <div>
+      <h2 class="nx-dialog__title" id="eventsTitle">Flags</h2>
+      <span class="nx-panel__sub" id="eventsSub"></span>
+    </div>
+    <button type="button" class="nx-btn nx-btn--ghost nx-btn--icon" data-events-close aria-label="Close"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
+  </div>
+  <div class="nx-dialog__body">
+    <p class="nx-help" id="eventsLoading">Loading…</p>
+    <div class="nx-events" id="eventsBody"></div>
+  </div>
+</dialog>
+
+{# One dialog for messages and pause reasons, to one student or everyone #}
+<dialog class="nx-dialog" id="liveDialog" aria-labelledby="liveDialogTitle">
+  <form method="dialog" id="liveDialogForm" class="nx-dialog__form">
+    <div class="nx-dialog__head">
+      <div><h2 class="nx-dialog__title" id="liveDialogTitle">Message</h2></div>
+      <button type="button" class="nx-btn nx-btn--ghost nx-btn--icon" data-live-close aria-label="Close"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
+    </div>
+    <div class="nx-dialog__body nx-stack nx-stack--tight">
+      <p class="nx-help" id="liveDialogHelp"></p>
+      <label class="nx-field">
+        <span class="nx-label" id="liveDialogLabel">Message</span>
+        <textarea class="nx-input nx-textarea" id="liveDialogText" maxlength="500" rows="3"></textarea>
+      </label>
+      <div class="nx-chips" id="liveQuick" aria-label="Quick messages"></div>
+      <p class="nx-help nx-text-danger" id="liveDialogError" role="alert"></p>
+    </div>
+    <div class="nx-dialog__foot nx-btn-row">
+      <button type="button" class="nx-btn nx-btn--ghost" data-live-close>Cancel</button>
+      <button type="submit" class="nx-btn nx-btn--primary" id="liveDialogSend">Send</button>
+    </div>
+  </form>
+</dialog>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{{ url_for('static', filename='vendor/socket.io/socket.io.min.js') }}"></script>
+<script src="{{ url_for('static', filename='js/attempt_events.js') }}"></script>
+<script src="{{ url_for('static', filename='js/pages/live_console.js') }}"></script>
+{% endblock %}

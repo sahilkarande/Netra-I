@@ -1,0 +1,280 @@
+{% extends "layouts/app.html" %}
+{% import 'components/ui.html' as ui %}
+
+{% block title %}{{ exam.title }} · Practical{% endblock %}
+{% block topbar_title %}<b>Practical</b> · {{ exam.title }}{% endblock %}
+
+{% block content %}
+<header class="nx-page-header nx-enter">
+  <div>
+    <div class="nx-title-row">
+      <h1 class="nx-page-header__title">{{ exam.title }}</h1>
+      {{ ui.badge(status_label, status_tone, live=(status == 'open')) }}
+    </div>
+    <p class="nx-page-header__meta">{{ language }} practical · {{ cards|length }} question{{ 's' if cards|length != 1 }} · {{ '%g'|format(total_points) }} points · {{ exam.duration_minutes }} min · pass {{ exam.passing_score|int }}%{% if attempts %} · {{ attempts }} attempt{{ 's' if attempts != 1 }}{% endif %}</p>
+  </div>
+  <div class="nx-page-header__actions">
+    {{ ui.button('All practicals', href=url_for('practical.practical_list'), icon='arrow-left') }}
+    {{ ui.button('Live console', href=url_for('faculty.live_console_page', exam_id=exam.id), icon='broadcast') }}
+    {{ ui.button('Results', href=url_for('faculty.exam_analytics', exam_id=exam.id), icon='graph-up') }}
+  </div>
+</header>
+
+<script type="application/json" id="prxData">{{ {'tables': spec.tables, 'test_cases': spec.test_cases}|tojson }}</script>
+
+<div class="nx-prx" id="prx" data-tab="{{ tab }}"
+     data-db-url="{{ url_for('practical.practical_database', exam_id=exam.id) }}"
+     data-settings-url="{{ url_for('practical.practical_settings', exam_id=exam.id) }}"
+     data-key-url="{{ url_for('faculty.generate_exam_key', exam_id=exam.id) }}"
+     data-time-url="{{ url_for('faculty.faculty_extend_exam_time', exam_id=exam.id) }}"
+     data-max-cases="{{ limits.cases }}">
+
+  {# A Python exam has no shared database: each question has its own test inputs #}
+  {% set add_url = url_for('python_questions.python_question_page', exam_id=exam.id) if python else url_for('sql_questions.sql_question_page', exam_id=exam.id) %}
+  {% set can_add = python or spec.tables %}
+  <nav class="nx-prx-tabs nx-enter{% if python %} nx-prx-tabs--two{% endif %}" role="tablist" aria-label="Workspace">
+    {% if not python %}
+    <button type="button" role="tab" data-tab="database" id="tab-database" aria-controls="pane-database">
+      <span class="nx-sqlq__n">1</span><span>Database</span>
+      {% if spec.tables %}<small>{{ spec.test_cases|length }} test case{{ 's' if spec.test_cases|length != 1 }}</small>{% else %}<small>not set up</small>{% endif %}
+    </button>
+    {% endif %}
+    <button type="button" role="tab" data-tab="questions" id="tab-questions" aria-controls="pane-questions">
+      <span class="nx-sqlq__n">{{ 1 if python else 2 }}</span><span>Questions</span>
+      <small>{{ cards|length }} · {{ '%g'|format(total_points) }} pts</small>
+    </button>
+    <button type="button" role="tab" data-tab="publish" id="tab-publish" aria-controls="pane-publish">
+      <span class="nx-sqlq__n">{{ 2 if python else 3 }}</span><span>Students &amp; publish</span>
+      <small>{{ status_label }}</small>
+    </button>
+  </nav>
+
+  {# ═══ 1 · Database ═══ #}
+  {% if not python %}
+  <section class="nx-prx-pane" id="pane-database" role="tabpanel" aria-labelledby="tab-database" hidden>
+    <div class="nx-prx-db">
+      <div class="nx-stack">
+        <section class="nx-panel" aria-labelledby="db-t">
+          <div class="nx-panel__head">
+            <div>
+              <h2 class="nx-panel__title" id="db-t">Tables</h2>
+              <span class="nx-panel__sub">CREATE TABLE statements. Every question of this exam uses them. Runs on SQLite.</span>
+            </div>
+          </div>
+          <div class="nx-panel__body">
+            <label class="nx-visually-hidden" for="dbTables">Table statements</label>
+            <textarea id="dbTables" class="nx-input nx-textarea nx-code-input" rows="9" spellcheck="false"
+                      placeholder="CREATE TABLE emp (&#10;  id     INTEGER PRIMARY KEY,&#10;  name   TEXT,&#10;  dept   TEXT,&#10;  salary REAL&#10;);"></textarea>
+          </div>
+        </section>
+        <section class="nx-panel" aria-labelledby="db-c">
+          <div class="nx-panel__head">
+            <div>
+              <h2 class="nx-panel__title" id="db-c">Test cases</h2>
+              <span class="nx-panel__sub">Rows as INSERT statements. The first is the sample students see; the others are hidden and catch answers that only fit the sample.</span>
+            </div>
+            <div class="nx-panel__actions">
+              <button type="button" class="nx-btn nx-btn--secondary nx-btn--sm" id="dbAddCase"><i class="bi bi-plus-lg" aria-hidden="true"></i><span>Add hidden case</span></button>
+            </div>
+          </div>
+          <ol class="nx-panel__body nx-sqlq__cases" id="dbCases"></ol>
+        </section>
+      </div>
+
+      <aside class="nx-panel nx-prx-side" aria-labelledby="db-p">
+        <div class="nx-panel__head">
+          <div>
+            <h2 class="nx-panel__title" id="db-p">Preview</h2>
+            <span class="nx-panel__sub">What each test case's tables hold.</span>
+          </div>
+        </div>
+        <div class="nx-panel__body nx-form">
+          <div class="nx-prx-preview" id="dbPreview" aria-live="polite"><p class="nx-help">Press Check to build the tables.</p></div>
+          <ul class="nx-sqlq__errors" id="dbErrors" role="alert" hidden></ul>
+          <div class="nx-btn-row">
+            <button type="button" class="nx-btn nx-btn--secondary" id="dbCheck"><i class="bi bi-play-fill" aria-hidden="true"></i><span>Check</span></button>
+            <button type="button" class="nx-btn nx-btn--primary" id="dbSave"><i class="bi bi-check2" aria-hidden="true"></i><span>Save database</span></button>
+          </div>
+          <p class="nx-help">Saving moves every question that uses this database onto it and re-checks their correct answers first. If one stops working, nothing is saved.</p>
+        </div>
+      </aside>
+    </div>
+  </section>
+
+  {% endif %}
+
+  {# ═══ 2 · Questions ═══ #}
+  <section class="nx-prx-pane" id="pane-questions" role="tabpanel" aria-labelledby="tab-questions" hidden>
+    <div class="nx-prx-qhead">
+      <p class="nx-help">{% if cards %}Students see them in this order. Each answer is run on every test case and compared with the correct answer's {{ 'output' if python else 'result' }}.{% else %}No questions yet.{% endif %}</p>
+      {% if can_add %}
+      {{ ui.button('Add question', href=add_url, variant='primary', icon='plus-lg') }}
+      {% endif %}
+    </div>
+    {% if not can_add %}
+    <div class="nx-sqlq__note" role="note">
+      <i class="bi bi-database-exclamation" aria-hidden="true"></i>
+      <span>Set up the database first: questions are written against its tables. <a href="?tab=database" data-goto="database">Go to Database</a></span>
+    </div>
+    {% endif %}
+    {% if cards %}
+    <ol class="nx-prx-qs">
+      {% for c in cards %}
+      {% set q = c.q %}
+      <li class="nx-panel nx-prx-q">
+        <span class="nx-prx-q__num nx-num">Q{{ '%02d'|format(loop.index) }}</span>
+        <div class="nx-prx-q__body">
+          <div class="nx-prose nx-prx-q__text">{{ q.question_text|qtext }}</div>
+          <div class="nx-prx-q__tags">
+            {% if c.kind == 'python' %}
+            {{ ui.badge('Python program', 'accent') }}
+            {{ ui.badge(c.cases ~ ' test case' ~ ('s' if c.cases != 1 else ''), 'neutral') }}
+            {% else %}
+            {{ ui.badge('SELECT' if c.mode == 'select' else 'Changes data', 'accent') }}
+            {{ ui.badge(c.cases ~ ' test case' ~ ('s' if c.cases != 1 else ''), 'neutral') }}
+            {{ ui.badge("Exam's database" if c.shared else 'Own tables', 'neutral') }}
+            {% endif %}
+            {% if not c.ready %}{{ ui.badge('Not checked', 'warning') }}{% endif %}
+          </div>
+          <details class="nx-prx-q__sol">
+            <summary>Correct answer</summary>
+            <pre class="nx-qlist__sql"><code>{{ c.solution }}</code></pre>
+          </details>
+        </div>
+        <div class="nx-prx-q__side">
+          <span class="nx-num nx-prx-q__pts">{{ '%g'|format(q.points or 1) }} pt{{ 's' if (q.points or 1) != 1 }}</span>
+          {{ ui.button('Edit', href=url_for('python_questions.python_question_page' if c.kind == 'python' else 'sql_questions.sql_question_page', exam_id=exam.id, question_id=q.id), variant='secondary', icon='pencil') }}
+        </div>
+      </li>
+      {% endfor %}
+    </ol>
+    {% elif can_add %}
+    <section class="nx-panel">
+      {% call ui.empty_state('No questions yet', 'Add the first one: the question, the test inputs and the correct program.' if python else 'Add the first one: the question, then the correct answer. The database is already set.', icon='journal-code') %}
+        {{ ui.button('Add question', href=add_url, variant='primary', icon='plus-lg') }}
+      {% endcall %}
+    </section>
+    {% endif %}
+  </section>
+
+  {# ═══ 3 · Students and publish ═══ #}
+  <section class="nx-prx-pane" id="pane-publish" role="tabpanel" aria-labelledby="tab-publish" hidden>
+    <div class="nx-prx-db">
+      <div class="nx-stack">
+        <section class="nx-panel" aria-labelledby="pb-e">
+          <div class="nx-panel__head"><h2 class="nx-panel__title" id="pb-e">Exam</h2></div>
+          <div class="nx-panel__body nx-form">
+            <div class="nx-field">
+              <label class="nx-label" for="sTitle">Title</label>
+              <input id="sTitle" class="nx-input" maxlength="200" value="{{ exam.title }}">
+            </div>
+            <div class="nx-field">
+              <label class="nx-label" for="sDesc">Instructions for students <span class="nx-label__aside">optional</span></label>
+              <textarea id="sDesc" class="nx-input nx-textarea" rows="2">{{ exam.description or '' }}</textarea>
+            </div>
+            <div class="nx-prx-grid">
+              <div class="nx-field"><label class="nx-label" for="sDur">Duration <span class="nx-label__aside">min</span></label>
+                <input id="sDur" type="number" class="nx-input" min="1" max="600" value="{{ exam.duration_minutes }}"></div>
+              <div class="nx-field"><label class="nx-label" for="sPass">Pass mark <span class="nx-label__aside">%</span></label>
+                <input id="sPass" type="number" class="nx-input" min="0" max="100" value="{{ exam.passing_score|int }}"></div>
+              <div class="nx-field"><label class="nx-label" for="sStart">Opens <span class="nx-label__aside">optional</span></label>
+                <input id="sStart" type="datetime-local" min="2000-01-01T00:00" max="2099-12-31T23:59" class="nx-input" value="{{ window.start }}"></div>
+              <div class="nx-field"><label class="nx-label" for="sEnd">Closes <span class="nx-label__aside">optional</span></label>
+                <input id="sEnd" type="datetime-local" min="2000-01-01T00:00" max="2099-12-31T23:59" class="nx-input" value="{{ window.end }}"></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="nx-panel" aria-labelledby="pb-p">
+          <div class="nx-panel__head"><h2 class="nx-panel__title" id="pb-p">Proctoring</h2></div>
+          <div class="nx-panel__body nx-prx-presets" role="radiogroup" aria-labelledby="pb-p">
+            {% for key, p in presets.items() %}
+            <label class="nx-sqlq__mode nx-prx-radio">
+              <input type="radio" name="sPreset" value="{{ key }}" class="nx-visually-hidden" {% if preset == key %}checked{% endif %}>
+              <i class="bi bi-{{ {'standard': 'shield-check', 'strict': 'shield-lock', 'light': 'shield'}[key] }}" aria-hidden="true"></i>
+              <b>{{ p.label }}</b><small>{{ p.desc }}</small>
+            </label>
+            {% endfor %}
+          </div>
+        </section>
+
+        <section class="nx-panel" aria-labelledby="pb-s">
+          <div class="nx-panel__head">
+            <div>
+              <h2 class="nx-panel__title" id="pb-s">Who can sit it</h2>
+              <span class="nx-panel__sub">{{ student_total }} student{{ 's' if student_total != 1 }} you manage</span>
+            </div>
+          </div>
+          <div class="nx-panel__body nx-form">
+            <div class="nx-sqlq__modes" role="radiogroup" aria-label="Who can sit it">
+              <label class="nx-sqlq__mode nx-prx-radio">
+                <input type="radio" name="sAccess" value="all" class="nx-visually-hidden" {% if exam.allow_all_students %}checked{% endif %}>
+                <i class="bi bi-people" aria-hidden="true"></i><b>All my students</b><small>Anyone you manage, with the access key</small>
+              </label>
+              <label class="nx-sqlq__mode nx-prx-radio">
+                <input type="radio" name="sAccess" value="batches" class="nx-visually-hidden" {% if not exam.allow_all_students %}checked{% endif %}>
+                <i class="bi bi-diagram-3" aria-hidden="true"></i><b>Chosen batches</b><small>Only the batches you tick</small>
+              </label>
+            </div>
+            <div class="nx-prx-batches" id="sBatches">
+              {% for name, ids in batches %}
+              <label class="nx-prx-batch"><input type="checkbox" value="{{ name }}" {% if name in chosen %}checked{% endif %}>
+                <span>{{ name }}</span><small class="nx-num">{{ ids|length }}</small></label>
+              {% else %}
+              <p class="nx-help">No students yet. Import them on the Students page.</p>
+              {% endfor %}
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <aside class="nx-panel nx-prx-side" aria-labelledby="pb-o">
+        <div class="nx-panel__head"><h2 class="nx-panel__title" id="pb-o">Publish</h2></div>
+        <div class="nx-panel__body nx-form">
+          <div class="nx-prx-open">
+            <div>
+              <b id="sOpenLabel">Open to students</b>
+              <p class="nx-help" id="sOpenHelp">{{ 'Students can start it now (within its window).' if exam.is_active else 'Closed: students cannot start it.' }}</p>
+            </div>
+            <label class="nx-switch">
+              <input type="checkbox" role="switch" id="sOpen" aria-labelledby="sOpenLabel" {% if exam.is_active %}checked{% endif %}{% if not cards %} disabled{% endif %}>
+              <span class="nx-switch__track"></span>
+            </label>
+          </div>
+          {% if not cards %}<p class="nx-help">Add at least one question first.</p>{% endif %}
+          <div class="nx-prx-key">
+            <span class="nx-label">Access key</span>
+            <div class="nx-prx-key__row">
+              <code class="nx-prx-key__code" id="sKey">{{ exam.access_key or '—' }}</code>
+              <button type="button" class="nx-btn nx-btn--ghost nx-btn--sm" id="sNewKey"><i class="bi bi-arrow-repeat" aria-hidden="true"></i><span>New key</span></button>
+            </div>
+            <p class="nx-help">Students type it to start. Tell them in the hall.</p>
+          </div>
+          <div class="nx-prx-time">
+            <span class="nx-label">Extra time for everyone writing now</span>
+            <div class="nx-prx-key__row">
+              <input type="number" class="nx-input nx-prx-time__min" id="sAddMin" min="1" max="600" value="10" aria-label="Minutes to add">
+              <span class="nx-help">min</span>
+              <button type="button" class="nx-btn nx-btn--secondary nx-btn--sm" id="sAddTime" data-nx-confirm="Add to everyone?"><i class="bi bi-plus-lg" aria-hidden="true"></i><span>Add time</span></button>
+            </div>
+            <p class="nx-help">Their timers update at once; the closing time moves too. For one student, use the live console.</p>
+          </div>
+          <ul class="nx-sqlq__errors" id="sErrors" role="alert" hidden></ul>
+          <button type="button" class="nx-btn nx-btn--primary nx-btn--block" id="sSave"><i class="bi bi-check2" aria-hidden="true"></i><span>Save</span></button>
+          <hr class="nx-prx-rule">
+          <form method="POST" action="{{ url_for('faculty.delete_exam', exam_id=exam.id) }}" class="nx-prx-delete">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit" class="nx-btn nx-btn--ghost nx-btn--sm" data-nx-confirm="Delete this exam?"><i class="bi bi-trash3" aria-hidden="true"></i><span>Delete exam</span></button>
+            <span class="nx-help">An administrator can restore it for a while.</span>
+          </form>
+        </div>
+      </aside>
+    </div>
+  </section>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{{ url_for('static', filename='js/sql_table.js') }}"></script>
+<script src="{{ url_for('static', filename='js/pages/practical.js') }}"></script>
+{% endblock %}

@@ -39,8 +39,43 @@ MAX_SETS = 26
 MAX_QUESTIONS = 5000           # generous upper bound; guards against junk uploads
 
 # Canonical field names written out, matching what upload_questions() reads back.
-OUT_FIELDS = ['question', 'option_a', 'option_b', 'option_c', 'option_d',
+OUT_FIELDS = ['section', 'type', 'question', 'option_a', 'option_b', 'option_c', 'option_d',
               'correct_answer', 'points']
+
+# Question types in a file's "type" column, and the words accepted for each
+TYPE_WORDS = {
+    'mcq': 'mcq', 'multiple choice': 'mcq', 'choice': 'mcq', 'objective': 'mcq',
+    'short': 'short', 'short answer': 'short', 'one word': 'short', 'fill': 'short', 'fill in the blank': 'short',
+    'long': 'long', 'long answer': 'long', 'essay': 'long', 'written': 'long', 'descriptive': 'long', 'subjective': 'long',
+    'sql': 'sql', 'sql query': 'sql', 'query': 'sql',
+}
+TEXT_ANSWER_MAX = 200     # one accepted short answer
+
+
+def _type(row: dict) -> Optional[str]:
+    """'mcq' (default), 'short' or 'long'; None when the value is not recognised."""
+    value = _first(row, 'type', 'question_type', 'kind')
+    if not value:
+        return 'mcq'
+    return TYPE_WORDS.get(' '.join(value.lower().replace('_', ' ').replace('-', ' ').split()))
+
+
+def _accepted(value) -> List[str]:
+    """'Paris | paris city' -> ['Paris', 'paris city']."""
+    out = []
+    for part in str(value or '').split('|'):
+        part = ' '.join(part.split())[:TEXT_ANSWER_MAX]
+        if part and part not in out:
+            out.append(part)
+    return out[:20]
+
+SECTION_MAX = 80
+
+
+def _section(row: dict) -> Optional[str]:
+    """Optional section name ("section", "topic" or "part" column)."""
+    value = _first(row, 'section', 'topic', 'part')
+    return ' '.join(value.split())[:SECTION_MAX] if value else None
 
 
 def set_label_for(index: int) -> str:
@@ -111,6 +146,21 @@ def parse_questions(filename: str, raw: bytes) -> Tuple[bool, str, List[dict]]:
             skipped += 1
             continue
 
+        kind = _type(row) or 'mcq'
+        if kind != 'mcq':
+            try:
+                points = float(_first(row, 'points', 'score', 'marks') or 1.0)
+            except (TypeError, ValueError):
+                points = 1.0
+            raw = _first(row, 'answer', 'correct_answer', 'correct', 'Answer') if kind == 'short' else None
+            questions.append({'question': text, 'type': kind, 'option_a': '', 'option_b': '',
+                              'option_c': '', 'option_d': '',
+                              'correct_answer': ' | '.join(_accepted(raw)), 'points': points,
+                              'section': _section(row)})
+            if len(questions) >= MAX_QUESTIONS:
+                break
+            continue
+
         a = _first(row, 'a', 'option_a', 'option1', 'Option A', 'optiona')
         b = _first(row, 'b', 'option_b', 'option2', 'Option B', 'optionb')
         c = _first(row, 'c', 'option_c', 'option3', 'Option C', 'optionc')
@@ -138,6 +188,8 @@ def parse_questions(filename: str, raw: bytes) -> Tuple[bool, str, List[dict]]:
             'option_d': d or '',
             'correct_answer': answer,
             'points': points,
+            'section': _section(row),
+            'type': 'mcq',
         })
 
         if len(questions) >= MAX_QUESTIONS:
@@ -156,10 +208,16 @@ def _read_rows(filename: str, raw: bytes):
     name = (filename or '').lower()
     if name.endswith('.json'):
         data = json.loads(raw.decode('utf-8-sig'))
+        shared = {}
         if isinstance(data, dict):
+            # A paper may give its tables and test cases once, for every SQL
+            # question in it: {"tables": ..., "test_cases": [...], "questions": [...]}
+            shared = {k: data[k] for k in ('tables', 'schema', 'test_cases', 'cases') if k in data}
             data = data.get('questions') or data.get('data') or []
         if not isinstance(data, list):
             raise ValueError('JSON must be a list of question objects.')
+        if shared:
+            data = [dict(shared, **row) if isinstance(row, dict) else row for row in data]
         return data
     if name.endswith(('.xlsx', '.xls')):
         import pandas as pd
@@ -171,6 +229,47 @@ def _read_rows(filename: str, raw: bytes):
             text = raw.decode('latin-1')
         return list(csv.DictReader(io.StringIO(text, newline=None)))
     raise ValueError('Upload a CSV, JSON or Excel file.')
+
+
+def _flag(value):
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() in ('1', 'true', 'yes', 'y', 'on')
+
+
+def _sql_spec(row: dict):
+    """An SQL question from a JSON row (see services/sql_judge.py):
+    tables, test_cases (a list; the first is the sample), answer (the correct
+    query), optional mode ("select" / "modify"), check_tables and options.
+    Returns (spec, problems). The correct query is run on the test cases
+    later, when the file is uploaded."""
+    from backend.services import sql_judge
+    cases = row.get('test_cases', row.get('cases'))
+    if not isinstance(cases, list):
+        return None, ['an SQL question needs "test_cases", a list of INSERT statements '
+                      '(SQL questions can only come from a JSON file).']
+    mode = (_first(row, 'mode') or 'select').lower()
+    if mode in ('change', 'changes', 'dml', 'update'):
+        mode = 'modify'
+    if mode not in sql_judge.MODES:
+        return None, [f'mode "{mode[:20]}" is not select or modify.']
+    raw = {
+        'mode': mode,
+        'schema': row.get('tables', row.get('schema')),
+        'cases': [c if isinstance(c, dict) else {'data': c} for c in cases],
+        'solution': _first(row, 'answer', 'solution', 'correct_answer', 'correct_query'),
+        'check_tables': row.get('check_tables') or [],
+    }
+    for key in sql_judge.OPTION_DEFAULTS:
+        if key in row:
+            raw[key] = _flag(row[key])
+    if isinstance(raw['schema'], list):
+        raw['schema'] = '\n'.join(str(x) for x in raw['schema'])
+    for c in raw['cases']:
+        if isinstance(c.get('data'), list):
+            c['data'] = '\n'.join(str(x) for x in c['data'])
+    spec, problems = sql_judge.normalise_spec(raw)
+    return (None, problems) if problems else (spec, [])
 
 
 def validate_questions(filename: str, raw: bytes) -> Tuple[List[dict], List[str]]:
@@ -206,6 +305,52 @@ def validate_questions(filename: str, raw: bytes) -> Tuple[List[dict], List[str]
                 errors.append(f'Row {n}: question text is missing.')
             continue                       # fully blank rows are ignored
 
+        kind = _type(row)
+        if kind is None:
+            errors.append(f'Row {n}: type "{str(_first(row, "type", "question_type", "kind"))[:20]}" '
+                          'is not mcq, short, long or sql.')
+            continue
+
+        raw_points = _first(row, 'points', 'score', 'marks')
+        try:
+            points = float(raw_points) if raw_points is not None else 1.0
+        except (TypeError, ValueError):
+            errors.append(f'Row {n}: points "{str(raw_points)[:10]}" is not a number.')
+            continue
+        if not 0 < points <= 1000:
+            errors.append(f'Row {n}: points must be greater than 0.')
+            continue
+
+        if kind == 'sql':
+            spec, problems = _sql_spec(row)
+            if problems:
+                errors.extend(f'Row {n}: {p}' for p in problems)
+                continue
+            questions.append({
+                'question': text, 'type': 'sql',
+                'option_a': '', 'option_b': '', 'option_c': None, 'option_d': None,
+                'correct_answer': '', 'accepted': [], 'sql_spec': spec,
+                'points': points, 'section': _section(row),
+            })
+            if len(questions) >= MAX_QUESTIONS:
+                break
+            continue
+
+        if kind != 'mcq':
+            # Written: no options. Short answers may list accepted answers
+            # (A | B); without them, and for long answers, a person marks it.
+            accepted = _accepted(_first(row, 'answer', 'correct_answer', 'correct', 'Answer')) \
+                if kind == 'short' else []
+            questions.append({
+                'question': text, 'type': kind,
+                'option_a': '', 'option_b': '', 'option_c': None, 'option_d': None,
+                'correct_answer': '', 'accepted': accepted,
+                'points': points, 'section': _section(row),
+            })
+            if len(questions) >= MAX_QUESTIONS:
+                break
+            continue
+
         options = {
             'A': _first(row, 'a', 'option_a', 'option1', 'Option A', 'optiona'),
             'B': _first(row, 'b', 'option_b', 'option2', 'Option B', 'optionb'),
@@ -227,24 +372,16 @@ def validate_questions(filename: str, raw: bytes) -> Tuple[List[dict], List[str]
             errors.append(f'Row {n}: correct answer is {answer}, but option {answer} is empty.')
             continue
 
-        raw_points = _first(row, 'points', 'score', 'marks')
-        try:
-            points = float(raw_points) if raw_points is not None else 1.0
-        except (TypeError, ValueError):
-            errors.append(f'Row {n}: points "{str(raw_points)[:10]}" is not a number.')
-            continue
-        if not 0 < points <= 1000:
-            errors.append(f'Row {n}: points must be greater than 0.')
-            continue
-
         questions.append({
             'question': text,
+            'type': 'mcq',
             'option_a': options['A'],
             'option_b': options['B'],
             'option_c': options['C'] or None,
             'option_d': options['D'] or None,
             'correct_answer': answer,
             'points': points,
+            'section': _section(row),
         })
         if len(questions) >= MAX_QUESTIONS:
             break

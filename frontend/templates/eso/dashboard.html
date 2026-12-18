@@ -1,0 +1,170 @@
+{% extends "layouts/app.html" %}
+{% import 'components/ui.html' as ui %}
+
+{% block title %}Protected exams{% endblock %}
+{% block topbar_title %}<b>Exam security</b> · protected exams{% endblock %}
+
+{% set event_labels = {
+  'exam_keys_created': 'Exam keys created', 'exam_protected': 'Protected', 'paper_unlocked': 'Released',
+  'unlock_refused': 'Release refused', 'paper_locked': 'Locked', 'paper_extended': 'Kept open longer',
+  'kit_created': 'Security key created', 'kit_revoked': 'Security key revoked', 'processing_opened': 'Processing opened',
+  'processing_refused': 'Processing refused', 'answer_key_opened': 'Answer key opened',
+  'package_built': 'Encrypted answers downloaded', 'package_opened': 'Encrypted answers opened', 'package_refused': 'Encrypted answers refused',
+  'exam_marked': 'Marked', 'answer_failed_check': 'Answer failed its check',
+  'paper_failed_check': 'Paper failed its security check',
+  'contributor_invited': 'Contributor invited', 'contributor_removed': 'Contributor removed'} %}
+
+{% macro kit_fields(prefix, choices, when) %}
+        <div class="nx-field">
+          <label class="nx-label" for="{{ prefix }}_exam">Exam</label>
+          <select class="nx-input" id="{{ prefix }}_exam" name="exam_id" required>
+            {% for r in choices %}<option value="{{ r.exam.id }}">{{ r.exam.title }} · {{ 'opens' if when == 'start' else 'closed' }} {{ (r.exam.start_time if when == 'start' else r.exam.end_time)|localtime('%d %b, %H:%M') }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="nx-field">
+          <label class="nx-label" for="{{ prefix }}_passphrase">Passphrase</label>
+          <div class="nx-input-wrap">
+            <input class="nx-input" type="password" id="{{ prefix }}_passphrase" name="passphrase" required autocomplete="off">
+            <button type="button" class="nx-input-wrap__btn" data-reveal="{{ prefix }}_passphrase" aria-label="Show password"><i class="bi bi-eye" aria-hidden="true"></i></button>
+          </div>
+        </div>
+        <label class="nx-drop" for="{{ prefix }}_kit">
+          <i class="bi bi-usb-drive" aria-hidden="true"></i>
+          <span class="nx-drop__main">Choose your security key file</span>
+          <span class="nx-drop__sub">From your USB stick · click or drop it here</span>
+        </label>
+        <input type="file" id="{{ prefix }}_kit" name="kit" class="nx-visually-hidden" required>
+        <p class="nx-help" role="alert" data-kit-error></p>
+{% endmacro %}
+
+{% block content %}
+{% call ui.page_header('Protected exams', rows|length ~ ' protected exam' ~ ('s' if rows|length != 1 else '') ~ '. You release each paper for its exam window and run the marking after it closes; you never see the questions.') %}{% endcall %}
+
+<div class="nx-grid-main">
+  <div class="nx-stack">
+    <section class="nx-panel nx-enter" style="--i: 1" aria-labelledby="exams-title">
+      <div class="nx-panel__head">
+        <div>
+          <h2 class="nx-panel__title" id="exams-title">Exams</h2>
+          <span class="nx-panel__sub">A released paper locks again when the exam closes, when you lock it, or when the server restarts</span>
+        </div>
+      </div>
+      {% if rows %}
+      <div class="nx-table-wrap">
+        <table class="nx-table nx-table--stack">
+          <thead><tr><th scope="col">Exam</th><th scope="col">Window</th><th scope="col">Paper</th><th scope="col">Marks</th><th scope="col" class="is-num">Questions</th><th scope="col" class="is-actions"><span class="nx-visually-hidden">Actions</span></th></tr></thead>
+          <tbody>
+            {% for r in rows %}
+            {% set e = r.exam %}
+            <tr>
+              <td><span class="nx-table__primary">{{ e.title }}</span><span class="nx-table__secondary">{{ (r.owner.full_name or r.owner.username) if r.owner else 'Removed' }}{% if r.owner and r.owner.department %} · {{ r.owner.department }}{% endif %}</span></td>
+              <td data-label="Window">{{ e.start_time|localtime('%d %b, %H:%M') }}<span class="nx-table__secondary">to {{ e.end_time|localtime('%d %b, %H:%M') }}</span></td>
+              <td data-label="Paper">
+                {% if r.until %}{{ ui.badge('Released', 'success', live=True) }}<span class="nx-table__secondary">until {{ r.until|localtime('%H:%M') }}</span>
+                {% elif r.ended %}{{ ui.badge('Closed', 'neutral') }}
+                {% else %}{{ ui.badge('Locked', 'neutral') }}{% endif %}
+              </td>
+              <td data-label="Marks">
+                {% if not r.sealed_key %}{{ ui.badge('Not sealed', 'neutral') }}<span class="nx-table__secondary">Marked as usual</span>
+                {% elif e.marked_at %}{{ ui.badge('Marked', 'success') }}<span class="nx-table__secondary">{{ e.marked_at|localtime('%d %b, %H:%M') }}</span>
+                {% elif r.markable %}{{ ui.badge('Ready to mark', 'warning') }}
+                {% else %}{{ ui.badge('Awaiting marking', 'neutral') }}{% endif %}
+              </td>
+              <td class="is-num nx-num" data-label="Questions">{{ r.questions }}</td>
+              <td class="is-actions"><div class="nx-row-actions">
+                {% if r.package %}
+                {{ ui.button('Encrypted answers of ' ~ e.title, href=url_for('eso.eso_package', exam_id=e.id), variant='ghost', size='sm', icon='download', icon_only=True, attrs='download') }}
+                {% endif %}
+                {% if r.until %}
+                <form method="POST" action="{{ url_for('eso.eso_lock', exam_id=e.id) }}" class="nx-inline-form">
+                  <button type="submit" class="nx-btn nx-btn--ghost nx-btn--sm" data-nx-confirm="Lock the paper?"><i class="bi bi-lock" aria-hidden="true"></i><span>Lock</span></button>
+                </form>
+                {% endif %}
+              </div></td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      {% call ui.empty_state('No protected exams yet', 'Exams appear here once faculty protect them.', icon='shield-lock') %}{% endcall %}
+      {% endif %}
+    </section>
+
+    <section class="nx-panel nx-enter" style="--i: 2" aria-labelledby="audit-title">
+      <div class="nx-panel__head">
+        <div>
+          <h2 class="nx-panel__title" id="audit-title">Recent activity</h2>
+          <span class="nx-panel__sub">Every protect, release, marking run, refusal and lock, newest first</span>
+        </div>
+      </div>
+      {% if audit %}
+      <div class="nx-table-wrap">
+        <table class="nx-table nx-table--stack">
+          <thead><tr><th scope="col">When</th><th scope="col">What</th><th scope="col">Exam</th><th scope="col">Who</th></tr></thead>
+          <tbody>
+            {% for a in audit %}
+            <tr>
+              <td class="nx-num" data-label="When">{{ a.created_at|localtime('%d %b, %H:%M:%S') }}</td>
+              <td data-label="What">{% if a.event == 'unlock_refused' and a.detail and 'IntegrityError' in a.detail %}Key record failed its check{% else %}{{ event_labels.get(a.event, a.event) }}{% endif %}</td>
+              <td data-label="Exam">{{ titles.get(a.exam_id, '—') if a.exam_id else '—' }}</td>
+              <td data-label="Who">{{ names.get(a.user_id, '—') if a.user_id else 'Server' }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      {% call ui.empty_state('No activity yet', 'Activity on protected exams is listed here.', icon='clock-history') %}{% endcall %}
+      {% endif %}
+    </section>
+  </div>
+
+  <div class="nx-stack">
+    <section class="nx-panel nx-enter" style="--i: 3" aria-labelledby="unlock-title">
+      <div class="nx-panel__head">
+        <div>
+          <h2 class="nx-panel__title" id="unlock-title">Release a paper</h2>
+          <span class="nx-panel__sub">From 15 minutes before it opens until it closes</span>
+        </div>
+      </div>
+      {% if not kit %}
+      <div class="nx-panel__body"><p class="nx-help">No security key is set up on this server. Run <code>scripts/create_eso.py</code> on the server console.</p></div>
+      {% elif unlockable %}
+      <form method="POST" action="{{ url_for('eso.eso_unlock') }}" enctype="multipart/form-data" class="nx-panel__body nx-form" data-kit-form data-busy="Releasing…" autocomplete="off">
+        {{ kit_fields('release', unlockable, 'start') }}
+        <button type="submit" class="nx-btn nx-btn--primary nx-btn--block" disabled><i class="bi bi-unlock" aria-hidden="true"></i><span>Release the paper</span></button>
+        <p class="nx-help">The passphrase and the file are used only for this release and are not kept.</p>
+      </form>
+      {% else %}
+      <div class="nx-panel__body"><p class="nx-help">No paper is waiting to be released.</p></div>
+      {% endif %}
+    </section>
+
+    {% if kit %}
+    <section class="nx-panel nx-enter" style="--i: 4" aria-labelledby="mark-title">
+      <div class="nx-panel__head">
+        <div>
+          <h2 class="nx-panel__title" id="mark-title">Mark an exam</h2>
+          <span class="nx-panel__sub">After it closes: opens the sealed answer key and marks every attempt</span>
+        </div>
+      </div>
+      {% if markable %}
+      <form method="POST" action="{{ url_for('eso.eso_mark') }}" enctype="multipart/form-data" class="nx-panel__body nx-form" data-kit-form data-busy="Marking…" autocomplete="off">
+        {{ kit_fields('mark', markable, 'end') }}
+        <button type="submit" class="nx-btn nx-btn--primary nx-btn--block" disabled><i class="bi bi-check2-square" aria-hidden="true"></i><span>Run the marking</span></button>
+        <p class="nx-help">Can be run again. Faculty then mark long answers by hand and publish the results.</p>
+      </form>
+      {% else %}
+      <div class="nx-panel__body"><p class="nx-help">No exam is ready to be marked.</p></div>
+      {% endif %}
+    </section>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{{ url_for('static', filename='js/pages/auth_forms.js') }}"></script>
+<script src="{{ url_for('static', filename='js/pages/eso.js') }}"></script>
+{% endblock %}

@@ -1,0 +1,172 @@
+{% extends "layouts/app.html" %}
+{% import 'components/ui.html' as ui %}
+
+{% block title %}{{ exam.title }} · question bank{% endblock %}
+{% block topbar_title %}<b>Question bank</b> · {{ exam.title }}{% endblock %}
+
+{# An optional image for the question or an option (STEP8_PLAN.md): sealed with the text. #}
+{% macro image_pick(slot, what) -%}
+<div class="nx-image-pick" data-image-pick>
+  <label class="nx-btn nx-btn--ghost nx-btn--sm nx-brow__file"><i class="bi bi-image" aria-hidden="true"></i><span>Add an image</span>
+    <input type="file" name="image_{{ slot }}" class="nx-visually-hidden" accept="image/png,image/jpeg,image/webp,image/gif" aria-label="Image for the {{ what }}"></label>
+  <img class="nx-image-pick__thumb" alt="Chosen image for the {{ what }}" hidden>
+  <button type="button" class="nx-btn nx-btn--ghost nx-btn--sm nx-btn--icon" aria-label="Remove the image for the {{ what }}" title="Remove image" hidden><i class="bi bi-x-lg" aria-hidden="true"></i><span class="nx-visually-hidden">Remove image</span></button>
+</div>
+{%- endmacro %}
+
+{% block content %}
+{% call ui.page_header(exam.title, 'You have added ' ~ mine|length ~ ' question' ~ ('s' if mine|length != 1 else '') ~ '. Papers are drawn at random from the bank, so you will not know which of them students get.') %}{% endcall %}
+
+<div class="nx-grid-main">
+  <div class="nx-stack">
+    {% if not problem %}
+    <section class="nx-panel nx-enter" style="--i: 1" aria-labelledby="import-title">
+      <div class="nx-panel__head">
+        <div>
+          <h2 class="nx-panel__title" id="import-title">Import many questions</h2>
+          <span class="nx-panel__sub">Excel, XML or JSON, with an optional ZIP of images. You check every row before anything is sealed.</span>
+        </div>
+      </div>
+      <form method="POST" enctype="multipart/form-data" class="nx-panel__body nx-form" data-import-form
+            action="{{ url_for('contributor.contributor_import_check', exam_id=exam.id) }}">
+        <label class="nx-drop" for="ciFile">
+          <i class="bi bi-file-earmark-spreadsheet" aria-hidden="true"></i>
+          <span class="nx-drop__main">Choose the question file</span>
+          <span class="nx-drop__sub">Excel, XML or JSON, up to 500 questions · click or drop it here</span>
+        </label>
+        <input type="file" id="ciFile" name="file" class="nx-visually-hidden" accept=".xlsx,.xml,.json" required data-max="{{ 5 * 1024 * 1024 }}">
+        <label class="nx-drop" for="ciImages">
+          <i class="bi bi-file-earmark-zip" aria-hidden="true"></i>
+          <span class="nx-drop__main">Choose a ZIP of images</span>
+          <span class="nx-drop__sub">Optional, named in the image columns · click or drop it here</span>
+        </label>
+        <input type="file" id="ciImages" name="images" class="nx-visually-hidden" accept=".zip" data-max="{{ 15 * 1024 * 1024 }}">
+        <p class="nx-help" role="alert" data-import-error></p>
+        <details class="nx-disclosure nx-prose-block">
+          <summary class="nx-btn-row"><span class="nx-label">Columns and sample files</span><i class="bi bi-chevron-down nx-disclosure__icon" aria-hidden="true"></i></summary>
+          <dl class="nx-dl nx-dl--flush">
+            <div><dt><code>kind</code></dt><dd>mcq, short or long</dd></div>
+            <div><dt><code>section</code>, <code>difficulty</code></dt><dd>e.g. DBMS · easy, medium or hard</dd></div>
+            <div><dt><code>question</code></dt><dd>The text; may be empty if <code>question_image</code> is set</dd></div>
+            <div><dt><code>option_a</code> … <code>option_d</code></dt><dd>Multiple choice; A and B needed (text or image)</dd></div>
+            <div><dt><code>correct</code></dt><dd>A, B, C or D</dd></div>
+            <div><dt><code>accepted</code></dt><dd>Short answer; several separated by <code>|</code>. Empty: marked by hand</dd></div>
+            <div><dt><code>question_image</code>, <code>image_a</code> … <code>image_d</code></dt><dd>A file name from the ZIP</dd></div>
+          </dl>
+          <div class="nx-btn-row">
+            {% for fmt, label in [('xlsx', 'Sample Excel'), ('xml', 'Sample XML'), ('json', 'Sample JSON')] %}
+            <a class="nx-btn nx-btn--secondary nx-btn--sm" href="{{ url_for('contributor.contributor_import_sample', fmt=fmt) }}" download>
+              <i class="bi bi-download" aria-hidden="true"></i><span>{{ label }}</span>
+            </a>
+            {% endfor %}
+          </div>
+        </details>
+        <button type="submit" class="nx-btn nx-btn--primary nx-btn--block" disabled data-busy="Checking…"><i class="bi bi-upload" aria-hidden="true"></i><span>Check the file</span></button>
+      </form>
+    </section>
+    {% endif %}
+
+    <section class="nx-panel nx-enter" style="--i: 2" aria-labelledby="mine-title">
+      <div class="nx-panel__head">
+        <div>
+          <h2 class="nx-panel__title" id="mine-title">Your questions</h2>
+          <span class="nx-panel__sub">Tags only: the text and answers are sealed</span>
+        </div>
+      </div>
+      {% if mine %}
+      <div class="nx-table-wrap">
+        <table class="nx-table nx-table--stack">
+          <thead><tr><th scope="col">Question</th><th scope="col">Section</th><th scope="col">Difficulty</th><th scope="col" class="is-actions"><span class="nx-visually-hidden">Actions</span></th></tr></thead>
+          <tbody>
+            {% for q in mine %}
+            <tr>
+              <td><span class="nx-table__primary"><i class="bi bi-shield-lock" aria-hidden="true"></i> Sealed · {{ q.kind_label }}</span><span class="nx-table__secondary nx-num">#{{ q.id }}</span></td>
+              <td data-label="Section">{{ q.section }}</td>
+              <td data-label="Difficulty">{{ (q.difficulty or '')|capitalize }}</td>
+              <td class="is-actions">{% if not problem %}
+                <div class="nx-row-actions">
+                <form method="POST" action="{{ url_for('contributor.contributor_remove', exam_id=exam.id, question_id=q.id) }}" class="nx-inline-form">
+                  <button type="submit" class="nx-btn nx-btn--ghost nx-btn--sm nx-btn--icon" data-nx-confirm="Delete this question?" aria-label="Delete question {{ q.id }}" title="Delete"><i class="bi bi-trash3" aria-hidden="true"></i><span class="nx-visually-hidden">Delete</span></button>
+                </form>
+                </div>{% endif %}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      {% call ui.empty_state('No questions yet', 'Questions you add appear here as sealed entries.', icon='safe') %}{% endcall %}
+      {% endif %}
+    </section>
+  </div>
+
+  <div class="nx-stack">
+    <section class="nx-panel nx-enter" style="--i: 3" aria-labelledby="add-title">
+      <div class="nx-panel__head">
+        <div>
+          <h2 class="nx-panel__title" id="add-title">Add a question</h2>
+          <span class="nx-panel__sub">Sealed as you save it: check it first, it cannot be opened or changed later</span>
+        </div>
+      </div>
+      {% if problem %}
+      <div class="nx-panel__body"><p class="nx-help">{{ problem }}</p></div>
+      {% else %}
+      <form method="POST" enctype="multipart/form-data" action="{{ url_for('contributor.contributor_add', exam_id=exam.id) }}" class="nx-panel__body nx-form">
+        <div class="nx-field">
+          <label class="nx-label" for="cqKind">Kind</label>
+          <select class="nx-input" id="cqKind" name="kind" required>
+            <option value="mcq">Multiple choice</option>
+            <option value="short">Short answer</option>
+            <option value="long">Long answer</option>
+          </select>
+        </div>
+        <div class="nx-form-row">
+          <div class="nx-field">
+            <label class="nx-label" for="cqSection">Section</label>
+            <input class="nx-input" id="cqSection" name="section" list="cqSections" maxlength="80" required>
+            <datalist id="cqSections">{% for s in sections %}<option value="{{ s }}">{% endfor %}</datalist>
+          </div>
+          <div class="nx-field">
+            <label class="nx-label" for="cqDifficulty">Difficulty</label>
+            <select class="nx-input" id="cqDifficulty" name="difficulty" required>
+              <option value="easy">Easy</option>
+              <option value="medium">Medium</option>
+              <option value="hard">Hard</option>
+            </select>
+          </div>
+        </div>
+        <div class="nx-field">
+          <label class="nx-label" for="cqText">Question</label>
+          <textarea class="nx-input nx-textarea" id="cqText" name="text" rows="4" maxlength="5000"></textarea>
+          {{ image_pick('q', 'question') }}
+        </div>
+        {% for k in 'abcd' %}
+        <div class="nx-field">
+          <label class="nx-label" for="cqOption{{ k }}">Option {{ k|upper }} <span class="nx-label__aside">multiple choice{{ ' · optional' if k in 'cd' }}</span></label>
+          <input class="nx-input" id="cqOption{{ k }}" name="option_{{ k }}" maxlength="1000">
+          {{ image_pick(k, 'option ' ~ k|upper) }}
+        </div>
+        {% endfor %}
+        <div class="nx-field">
+          <label class="nx-label" for="cqCorrect">Correct option <span class="nx-label__aside">multiple choice</span></label>
+          <select class="nx-input" id="cqCorrect" name="correct">
+            {% for k in 'ABCD' %}<option value="{{ k }}">{{ k }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="nx-field">
+          <label class="nx-label" for="cqAccepted">Accepted answers <span class="nx-label__aside">short answer · one per line</span></label>
+          <textarea class="nx-input nx-textarea" id="cqAccepted" name="accepted" rows="2" maxlength="2000"></textarea>
+          <p class="nx-help">Leave empty to have short answers marked by hand.</p>
+        </div>
+        <p class="nx-help">Images: PNG, JPEG, WebP or GIF up to 5 MB, sealed with the question. An option can be an image only.</p>
+        <button type="submit" class="nx-btn nx-btn--primary nx-btn--block" data-nx-confirm="Seal this question?"><i class="bi bi-shield-lock" aria-hidden="true"></i><span>Save and seal</span></button>
+      </form>
+      {% endif %}
+    </section>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{{ url_for('static', filename='js/pages/contributor.js') }}"></script>
+{% endblock %}

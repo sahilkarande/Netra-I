@@ -14,12 +14,15 @@ from enum import Enum
 
 import cv2
 import numpy as np
+import logging
+
+log = logging.getLogger(__name__)
 
 try:
     from openvino.runtime import Core
 except ImportError:
     Core = None
-    print("⚠️ OpenVINO not available — running in fallback mode")
+    log.warning("OpenVINO not available — running in fallback mode")
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -47,6 +50,13 @@ def _get_core():
     global _OV_CORE
     if _OV_CORE is None and Core is not None:
         _OV_CORE = Core()
+        # Vision worker processes share the CPU; each is told its slice.
+        threads = os.getenv('NETRA_OV_THREADS')
+        if threads:
+            try:
+                _OV_CORE.set_property('CPU', {'INFERENCE_NUM_THREADS': int(threads)})
+            except Exception:
+                log.warning('Could not limit OpenVINO to %s threads', threads)
     return _OV_CORE
 
 
@@ -67,6 +77,27 @@ class Severity(str, Enum):
     CRITICAL = "critical"
 
 
+def _iou(a, b):
+    """Intersection over union of two (x1, y1, x2, y2) boxes."""
+    ix = max(0, min(a[2], b[2]) - max(a[0], b[0]))
+    iy = max(0, min(a[3], b[3]) - max(a[1], b[1]))
+    inter = ix * iy
+    union = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
+    return inter / union if union > 0 else 0.0
+
+
+# When one frame shows several problems, the first of these that is off
+# cooldown is reported.
+VIOLATION_PRIORITY = {
+    'face_mismatch': 0,
+    'multiple_faces': 0,
+    'mobile_phone': 1,
+    'book': 1,
+    'laptop': 1,
+    'no_face': 2,
+    'looking_away': 3,
+}
+
 # Simple weights — only used for logging, NOT for rapid termination
 CHEATING_WEIGHTS: Dict[str, float] = {
     "no_face": 0.3,
@@ -76,6 +107,22 @@ CHEATING_WEIGHTS: Dict[str, float] = {
     "book": 0.3,
     "voice_detected": 0.2,
 }
+
+
+# Identity on the server (face-reidentification-retail-0095, cosine).
+# Measured on rehearsal pictures with one face (Dec 2026): the same student
+# mostly 0.5-0.95, different students mostly below 0.3. A single low value
+# happens (a turned head, a hand on the face), so one check never flags.
+REID_MODEL = 'face-reidentification-retail-0095'
+REID_DIM = 256
+IDENTITY_EVERY = 4.0         # seconds between checks
+IDENTITY_MIN_FACE = 60       # face width in pixels to judge at all
+IDENTITY_MISMATCH = 0.3      # below this against every reference = not the same
+IDENTITY_LEARN = 0.6         # at or above: a clear match, kept as a reference
+IDENTITY_REFS = 6            # the calibration face + 5 recent clear matches
+IDENTITY_WINDOW = 4
+IDENTITY_NEEDED = 3          # 3 of the last 4 checks: flagged in about 12-16 s
+IDENTITY_FLAG_EVERY = 30.0
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -102,6 +149,18 @@ class ProctorState:
     baseline_h: Optional[float] = None
 
     warning_count: int = 0
+    object_history: list = field(default_factory=list)   # kinds seen in recent checks
+    start_objects: list = field(default_factory=list)    # phone/book-like things already in view at calibration
+    flagged_places: list = field(default_factory=list)   # [kind, box, last check seen, time flagged]
+    object_checks: int = 0                               # phone/book checks so far
+    object_suspect: bool = False                         # seen in the last check, not yet confirmed
+    # Identity on the server: the face at calibration (face_refs[0], kept
+    # for the whole attempt) plus a few later clear matches, for lighting.
+    face_refs: list = field(default_factory=list)
+    identity_history: list = field(default_factory=list)  # True = did not match, newest last
+    identity_last_check: float = 0.0
+    identity_last_flag: float = 0.0
+    identity_last_sim: Optional[float] = None
     last_face_time: float = field(default_factory=time.time)
     terminated: bool = False
 
@@ -153,8 +212,8 @@ class OpenVINOProctor:
             'sensitivity': 'medium',      # Default to balanced detection
         }
         self.feature_flags = {**defaults, **(feature_flags or {})}
-        print(f"🚀 [OpenVINO Proctor v{PROCTOR_ENGINE_VERSION}] Initialized")
-        print(f"🔧 [OpenVINO] Feature flags: camera={self.feature_flags.get('camera_enabled')}, "
+        log.debug(f"[OpenVINO Proctor v{PROCTOR_ENGINE_VERSION}] Initialized")
+        log.debug(f"[OpenVINO] Feature flags: camera={self.feature_flags.get('camera_enabled')}, "
               f"head_pose={self.feature_flags.get('head_pose')}, "
               f"object_det={self.feature_flags.get('object_detection')}, "
               f"voice={self.feature_flags.get('voice_detection')}")
@@ -167,7 +226,8 @@ class OpenVINOProctor:
         self.fd_compiled = None
         self.hp_compiled = None
         self.obj_net = None
-        self.obj_model_type = None
+        self.obj_detector = None
+        self.reid_compiled = None
         self.degraded = []          # features requested but unavailable
 
         if self.feature_flags.get('camera_enabled') and self.feature_flags.get('face_detection'):
@@ -178,6 +238,10 @@ class OpenVINOProctor:
 
         if self.feature_flags.get('camera_enabled') and self.feature_flags.get('object_detection'):
             self._load_object_detection_model(model_dir, device)
+
+        if self.feature_flags.get('camera_enabled') and self.feature_flags.get('face_detection') \
+                and self.feature_flags.get('identity_check', True):
+            self._load_reid_model(model_dir, device)
 
         self._report_degraded_features(model_dir)
 
@@ -214,10 +278,10 @@ class OpenVINOProctor:
         # Apply max warnings from faculty setting
         self.state.max_warnings = int(self.feature_flags.get('max_warnings', 25))
 
-        print(f"🎛️ [Proctor] Sensitivity={sensitivity}")
-        print(f"   yaw={self.yaw_threshold}° pitch={self.pitch_threshold}° face_conf={self.face_conf}")
-        print(f"   no_face_timeout={self.no_face_timeout}s cooldown={self.warning_cooldown}s deviation_min={self.deviation_min_duration}s")
-        print(f"   max_warnings={self.state.max_warnings} obj_conf={self.object_conf_threshold}")
+        log.debug(f"[Proctor] Sensitivity={sensitivity}")
+        log.debug(f"   yaw={self.yaw_threshold}° pitch={self.pitch_threshold}° face_conf={self.face_conf}")
+        log.debug(f"   no_face_timeout={self.no_face_timeout}s cooldown={self.warning_cooldown}s deviation_min={self.deviation_min_duration}s")
+        log.debug(f"   max_warnings={self.state.max_warnings} obj_conf={self.object_conf_threshold}")
 
         # Evidence capture directory
         os.makedirs(self.state.evidence_dir, exist_ok=True)
@@ -245,17 +309,13 @@ class OpenVINOProctor:
                 'HEAD POSE IS OFF — no model and no fallback; "looking away" will never trigger'
             )
 
-        if self.feature_flags.get('object_detection') and self.obj_net is None:
+        if self.feature_flags.get('object_detection') and self.obj_detector is None:
             self.degraded.append(
-                'object detection is OFF — no YOLO/SSD weights found'
+                'PHONE DETECTION IS OFF — no model in ai_models (yolox_nano.onnx, yolox_tiny.onnx or yolov4-tiny)'
             )
 
         if self.degraded:
-            print("=" * 70)
-            print(f"⚠️  PROCTORING DEGRADED  (model_dir: {model_dir})")
-            for item in self.degraded:
-                print(f"   • {item}")
-            print("=" * 70)
+            log.warning("PROCTORING DEGRADED (model_dir: %s): %s", model_dir, '; '.join(self.degraded))
 
     def _load_face_detection_model(self, model_dir: str, device: str):
         self.fd_compiled = None
@@ -269,7 +329,7 @@ class OpenVINOProctor:
                 def _build():
                     compiled = self.core.compile_model(
                         self.core.read_model(fd_model_path), device)
-                    print("✅ Face detection model compiled (shared)")
+                    log.info("Face detection model compiled (shared)")
                     return compiled
 
                 self.fd_compiled = _cached(f"fd::{fd_model_path}::{device}", _build)
@@ -277,9 +337,9 @@ class OpenVINOProctor:
                 self.fd_output = self.fd_compiled.output(0)
                 _, _, self.fd_h, self.fd_w = self.fd_input.shape
             else:
-                print("⚠️ Face detection model not found — using Haar cascade fallback")
+                log.warning("Face detection model not found — using Haar cascade fallback")
         except Exception as e:
-            print(f"⚠️ Face detection model load failed: {e}")
+            log.warning(f"Face detection model load failed: {e}")
 
         # Haar cascade fallback
         self._face_cascade = None
@@ -291,9 +351,75 @@ class OpenVINOProctor:
                 if self._face_cascade.empty():
                     self._face_cascade = None
                 else:
-                    print("✅ Haar cascade fallback loaded")
+                    log.info("Haar cascade fallback loaded")
             except Exception:
                 pass
+
+    def _load_reid_model(self, model_dir: str, device: str):
+        path = f"{model_dir}/{REID_MODEL}.xml"
+        if not (self.core and os.path.exists(path)):
+            log.warning("Face re-identification model not found: identity is checked in the browser only")
+            return
+        try:
+            self.reid_compiled = _cached(f"reid::{path}::{device}",
+                                         lambda: self.core.compile_model(self.core.read_model(path), device))
+        except Exception as e:
+            log.warning(f"Face re-identification model load failed: {e}")
+
+    def face_embedding(self, frame_bgr, box):
+        """256 numbers for one face, length 1 (cosine = dot product), or None."""
+        if self.reid_compiled is None:
+            return None
+        x1, y1, x2, y2 = box
+        crop = frame_bgr[y1:y2, x1:x2]
+        if crop.size == 0:
+            return None
+        img = cv2.resize(crop, (128, 128)).transpose(2, 0, 1)[np.newaxis].astype(np.float32)
+        v = self.reid_compiled([img])[self.reid_compiled.output(0)].reshape(-1).astype(np.float32)
+        n = float(np.linalg.norm(v))
+        return v / n if n else None
+
+    def set_face_ref(self, ref):
+        """The face from the first calibration (bytes of 256 float32)."""
+        try:
+            v = np.frombuffer(ref, dtype=np.float32)
+        except (TypeError, ValueError):
+            return
+        if v.size == REID_DIM and np.all(np.isfinite(v)):
+            self.state.face_refs = [v.copy()]
+
+    def _identity_check(self, frame, box, now):
+        """One identity check on the student's face. Returns a violation or None.
+
+        Only called with exactly one face near the camera, so a neighbour or
+        a classmate behind is never compared. Mismatch = cosine below
+        IDENTITY_MISMATCH against every reference; flagged when IDENTITY_NEEDED
+        of the last IDENTITY_WINDOW checks mismatch, then not again for
+        IDENTITY_FLAG_EVERY seconds."""
+        st = self.state
+        if not st.face_refs or now - st.identity_last_check < IDENTITY_EVERY:
+            return None
+        if box[2] - box[0] < IDENTITY_MIN_FACE:
+            return None                     # too small or too far to judge
+        emb = self.face_embedding(frame, box)
+        if emb is None:
+            return None
+        st.identity_last_check = now
+        sim = float(max(float(r @ emb) for r in st.face_refs))
+        st.identity_last_sim = sim
+        if sim >= IDENTITY_LEARN:
+            # A clear match: keep it, so a change of light later still matches
+            st.face_refs = st.face_refs[:1] + (st.face_refs[1:] + [emb])[-(IDENTITY_REFS - 1):]
+        st.identity_history = (st.identity_history + [sim < IDENTITY_MISMATCH])[-IDENTITY_WINDOW:]
+        if (sum(st.identity_history) >= IDENTITY_NEEDED
+                and now - st.identity_last_flag >= IDENTITY_FLAG_EVERY):
+            st.identity_last_flag = now
+            st.identity_history = []
+            return {
+                "reason": "The person at the camera does not look like the student who started the exam",
+                "type": "face_mismatch",
+            }
+        return None
 
     def _load_head_pose_model(self, model_dir: str, device: str):
         self.hp_compiled = None
@@ -306,42 +432,21 @@ class OpenVINOProctor:
                 def _build():
                     compiled = self.core.compile_model(
                         self.core.read_model(hp_model_path), device)
-                    print("✅ Head pose model compiled (shared)")
+                    log.info("Head pose model compiled (shared)")
                     return compiled
 
                 self.hp_compiled = _cached(f"hp::{hp_model_path}::{device}", _build)
                 self.hp_input = self.hp_compiled.input(0)
                 _, _, self.hp_h, self.hp_w = self.hp_input.shape
         except Exception as e:
-            print(f"⚠️ Head pose model load failed: {e}")
+            log.warning(f"Head pose model load failed: {e}")
 
     def _load_object_detection_model(self, model_dir: str, device: str):
-        self.obj_net = None
-        self.obj_model_type = None
-
-        try:
-            yolo_cfg = f"{model_dir}/yolov4-tiny.cfg"
-            yolo_weights = f"{model_dir}/yolov4-tiny.weights"
-            if os.path.exists(yolo_cfg) and os.path.exists(yolo_weights):
-                self.obj_net = cv2.dnn.readNetFromDarknet(yolo_cfg, yolo_weights)
-                self.obj_net.setPreferableBackend(cv2.dnn.DNN_BACKEND_OPENCV)
-                self.obj_net.setPreferableTarget(cv2.dnn.DNN_TARGET_CPU)
-                self.obj_model_type = "yolo"
-                self._yolo_output_layers = self.obj_net.getUnconnectedOutLayersNames()
-                print("✅ YOLO object detection model loaded")
-                return
-
-            ssd_proto = f"{model_dir}/MobileNetSSD_deploy.prototxt"
-            ssd_model = f"{model_dir}/MobileNetSSD_deploy.caffemodel"
-            if os.path.exists(ssd_proto) and os.path.exists(ssd_model):
-                self.obj_net = cv2.dnn.readNetFromCaffe(ssd_proto, ssd_model)
-                self.obj_model_type = "ssd"
-                print("✅ MobileNet-SSD object detection model loaded")
-                return
-
-            print("⚠️ No object detection model found — object detection disabled")
-        except Exception as e:
-            print(f"⚠️ Object detection model load failed: {e}")
+        """Phone/book detector: one shared model for every student
+        (object_detector.py), so this costs nothing after the first exam."""
+        from backend.services.proctor_vision import object_detector
+        self.obj_detector = object_detector.get_detector(device)
+        self.obj_net = self.obj_detector            # kept for older checks of "is it loaded"
 
     # ═══════════════════════════════════════════════════════════════════
     # DETECTION HELPERS
@@ -375,10 +480,10 @@ class OpenVINOProctor:
                         continue
                     boxes.append((xmin, ymin, xmax, ymax))
                 if self.state.frame_count % 20 == 0:
-                    print(f"👁️ [FaceDet] {len(boxes)} face(s) found (conf>={conf_thresh})")
+                    log.debug(f"[FaceDet] {len(boxes)} face(s) found (conf>={conf_thresh})")
                 return boxes
             except Exception as e:
-                print(f"⚠️ OpenVINO face detection error: {e}")
+                log.warning(f"OpenVINO face detection error: {e}")
 
         # Haar cascade fallback — tuned for multiple faces
         if self._face_cascade is not None:
@@ -391,10 +496,10 @@ class OpenVINOProctor:
                 )
                 boxes = [(x, y, x + fw, y + fh) for (x, y, fw, fh) in faces]
                 if self.state.frame_count % 20 == 0:
-                    print(f"👁️ [Haar] {len(boxes)} face(s) found")
+                    log.debug(f"[Haar] {len(boxes)} face(s) found")
                 return boxes
             except Exception as e:
-                print(f"⚠️ Haar cascade error: {e}")
+                log.warning(f"Haar cascade error: {e}")
 
         return []
 
@@ -439,81 +544,86 @@ class OpenVINOProctor:
             by, bp = self.state.baseline_yaw, self.state.baseline_pitch
             base = (f"y={by:.1f} p={bp:.1f}" if by is not None and bp is not None
                     else "uncalibrated")
-            print(f"🔄 [HeadPose] yaw={yaw:.1f}° pitch={pitch:.1f}° roll={roll:.1f}° "
+            log.debug(f"[HeadPose] yaw={yaw:.1f}° pitch={pitch:.1f}° roll={roll:.1f}° "
                   f"(baseline: {base})")
 
         return yaw, pitch, roll
 
     def _detect_objects(self, frame_bgr):
-        """Detect prohibited objects (phone, book, laptop). Returns list of dicts."""
-        if self.obj_net is None:
+        """Phones and books in this frame: [{label, kind, score, box}]."""
+        if self.obj_detector is None:
             return []
+        return self.obj_detector.detect(frame_bgr, self.feature_flags.get('sensitivity', 'medium'))
 
-        h, w = frame_bgr.shape[:2]
-        detected = []
-
-        # Faculty-controlled confidence threshold
-        strength = self.feature_flags.get('sensitivity', 'low')
-        conf_thresh = {'high': 0.25, 'medium': 0.35, 'low': 0.45}.get(strength, 0.45)
-
-        # COCO class IDs for YOLO
-        YOLO_PROHIBITED = {
-            67: "cell phone", 73: "book", 63: "laptop",
-            66: "keyboard", 64: "mouse",  # Additional items
-        }
-
-        # MobileNet-SSD doesn't have phone class — skip SSD for object det
-        # SSD class 7 is "car" not "phone". Only YOLO is reliable for phone detection.
-
+    def learn_start_objects(self, frame_bgr):
+        """At calibration (student looking at the screen, desk clear) remember
+        anything phone- or book-like already in view: usually background, such as
+        a PC tower with lit fans, which the detector can mistake for a phone.
+        Later detections in the same place are ignored; anything that appears
+        or moves is still caught. Returns the kinds noted, for the teacher."""
+        if self.obj_detector is None or not self.feature_flags.get('object_detection'):
+            return []
+        from backend.services.proctor_vision.object_detector import LEARN_THRESHOLD
         try:
-            if self.obj_model_type == "yolo":
-                blob = cv2.dnn.blobFromImage(frame_bgr, 1/255.0, (416, 416), swapRB=True, crop=False)
-                self.obj_net.setInput(blob)
-                outs = self.obj_net.forward(self._yolo_output_layers)
-                for out in outs:
-                    for detection in out:
-                        scores = detection[5:]
-                        class_id = int(np.argmax(scores))
-                        confidence = float(scores[class_id])
-                        if confidence < conf_thresh:
-                            continue
-                        if class_id in YOLO_PROHIBITED:
-                            label = YOLO_PROHIBITED[class_id]
-                            print(f"📱 [ObjDet] {label} detected! conf={confidence:.2f} (thresh={conf_thresh})")
-                            detected.append({
-                                "label": label,
-                                "confidence": confidence,
-                                "class_id": class_id,
-                            })
+            found = self.obj_detector.detect(frame_bgr, threshold=LEARN_THRESHOLD)
+        except TypeError:                                   # a detector without the threshold argument
+            found = self._detect_objects(frame_bgr)
+        self.state.start_objects = [(d['kind'], d['box']) for d in found]
+        return [d['kind'] for d in found]
 
-            elif self.obj_model_type == "ssd":
-                blob = cv2.dnn.blobFromImage(cv2.resize(frame_bgr, (300, 300)), 0.007843, (300, 300), 127.5)
-                self.obj_net.setInput(blob)
-                detections = self.obj_net.forward()
-                # MobileNet-SSD PASCAL VOC classes (no phone class!)
-                # But class 20 = tvmonitor which could be a tablet/screen
-                SSD_PROHIBITED = {20: "screen/tablet"}
-                for i in range(detections.shape[2]):
-                    conf = float(detections[0, 0, i, 2])
-                    if conf < conf_thresh:
-                        continue
-                    class_id = int(detections[0, 0, i, 1])
-                    if class_id in SSD_PROHIBITED:
-                        label = SSD_PROHIBITED[class_id]
-                        print(f"📱 [ObjDet-SSD] {label} detected! conf={conf:.2f}")
-                        detected.append({"label": label, "confidence": conf})
+    # A flagged place is forgotten once nothing is seen there for this many
+    # checks in a row, so a phone put away and shown again in the same spot
+    # is flagged again; furniture that is always there is flagged only once.
+    PLACE_MEMORY_CHECKS = 2
+    # Something that stays in view is flagged again after this long
+    PLACE_REFLAG_SEC = 60.0
 
-            if self.state.frame_count % 20 == 0 and not detected:
-                print(f"📱 [ObjDet] No prohibited objects found (thresh={conf_thresh}, model={self.obj_model_type})")
+    # One sighting this clear is enough: a phone held up scored 0.55-0.65 in
+    # a real hall. Weaker ones still need 2 of the last 3 checks.
+    CLEAR_SCORE = 0.5
+    CLEAR_KINDS = ('mobile_phone', 'book')      # a laptop always needs 2 of 3
 
-        except Exception as e:
-            print(f"⚠️ Object detection error: {e}")
+    def _confirmed_objects(self, frame_bgr):
+        """Objects seen clearly once, or in at least 2 of the last 3 checks,
+        so one misread frame (a dark wallet, a calculator) never raises
+        anything. Things that were already in the same place at calibration
+        are background. Sets state.object_suspect when something was seen but
+        not yet confirmed, so the next check comes sooner."""
+        self.state.object_checks += 1
+        check = self.state.object_checks
+        found = [d for d in self._detect_objects(frame_bgr)
+                 if not any(kind == d['kind'] and _iou(box, d['box']) >= 0.3
+                            for kind, box in self.state.start_objects)]
+        history = self.state.object_history
+        history.append({d['kind'] for d in found})
+        del history[:-3]
 
-        return detected
+        # places: [kind, box, last check it was seen, time flagged]
+        now = time.time()
+        places = self.state.flagged_places
+        for d in found:
+            for place in places:
+                if place[0] == d['kind'] and _iou(place[1], d['box']) >= 0.5:
+                    place[2] = check
+        places[:] = [p for p in places if check - p[2] < self.PLACE_MEMORY_CHECKS]
 
-    # ═══════════════════════════════════════════════════════════════════
-    # EVIDENCE CAPTURE — Save frame snapshots for violation review
-    # ═══════════════════════════════════════════════════════════════════
+        confirmed = []
+        for d in sorted(found, key=lambda d: -d['score']):
+            seen_enough = (sum(1 for seen in history if d['kind'] in seen) >= 2
+                           or (d['score'] >= self.CLEAR_SCORE and d['kind'] in self.CLEAR_KINDS))
+            if seen_enough and d['kind'] not in {c['kind'] for c in confirmed}:
+                if not self._can_warn(d['kind']):
+                    continue
+                # One flag per place while it stays there (see PLACE_MEMORY_CHECKS)
+                same = [p for p in places if p[0] == d['kind'] and _iou(p[1], d['box']) >= 0.5]
+                if same and now - max(p[3] for p in same) < self.PLACE_REFLAG_SEC:
+                    continue
+                place = [d['kind'], d['box'], check, now]
+                places.append(place)
+                confirmed.append(dict(d, place=place))
+        self.state.object_suspect = bool(found) and not confirmed and not any(
+            any(p[0] == d['kind'] and _iou(p[1], d['box']) >= 0.5 for p in places) for d in found)
+        return confirmed
 
     def _capture_evidence(self, frame: np.ndarray, violation_type: str) -> Optional[str]:
         """Save frame as evidence for a violation. Returns file path."""
@@ -535,41 +645,43 @@ class OpenVINOProctor:
             )
 
             cv2.imwrite(filepath, annotated)
-            print(f"📸 Evidence saved: {filepath}")
+            log.info(f"Evidence saved: {filepath}")
             return filepath
         except Exception as e:
-            print(f"⚠️ Evidence capture failed: {e}")
+            log.warning(f"Evidence capture failed: {e}")
             return None
 
     # ═══════════════════════════════════════════════════════════════════
     # CORE: Per-type cooldowns — different violations don't block each other
     # ═══════════════════════════════════════════════════════════════════
 
-    def _can_warn(self):
-        """Check if enough time has passed since last warning (global)."""
-        now = time.time()
-        # Global minimum gap: based on sensitivity setting
-        if now - self.state.last_warning_time < self.warning_cooldown:
-            return False
-        return True
+    # Serious cases are never held back long: a phone or another person
+    # shown again after a warning must be caught again quickly.
+    SERIOUS = ('face_mismatch', 'multiple_faces', 'mobile_phone', 'book', 'laptop')
+    # A second face counts only if at least this share of the student's own
+    # face width: background faces in a hall are much smaller (see check_frame)
+    SECOND_FACE_RATIO = {'low': 0.55, 'medium': 0.5, 'high': 0.45}
+    SERIOUS_COOLDOWN = 8.0
 
-    def _can_warn_type(self, violation_type):
-        """Check per-type cooldown — so a face warning doesn't block object detection."""
-        now = time.time()
-        # Global minimum: based on sensitivity
-        if now - self.state.last_warning_time < self.warning_cooldown:
-            return False
-        # Per-type cooldown: same as global cooldown
+    def _cooldown_for(self, violation_type):
+        if violation_type in self.SERIOUS:
+            return min(self.warning_cooldown, self.SERIOUS_COOLDOWN)
+        return self.warning_cooldown
+
+    def _can_warn(self, violation_type="general"):
+        """Per-type cooldown only: a 'no face' warning must never hide a phone
+        or another person seen a moment later."""
         if not hasattr(self.state, '_type_cooldowns'):
             self.state._type_cooldowns = {}
         last_time = self.state._type_cooldowns.get(violation_type, 0)
-        if now - last_time < self.warning_cooldown:
-            return False
-        return True
+        return time.time() - last_time >= self._cooldown_for(violation_type)
+
+    def _can_warn_type(self, violation_type):
+        return self._can_warn(violation_type)
 
     def _issue_warning(self, reason, violation_type="general", frame=None):
         """Issue a single warning. Respects per-type cooldown. Captures evidence image."""
-        if not self._can_warn():
+        if not self._can_warn(violation_type):
             return "NORMAL", {"message": "Cooldown active", "faces_detected": 1}
 
         now = time.time()
@@ -587,6 +699,7 @@ class OpenVINOProctor:
 
         details = {
             "message": reason,
+            "reason": reason,
             "severity": "low",  # Keep severity low — don't scare students
             "violation_type": violation_type,
             "warning_count": self.state.warning_count,
@@ -637,10 +750,10 @@ class OpenVINOProctor:
                     pitch_list.append(pitch)
                     roll_list.append(roll)
                 except Exception as e:
-                    print(f"⚠️ [Calibration] Head pose failed on frame: {e}")
+                    log.warning(f"[Calibration] Head pose failed on frame: {e}")
                     # Still count as good frame for face detection
             except Exception as e:
-                print(f"⚠️ [Calibration] Frame processing error: {e}")
+                log.warning(f"[Calibration] Frame processing error: {e}")
                 continue
 
         # Set head pose baseline (use measured values or defaults)
@@ -648,13 +761,13 @@ class OpenVINOProctor:
             self.state.baseline_yaw = float(np.mean(yaw_list))
             self.state.baseline_pitch = float(np.mean(pitch_list))
             self.state.baseline_roll = float(np.mean(roll_list))
-            print(f"✅ [Calibration] Head pose baseline: yaw={self.state.baseline_yaw:.1f} pitch={self.state.baseline_pitch:.1f}")
+            log.info(f"[Calibration] Head pose baseline: yaw={self.state.baseline_yaw:.1f} pitch={self.state.baseline_pitch:.1f}")
         else:
             # Default baseline — assume looking straight at camera
             self.state.baseline_yaw = 0.0
             self.state.baseline_pitch = 0.0
             self.state.baseline_roll = 0.0
-            print(f"⚠️ [Calibration] Using default head pose baseline (0,0,0)")
+            log.warning(f"[Calibration] Using default head pose baseline (0,0,0)")
 
         # Set face position baseline
         if centers_x:
@@ -677,7 +790,7 @@ class OpenVINOProctor:
         self.state.frame_count = 0
 
         msg = f"Calibration successful (faces={len(centers_x)}, headpose={'yes' if yaw_list else 'default'})"
-        print(f"✅ [Calibration] {msg}")
+        log.info(f"[Calibration] {msg}")
         return True, msg
 
     # ═══════════════════════════════════════════════════════════════════
@@ -702,7 +815,7 @@ class OpenVINOProctor:
             self.state.baseline_yaw = 0.0
             self.state.baseline_pitch = 0.0
             self.state.baseline_roll = 0.0
-            print("⚠️ [check_frame] No calibration — using default baseline (0,0,0)")
+            log.warning("[check_frame] No calibration — using default baseline (0,0,0)")
 
         # Collect all violations found in this frame
         violations_found = []
@@ -710,57 +823,77 @@ class OpenVINOProctor:
         face_crop = None
 
         try:
-            # ── Check 1: Face Detection (if enabled) ──
-            if self.feature_flags.get('face_detection', True):
-                boxes = self._detect_faces(frame)
-
-                if not boxes:
-                    # Only warn after timeout
-                    if now - self.state.last_face_time > self.no_face_timeout:
-                        violations_found.append({
-                            "reason": "No face detected — please face the camera",
-                            "type": "no_face",
-                        })
-                    else:
-                        # Brief no-face, don't run other checks
-                        return "NO_FACE", {
-                            "message": "Face temporarily not visible",
-                            "faces_detected": 0,
-                        }
-                else:
-                    self.state.last_face_time = now
-                    faces_detected = len(boxes)
-
-                    # Multiple faces
-                    if faces_detected > 1:
-                        violations_found.append({
-                            "reason": f"Multiple faces detected ({faces_detected})",
-                            "type": "multiple_faces",
-                        })
-
-                    # Get largest face for further analysis
-                    box = max(boxes, key=lambda b: (b[2] - b[0]) * (b[3] - b[1]))
-                    x1, y1, x2, y2 = box
-                    face_crop = frame[y1:y2, x1:x2]
-                    if face_crop.size == 0:
-                        face_crop = None
-            else:
+            if not self.feature_flags.get('face_detection', True):
                 return "NORMAL", {"message": "Camera monitoring disabled", "faces_detected": 0}
 
-            # ── Check 2: Object Detection (if enabled) — run EVERY frame ──
+            # ── Phone / book first, on every frame ──
+            # A phone held up to the camera usually hides the face, so this
+            # must not depend on a face being found. Confirmed over 2 of 3 checks.
             if self.feature_flags.get('object_detection', False):
-                objects = self._detect_objects(frame)
-                for obj in objects:
-                    label = obj["label"]
-                    if label == "person":
-                        continue
+                for obj in self._confirmed_objects(frame):
+                    marked = frame.copy()
+                    x1, y1, x2, y2 = obj['box']
+                    cv2.rectangle(marked, (x1, y1), (x2, y2), (0, 0, 255), 2)
+                    cv2.putText(marked, f"{obj['label']} {obj['score']:.2f}", (x1, max(15, y1 - 6)),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255), 1)
                     violations_found.append({
-                        "reason": f"{label.title()} detected — please remove it",
-                        "type": label.replace(" ", "_"),
+                        "reason": f"{obj['label']} in view — please put it away",
+                        "type": obj['kind'],
+                        "frame": marked,
+                        "place": obj.get('place'),
                     })
                     break  # One object warning per frame is enough
 
-            # ── Check 3: Head Pose (if enabled and we have a face) ──
+            # ── Face Detection ──
+            boxes = self._detect_faces(frame)
+
+            if not boxes:
+                # Only warn after timeout
+                if now - self.state.last_face_time > self.no_face_timeout:
+                    violations_found.append({
+                        "reason": "No face detected — please face the camera",
+                        "type": "no_face",
+                    })
+                elif not violations_found:
+                    # Brief no-face and nothing else: don't run other checks
+                    return "NO_FACE", {
+                        "message": "Face temporarily not visible",
+                        "faces_detected": 0,
+                    }
+            else:
+                self.state.last_face_time = now
+                faces_detected = len(boxes)
+
+                # Multiple faces: only someone close to the camera counts.
+                # In a lecture hall classmates in the rows behind are always
+                # in view; their faces measured 9-42% of the student's own
+                # width, someone at the student's side 92% (Dec 2026).
+                main_w = max(b[2] - b[0] for b in boxes)
+                ratio = self.SECOND_FACE_RATIO.get(self.feature_flags.get('sensitivity', 'low'), 0.5)
+                near = [b for b in boxes if (b[2] - b[0]) >= ratio * main_w]
+                if len(near) > 1:
+                    violations_found.append({
+                        "reason": f"Another person close to the camera ({len(near)} faces)",
+                        "type": "multiple_faces",
+                    })
+
+                # Get largest face for further analysis
+                box = max(boxes, key=lambda b: (b[2] - b[0]) * (b[3] - b[1]))
+
+                # Still the same student? (only with one face near the camera)
+                if len(near) == 1 and self.reid_compiled is not None:
+                    try:
+                        found = self._identity_check(frame, box, now)
+                        if found:
+                            violations_found.append(found)
+                    except Exception as e:
+                        log.warning(f"Identity check error: {e}")
+                x1, y1, x2, y2 = box
+                face_crop = frame[y1:y2, x1:x2]
+                if face_crop.size == 0:
+                    face_crop = None
+
+            # ── Head Pose (if enabled and we have a face) ──
             if self.feature_flags.get('head_pose', False) and face_crop is not None:
                 try:
                     yaw, pitch, roll = self._estimate_head_pose(face_crop)
@@ -791,16 +924,24 @@ class OpenVINOProctor:
                         self.state.baseline_pitch = (1 - alpha) * self.state.baseline_pitch + alpha * pitch
                         self.state.baseline_roll = (1 - alpha) * self.state.baseline_roll + alpha * roll
                 except Exception as e:
-                    print(f"⚠️ Head pose estimation error: {e}")
+                    log.warning(f"Head pose estimation error: {e}")
 
             # ── Process violations: issue the FIRST one that passes its per-type cooldown ──
             if violations_found:
+                # Most serious first: another person or a phone must never be
+                # hidden behind a 'no face' that the phone itself caused.
+                violations_found.sort(key=lambda v: VIOLATION_PRIORITY.get(v["type"], 5))
                 for v in violations_found:
                     if self._can_warn_type(v["type"]):
+                        # An object not reported this time must not count as
+                        # flagged: forget its place so the next check can.
+                        for other in violations_found:
+                            if other is not v and other.get("place") in self.state.flagged_places:
+                                self.state.flagged_places.remove(other["place"])
                         return self._issue_warning(
                             v["reason"],
                             violation_type=v["type"],
-                            frame=frame
+                            frame=v.get("frame", frame)
                         )
                 # All violations are on cooldown — return normal
                 return "NORMAL", {"message": "Cooldown active", "faces_detected": faces_detected}
@@ -812,7 +953,7 @@ class OpenVINOProctor:
             }
 
         except Exception as e:
-            print(f"⚠️ check_frame error: {e}")
+            log.warning(f"check_frame error: {e}")
             return "ERROR", {"message": f"Processing error: {str(e)}"}
 
     # ═══════════════════════════════════════════════════════════════════

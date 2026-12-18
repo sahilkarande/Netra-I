@@ -21,6 +21,8 @@ from typing import Dict, List, Optional, Tuple
 
 from backend.models import Exam
 
+from backend.services.time_service import local_to_utc
+
 ACCESS_KEY_LENGTH = 8
 # No O/0/I/1 — these get read aloud in a hall and mistyped.
 ACCESS_KEY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
@@ -63,6 +65,25 @@ def _as_float(value, fallback):
         return fallback
 
 
+MIN_YEAR, MAX_YEAR = 2000, 2099         # a mistyped year (e.g. 202615) is refused, not dropped
+
+
+def read_window(form):
+    """The opening and closing times of a form, in the hall's local time -> (start UTC, end UTC,
+    errors). Blank stays None; a mistyped date is an error, never dropped."""
+    errors = []
+    for key, label in (('start_time', 'opening'), ('end_time', 'closing')):
+        raw = str(form.get(key) or '').strip()
+        when = _as_datetime(raw)
+        if raw and (when is None or not MIN_YEAR <= when.year <= MAX_YEAR):
+            errors.append(f'The {label} time is not a valid date. Check the year.')
+    starts_at = local_to_utc(_as_datetime(form.get('start_time')))
+    ends_at = local_to_utc(_as_datetime(form.get('end_time')))
+    if starts_at and ends_at and ends_at <= starts_at:
+        errors.append('The exam window must end after it starts.')
+    return starts_at, ends_at, errors
+
+
 def _as_datetime(value) -> Optional[datetime]:
     """Read an ``<input type="datetime-local">`` value."""
     if not value:
@@ -87,16 +108,20 @@ def build_proctor_settings(form: Dict) -> dict:
     field names are still honoured so a simpler caller — a script, a test, a
     future API — does not have to construct JSON.
     """
+    from backend.services import proctor_rules
+
     settings = dict(Exam.PROCTOR_DEFAULTS)
 
     raw = form.get('proctor_settings_json')
+    given = {}
     if raw:
         try:
             parsed = json.loads(raw)
             if isinstance(parsed, dict):
-                settings.update(parsed)
+                given = parsed
         except (ValueError, TypeError):
             pass
+    settings.update(given)
 
     for key in ('camera_enabled', 'face_detection', 'head_pose',
                 'object_detection', 'voice_detection', 'tab_switch'):
@@ -114,15 +139,32 @@ def build_proctor_settings(form: Dict) -> dict:
     if sensitivity not in SENSITIVITY_PRESETS:
         sensitivity = 'medium'
     settings['sensitivity'] = sensitivity
+    # The preset sets the timings unless the caller gave its own
     for key, value in SENSITIVITY_PRESETS[sensitivity].items():
-        settings.setdefault(key, value)
+        if key not in given:
+            settings[key] = value
 
-    settings['max_warnings'] = max(1, _as_int(
-        form.get('max_warnings', settings.get('max_warnings')), 25))
-    settings['max_tab_switches'] = max(0, _as_int(
-        form.get('max_tab_switches', settings.get('max_tab_switches')), 5))
+    for key in ('max_warnings', 'max_tab_switches'):
+        if key in form:
+            settings[key] = form.get(key)
+    return proctor_rules.normalise(settings)
 
-    return settings
+
+def proctor_errors(form: Dict) -> List[str]:
+    """Limits outside their range, checked before normalise() clamps them."""
+    from backend.services import proctor_rules
+    raw = {}
+    try:
+        parsed = json.loads(form.get('proctor_settings_json') or '{}')
+        raw = parsed if isinstance(parsed, dict) else {}
+    except (ValueError, TypeError):
+        pass
+    values = dict(raw)
+    values.update({
+        'max_warnings': form.get('max_warnings', raw.get('max_warnings', proctor_rules.WARNINGS_DEFAULT)),
+        'max_tab_switches': form.get('max_tab_switches', raw.get('max_tab_switches', proctor_rules.TABS_DEFAULT)),
+    })
+    return proctor_rules.range_errors(values)
 
 
 # ── Validation ──────────────────────────────────────────────────────────────
@@ -162,10 +204,11 @@ def validate(form: Dict) -> Tuple[List[str], dict]:
     if redirect_to not in ('results', 'dashboard'):
         redirect_to = 'results'
 
-    starts_at = _as_datetime(form.get('start_time'))
-    ends_at = _as_datetime(form.get('end_time'))
-    if starts_at and ends_at and ends_at <= starts_at:
-        errors.append('The exam window must end after it starts.')
+    # The form holds the hall's wall-clock time; the database holds UTC
+    starts_at, ends_at, window_errors = read_window(form)
+    errors.extend(window_errors)
+
+    errors.extend(proctor_errors(form))
 
     cleaned = {
         'title': title,
@@ -177,6 +220,7 @@ def validate(form: Dict) -> Tuple[List[str], dict]:
         'start_time': starts_at,
         'end_time': ends_at,
         'randomize_questions': parse_bool(form.get('randomize_questions'), True),
+        'allow_calculator': parse_bool(form.get('allow_calculator'), False),
         'show_results_immediately': parse_bool(form.get('show_results_immediately'), True),
         'is_active': parse_bool(form.get('is_active'), True),
         'allow_all_students': parse_bool(form.get('allow_all_students'), True),
@@ -217,6 +261,7 @@ def build_exam(form: Dict, creator, defaults_from_user: bool = True) -> Tuple[Li
         end_time=data['end_time'],
         allow_all_students=data['allow_all_students'],
         randomize_questions=data['randomize_questions'],
+        allow_calculator=data['allow_calculator'],
         show_results_immediately=data['show_results_immediately'],
         show_leaderboard=show_leaderboard,
         results_published=results_published,
@@ -257,4 +302,5 @@ def summarise(exam: Exam) -> dict:
         'access_key': exam.access_key,
         'proctoring': active,
         'randomize_questions': bool(exam.randomize_questions),
+        'allow_calculator': bool(exam.allow_calculator),
     }

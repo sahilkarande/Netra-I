@@ -1,0 +1,127 @@
+{
+  "title": "SQL Practical · Set 1",
+  "about": "Twelve SQL questions on one company database (departments, employees, projects, assignments). Upload on an exam's 'Add questions' page. Every question shares the tables and the three test cases below: the first is the sample students see, the other two are hidden and decide the marks with it. An answer is right when its result matches the 'answer' query's result on all three, however it is written. Runs on SQLite.",
+  "total_points": 36,
+  "tables": "CREATE TABLE departments (\n  dept_id   INTEGER PRIMARY KEY,\n  dept_name TEXT NOT NULL,\n  location  TEXT\n);\nCREATE TABLE employees (\n  emp_id     INTEGER PRIMARY KEY,\n  name       TEXT NOT NULL,\n  dept_id    INTEGER REFERENCES departments(dept_id),\n  manager_id INTEGER REFERENCES employees(emp_id),\n  job        TEXT,\n  salary     REAL,\n  hire_date  TEXT,          -- 'YYYY-MM-DD'\n  commission REAL\n);\nCREATE TABLE projects (\n  project_id   INTEGER PRIMARY KEY,\n  project_name TEXT NOT NULL,\n  dept_id      INTEGER REFERENCES departments(dept_id),\n  budget       REAL\n);\nCREATE TABLE assignments (\n  emp_id     INTEGER REFERENCES employees(emp_id),\n  project_id INTEGER REFERENCES projects(project_id),\n  hours      INTEGER,\n  PRIMARY KEY (emp_id, project_id)\n);",
+  "test_cases": [
+    {
+      "name": "Sample",
+      "data": "INSERT INTO departments VALUES\n  (10, 'Development', 'Pune'),\n  (20, 'Testing',     'Mumbai'),\n  (30, 'Support',     'Pune'),\n  (40, 'Research',    'Bengaluru');\nINSERT INTO employees VALUES\n  (1, 'Asha Patil',  10, NULL, 'Manager',   95000, '2019-04-01', NULL),\n  (2, 'Ravi Kumar',  10, 1,    'Developer', 62000, '2021-07-15', NULL),\n  (3, 'Meera Joshi', 10, 1,    'Developer', 71000, '2020-01-10', 5000),\n  (4, 'Sanjay Rao',  20, 1,    'Tester',    48000, '2022-03-01', NULL),\n  (5, 'Neha Shah',   20, 4,    'Tester',    52000, '2021-11-20', 2000),\n  (6, 'Kiran Desai', 30, 1,    'Support',   39000, '2023-06-05', NULL),\n  (7, 'Pooja Nair',  30, 6,    'Support',   41000, '2022-09-12', 1500);\nINSERT INTO projects VALUES\n  (101, 'Exam Portal', 10, 500000),\n  (102, 'Proctor AI',  10, 750000),\n  (103, 'Test Suite',  20, 200000),\n  (104, 'Help Desk',   30, NULL),\n  (105, 'Lab Setup',   40, 90000);\nINSERT INTO assignments VALUES\n  (2, 101, 120), (3, 101, 80), (3, 102, 150),\n  (4, 103, 90),  (5, 103, 60), (5, 101, 30),\n  (7, 104, 40);"
+    },
+    {
+      "name": "Hidden: another company",
+      "data": "-- other ids (catches hard-coded ids), salary ties, an employee with no department,\n-- a salary exactly 50000, an empty department, projects with nobody on them\nINSERT INTO departments VALUES\n  (11, 'Development', 'Delhi'),\n  (25, 'Testing',     'Pune'),\n  (33, 'Support',     'Chennai'),\n  (47, 'Design',      'Pune'),\n  (52, 'Research',    'Mumbai');\nINSERT INTO employees VALUES\n  (1, 'Vikram Sethi', 11,   NULL, 'Manager',    120000, '2018-02-11', 10000),\n  (2, 'Rahul Verma',  11,   1,    'Developer',   70000, '2020-05-19', NULL),\n  (3, 'Anita Gupta',  11,   1,    'Developer',   70000, '2021-08-30', NULL),\n  (4, 'Farah Khan',   11,   2,    'Intern',      25000, '2024-01-08', NULL),\n  (5, 'Deepak Iyer',  25,   1,    'Tester',      55000, '2019-12-01', 3000),\n  (6, 'Sunita Rao',   25,   5,    'Tester',      50000, '2021-03-14', NULL),\n  (7, 'Arjun Mehta',  33,   1,    'Support',     45000, '2020-07-07', NULL),\n  (8, 'Lata Pillai',  47,   1,    'Designer',    65000, '2022-10-10', 4000),\n  (9, 'Omar Sheikh',  NULL, 1,    'Consultant',  80000, '2023-04-04', NULL);\nINSERT INTO projects VALUES\n  (201, 'Mobile App', 11, 900000),\n  (202, 'Load Tests', 25, 150000),\n  (203, 'Chatbot',    33, 300000),\n  (204, 'Brand Kit',  47, NULL),\n  (205, 'Data Lake',  11, 600000);\nINSERT INTO assignments VALUES\n  (2, 201, 200), (3, 201, 100), (4, 201, 50),\n  (5, 202, 80),  (6, 202, 80),\n  (7, 203, 60),  (7, 201, 25), (5, 203, 15),\n  (9, 205, 0);"
+    },
+    {
+      "name": "Hidden: ties and repeats",
+      "data": "-- two people with the same name, three-way salary ties, a department of one,\n-- a manager chain, several Support staff on a project, a Tester on another team's project\nINSERT INTO departments VALUES\n  (5, 'Development', 'Pune'),\n  (6, 'Testing',     'Pune'),\n  (7, 'Support',     'Pune');\nINSERT INTO employees VALUES\n  (1, 'Amit Shah',   5, NULL, 'Director',  150000, '2015-01-01', 20000),\n  (2, 'Amit Shah',   7, 1,    'Support',    30000, '2023-02-02', NULL),\n  (3, 'Bela Das',    5, 1,    'Developer',  90000, '2019-09-09', NULL),\n  (4, 'Chetan Roy',  5, 3,    'Developer',  90000, '2019-03-03', 1000),\n  (5, 'Divya Menon', 6, 1,    'Tester',     60000, '2019-05-05', NULL),\n  (6, 'Esha Kapoor', 7, 2,    'Support',    32000, '2023-08-08', 500),\n  (7, 'Gaurav Jain', 7, 2,    'Support',    32000, '2024-11-11', NULL),\n  (8, 'Hema Kulkarni', 5, 3,  'Developer',  85000, '2022-12-12', NULL);\nINSERT INTO projects VALUES\n  (301, 'Core API',  5, 1000000),\n  (302, 'Ticketing', 7, 50000);\nINSERT INTO assignments VALUES\n  (3, 301, 300), (4, 301, 250), (8, 301, 10),\n  (6, 302, 120), (7, 302, 20), (5, 301, 40);"
+    }
+  ],
+  "questions": [
+    {
+      "section": "SQL Practical",
+      "type": "sql",
+      "mode": "select",
+      "question": "List the name and salary of every employee who earns more than 50000. Show the highest salary first; employees with the same salary in alphabetical order of name.",
+      "points": 2,
+      "answer": "SELECT name, salary\nFROM employees\nWHERE salary > 50000\nORDER BY salary DESC, name;",
+      "order_matters": true
+    },
+    {
+      "section": "SQL Practical",
+      "type": "sql",
+      "mode": "select",
+      "question": "Show every department's name and the number of employees in it. Departments with no employees must appear with 0.",
+      "points": 2,
+      "answer": "SELECT d.dept_name, COUNT(e.emp_id)\nFROM departments d\nLEFT JOIN employees e ON e.dept_id = d.dept_id\nGROUP BY d.dept_id, d.dept_name;"
+    },
+    {
+      "section": "SQL Practical",
+      "type": "sql",
+      "mode": "select",
+      "question": "For each department that has more than one employee, show the dept_id and the average salary rounded to 2 decimal places.",
+      "points": 3,
+      "answer": "SELECT dept_id, ROUND(AVG(salary), 2)\nFROM employees\nWHERE dept_id IS NOT NULL\nGROUP BY dept_id\nHAVING COUNT(*) > 1;"
+    },
+    {
+      "section": "SQL Practical",
+      "type": "sql",
+      "mode": "select",
+      "question": "List every employee's name next to their manager's name (columns: employee, manager). Employees who have no manager must still appear, with NULL as the manager.",
+      "points": 3,
+      "answer": "SELECT e.name AS employee, m.name AS manager\nFROM employees e\nLEFT JOIN employees m ON m.emp_id = e.manager_id;"
+    },
+    {
+      "section": "SQL Practical",
+      "type": "sql",
+      "mode": "select",
+      "question": "Find the employees who earn more than the average salary of their own department. Show name, dept_id and salary.",
+      "points": 3,
+      "answer": "SELECT e.name, e.dept_id, e.salary\nFROM employees e\nWHERE e.salary > (SELECT AVG(x.salary) FROM employees x WHERE x.dept_id = e.dept_id);"
+    },
+    {
+      "section": "SQL Practical",
+      "type": "sql",
+      "mode": "select",
+      "question": "Show the names of the employees who are not working on any project.",
+      "points": 3,
+      "answer": "SELECT e.name\nFROM employees e\nWHERE NOT EXISTS (SELECT 1 FROM assignments a WHERE a.emp_id = e.emp_id);"
+    },
+    {
+      "section": "SQL Practical",
+      "type": "sql",
+      "mode": "select",
+      "question": "For each project show the project_name, the number of employees working on it and their total hours. Projects with nobody assigned must appear with 0 employees and 0 hours.",
+      "points": 4,
+      "answer": "SELECT p.project_name, COUNT(a.emp_id), COALESCE(SUM(a.hours), 0)\nFROM projects p\nLEFT JOIN assignments a ON a.project_id = p.project_id\nGROUP BY p.project_id, p.project_name;"
+    },
+    {
+      "section": "SQL Practical",
+      "type": "sql",
+      "mode": "select",
+      "question": "Rank the employees by salary within each department: the highest salary gets rank 1, equal salaries share a rank, and the next rank skips (1, 2, 2, 4). Show dept_id, name, salary and the rank. Leave out employees without a department.",
+      "points": 4,
+      "answer": "SELECT dept_id, name, salary,\n       RANK() OVER (PARTITION BY dept_id ORDER BY salary DESC) AS salary_rank\nFROM employees\nWHERE dept_id IS NOT NULL;"
+    },
+    {
+      "section": "SQL Practical",
+      "type": "sql",
+      "mode": "select",
+      "question": "Show each employee's total pay: salary plus commission, counting a missing commission as 0. Show name and total pay, highest total first; equal totals in alphabetical order of name.",
+      "points": 3,
+      "answer": "SELECT name, salary + COALESCE(commission, 0) AS total_pay\nFROM employees\nORDER BY total_pay DESC, name;",
+      "order_matters": true
+    },
+    {
+      "section": "SQL Practical",
+      "type": "sql",
+      "mode": "select",
+      "question": "How many employees joined in each year? Show the year as text (for example '2021') and the number of employees who joined that year, oldest year first.",
+      "points": 3,
+      "answer": "SELECT strftime('%Y', hire_date) AS join_year, COUNT(*)\nFROM employees\nGROUP BY join_year\nORDER BY join_year;",
+      "order_matters": true
+    },
+    {
+      "section": "SQL Practical",
+      "type": "sql",
+      "mode": "modify",
+      "question": "Give every employee of the Testing department a 10% salary raise. Find the department by its name, not its number.",
+      "points": 3,
+      "answer": "UPDATE employees\nSET salary = salary * 1.10\nWHERE dept_id = (SELECT dept_id FROM departments WHERE dept_name = 'Testing');",
+      "check_tables": [
+        "employees"
+      ]
+    },
+    {
+      "section": "SQL Practical",
+      "type": "sql",
+      "mode": "modify",
+      "question": "Delete all project assignments of the employees who work in the Support department. Find the department by its name.",
+      "points": 3,
+      "answer": "DELETE FROM assignments\nWHERE emp_id IN (\n  SELECT e.emp_id\n  FROM employees e\n  JOIN departments d ON d.dept_id = e.dept_id\n  WHERE d.dept_name = 'Support'\n);",
+      "check_tables": [
+        "assignments"
+      ]
+    }
+  ]
+}

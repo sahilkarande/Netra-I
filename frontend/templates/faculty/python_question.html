@@ -1,0 +1,160 @@
+{% extends "layouts/app.html" %}
+{% import 'components/ui.html' as ui %}
+
+{% set heading = 'Edit Python question' if question else 'New Python question' %}
+{% block title %}{{ heading }} · {{ exam.title }}{% endblock %}
+{% block topbar_title %}<b>{{ heading }}</b> · {{ exam.title }}{% endblock %}
+
+{% block content %}
+{% call ui.page_header(heading, exam.title) %}
+  {{ ui.button('Back to the questions' if exam.is_practical else 'Exam page', href=back, icon='arrow-left') }}
+{% endcall %}
+
+<script type="application/json" id="pyqData">{{ data|tojson }}</script>
+
+<div class="nx-sqlq" id="pyq"
+     data-save-url="{{ url_for('python_questions.save_python_question', exam_id=exam.id, question_id=question.id) if question else url_for('python_questions.save_python_question', exam_id=exam.id) }}"
+     data-check-url="{{ url_for('python_questions.check_python') }}"
+     {% if question %}data-delete-url="{{ url_for('python_questions.delete_python_question', exam_id=exam.id, question_id=question.id) }}"{% endif %}
+     data-max-cases="{{ limits.cases }}">
+
+  <nav class="nx-sqlq__steps nx-enter" aria-label="Steps">
+    <ol>
+      <li><button type="button" data-go="1" aria-current="step"><span class="nx-sqlq__n">1</span><span>Question</span></button></li>
+      <li><button type="button" data-go="2"><span class="nx-sqlq__n">2</span><span>Test inputs</span></button></li>
+      <li><button type="button" data-go="3"><span class="nx-sqlq__n">3</span><span>Correct program</span></button></li>
+      <li><button type="button" data-go="4"><span class="nx-sqlq__n">4</span><span>Check &amp; save</span></button></li>
+    </ol>
+  </nav>
+
+  {% if not sandbox %}
+  <div class="nx-sqlq__note" role="note"><i class="bi bi-exclamation-triangle" aria-hidden="true"></i>
+    <span>The Python sandbox (bubblewrap) is not available on this server, so programs cannot be checked or marked. Ask the administrator to install it.</span></div>
+  {% endif %}
+  {% if answered %}
+  <div class="nx-sqlq__note" role="note"><i class="bi bi-exclamation-triangle" aria-hidden="true"></i>
+    <span>Students have answered this question. Saving a change re-marks everyone's answers to it.</span></div>
+  {% endif %}
+
+  <div class="nx-sqlq__layout">
+    <div class="nx-sqlq__main">
+
+      <section class="nx-panel nx-sqlq__step" data-step="1" aria-labelledby="s1-title">
+        <div class="nx-panel__head">
+          <div>
+            <h2 class="nx-panel__title" id="s1-title">What should the program do?</h2>
+            <span class="nx-panel__sub">Say what it reads (from input) and exactly what it prints.</span>
+          </div>
+        </div>
+        <div class="nx-panel__body nx-form">
+          <div class="nx-field">
+            <label class="nx-label" for="pyText">Question</label>
+            <textarea id="pyText" class="nx-input nx-textarea" rows="5" maxlength="5000"
+                      placeholder="e.g. Read a number n and print the squares of 1 to n, one per line."></textarea>
+          </div>
+          <div class="nx-sqlq__row">
+            <div class="nx-field">
+              <label class="nx-label" for="pyPoints">Points</label>
+              <input id="pyPoints" class="nx-input" type="number" min="0.5" max="100" step="0.5">
+            </div>
+            <div class="nx-field">
+              <label class="nx-label" for="pySection">Section <span class="nx-label__aside">optional</span></label>
+              <input id="pySection" class="nx-input" maxlength="80" placeholder="e.g. Python">
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="nx-panel nx-sqlq__step" data-step="2" aria-labelledby="s2-title" hidden>
+        <div class="nx-panel__head">
+          <div>
+            <h2 class="nx-panel__title" id="s2-title">Test inputs</h2>
+            <span class="nx-panel__sub">What the program reads (stdin) in each case. The first is the sample students see and try; the others are hidden. Leave an input empty if the program reads nothing.</span>
+          </div>
+          <div class="nx-panel__actions">
+            <button type="button" class="nx-btn nx-btn--secondary nx-btn--sm" id="pyAddCase"><i class="bi bi-plus-lg" aria-hidden="true"></i><span>Add hidden case</span></button>
+          </div>
+        </div>
+        <ol class="nx-panel__body nx-sqlq__cases" id="pyCases"></ol>
+      </section>
+
+      <section class="nx-panel nx-sqlq__step" data-step="3" aria-labelledby="s3-title" hidden>
+        <div class="nx-panel__head">
+          <div>
+            <h2 class="nx-panel__title" id="s3-title">Correct program</h2>
+            <span class="nx-panel__sub">Its output on each input is the expected output. Students pass when their output is the same, however they write the program.</span>
+          </div>
+        </div>
+        <div class="nx-panel__body nx-form">
+          <label class="nx-visually-hidden" for="pySolution">Correct program</label>
+          <textarea id="pySolution" class="nx-input nx-textarea nx-code-input" rows="10" spellcheck="false"
+                    placeholder="n = int(input())&#10;for i in range(1, n + 1):&#10;    print(i * i)"></textarea>
+          <div class="nx-field">
+            <label class="nx-label" for="pyStarter">Starting code for students <span class="nx-label__aside">optional</span></label>
+            <textarea id="pyStarter" class="nx-input nx-textarea nx-code-input" rows="3" spellcheck="false"
+                      placeholder="# Read n here"></textarea>
+          </div>
+          <span class="nx-label">How outputs are compared</span>
+          <div class="nx-choice nx-sqlq__opts" role="group" aria-label="How outputs are compared">
+            <label class="nx-choice__item"><input type="checkbox" id="opt_ignore_case"><span><b>Ignore upper/lower case</b><small>'YES' counts as 'yes'</small></span></label>
+            <label class="nx-choice__item"><input type="checkbox" id="opt_ignore_spaces"><span><b>Ignore extra spaces</b><small>'a  b' counts as 'a b'</small></span></label>
+            <label class="nx-choice__item"><input type="checkbox" id="opt_partial"><span><b>Part marks</b><small>Per test case passed, else all or nothing</small></span></label>
+            <label class="nx-choice__item"><input type="checkbox" id="opt_show_expected"><span><b>Show the sample's expected output</b><small>Students compare as they try</small></span></label>
+          </div>
+          <p class="nx-help">Trailing spaces and blank lines at the end never matter. Each run gets {{ limits.time|int }} s and {{ limits.memory }} MB, no files outside its own folder, no network and no other programs.</p>
+        </div>
+      </section>
+
+      <section class="nx-panel nx-sqlq__step" data-step="4" aria-labelledby="s4-title" hidden>
+        <div class="nx-panel__head">
+          <div>
+            <h2 class="nx-panel__title" id="s4-title">Check and save</h2>
+            <span class="nx-panel__sub">Runs in the sandbox on the server, exactly the way answers will be marked.</span>
+          </div>
+          <div class="nx-panel__actions">
+            <button type="button" class="nx-btn nx-btn--secondary nx-btn--sm" id="pyRun"><i class="bi bi-arrow-repeat" aria-hidden="true"></i><span>Run again</span></button>
+          </div>
+        </div>
+        <div class="nx-panel__body nx-sqlq__check">
+          <div class="nx-sqlq__out" id="pyOut" aria-live="polite"></div>
+          <div class="nx-sqlq__trial nx-form">
+            <div class="nx-field">
+              <label class="nx-label" for="pyTrial">Try a student's answer <span class="nx-label__aside">optional</span></label>
+              <textarea id="pyTrial" class="nx-input nx-textarea nx-code-input" rows="6" spellcheck="false"
+                        placeholder="A different (or wrong) program, to see how it would be marked"></textarea>
+            </div>
+            <button type="button" class="nx-btn nx-btn--ghost" id="pyTry"><i class="bi bi-clipboard-check" aria-hidden="true"></i><span>Mark this answer</span></button>
+          </div>
+        </div>
+      </section>
+
+      <ul class="nx-sqlq__errors" id="pyErrors" role="alert" hidden></ul>
+
+      <div class="nx-sqlq__nav">
+        <button type="button" class="nx-btn nx-btn--ghost" id="pyBack" hidden><i class="bi bi-arrow-left" aria-hidden="true"></i><span>Back</span></button>
+        {% if question %}
+        <button type="button" class="nx-btn nx-btn--ghost" id="pyDelete" data-nx-confirm="Delete this question?"><i class="bi bi-trash3" aria-hidden="true"></i><span>Delete</span></button>
+        {% endif %}
+        <span class="nx-sqlq__nav-gap"></span>
+        <button type="button" class="nx-btn nx-btn--primary" id="pyNext"><span>Next</span><i class="bi bi-arrow-right" aria-hidden="true"></i></button>
+        <button type="button" class="nx-btn nx-btn--primary" id="pySave" hidden><i class="bi bi-check2" aria-hidden="true"></i><span>Save question</span></button>
+      </div>
+    </div>
+
+    <aside class="nx-panel nx-sqlq__summary" aria-labelledby="sum-title">
+      <div class="nx-panel__head"><h2 class="nx-panel__title" id="sum-title">Summary</h2></div>
+      <dl class="nx-panel__body nx-sqlq__facts">
+        <div><dt>Question</dt><dd data-sum="text">—</dd></div>
+        <div><dt>Test cases</dt><dd data-sum="cases">—</dd></div>
+        <div><dt>Points</dt><dd data-sum="points">—</dd></div>
+        <div><dt>Correct program</dt><dd data-sum="solution">—</dd></div>
+      </dl>
+      <div class="nx-panel__foot nx-sqlq__tip" id="pyTip"></div>
+    </aside>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{{ url_for('static', filename='js/pages/python_question.js') }}"></script>
+{% endblock %}

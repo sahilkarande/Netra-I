@@ -18,6 +18,9 @@ from backend.services.proctor_vision.openvino_vision import (
     ProctorState,
     OpenVINOProctor
 )
+import logging
+
+log = logging.getLogger(__name__)
 
 # ═══════════════════════════════════════════════════════════════════════
 # SHARED RESOURCES FOR SCALABILITY
@@ -34,17 +37,17 @@ HEARTBEAT_TIMEOUT = 30
 
 # How often a student's camera frame is actually inspected. The client is told
 # this same number, so it never uploads frames the server will only discard.
-FRAME_INTERVAL_SEC = float(os.getenv('NETRA_FRAME_INTERVAL_SEC', '4.0'))
+FRAME_INTERVAL_SEC = float(os.getenv('NETRA_FRAME_INTERVAL_SEC', '3.0'))
 
 # Shared face detector
 _FACE_CASCADE = None
 try:
     _FACE_CASCADE = cv2.CascadeClassifier(cv2.data.haarcascades + 'haarcascade_frontalface_default.xml')
     if _FACE_CASCADE.empty():
-        print("⚠️ WARNING: Face cascade classifier failed to load")
+        log.warning("Face cascade classifier failed to load")
         _FACE_CASCADE = None
 except Exception as e:
-    print(f"⚠️ WARNING: Could not load face cascade: {e}")
+    log.warning(f"Could not load face cascade: {e}")
     _FACE_CASCADE = None
 
 
@@ -62,7 +65,7 @@ def detect_faces(frame):
         )
         return faces
     except Exception as e:
-        print(f"Face detection error: {e}")
+        log.warning(f"Face detection error: {e}")
         return []
 
 
@@ -78,7 +81,7 @@ def decode_base64_image(data_url: str):
         img = cv2.imdecode(img_array, cv2.IMREAD_COLOR)
         return img
     except Exception as e:
-        print(f"Error decoding image: {e}")
+        log.warning(f"Error decoding image: {e}")
         return None
 
 
@@ -117,48 +120,90 @@ def safe_get_proctor_settings(exam):
     return {**DEFAULTS, **settings}
 
 
-def get_proctor_instance(student_exam_id: int, exam):
-    """Get or create a ProctorState instance (thread-safe)"""
-    with _proctor_lock:
-        if student_exam_id not in PROCTOR_INSTANCES:
-            feature_flags = safe_get_proctor_settings(exam)
-            max_warnings = feature_flags.get('max_warnings', 25)
-            
-            student_exam = StudentExam.query.get(student_exam_id)
-            student = User.query.get(student_exam.student_id) if student_exam else None
-            
-            exam_title_safe = re.sub(r'[^a-zA-Z0-9_\- ]', '', exam.title or 'exam').strip().replace(' ', '_')
-            exam_date = (student_exam.started_at or datetime.utcnow()).strftime('%Y-%m-%d_%H-%M')
-            student_prn = (student.prn_number if student and student.prn_number else
-                          (student.username if student else f'student_{student_exam_id}'))
-            
-            evidence_dir = os.path.join('frontend', 'static', 'violations', f'{exam_title_safe}_{exam_date}', str(student_prn))
-            
-            proctor_state = ProctorState(
-                session_id=f"exam-{student_exam_id}",
-                max_warnings=max_warnings,
-                evidence_dir=evidence_dir
-            )
-            # Engine state lives in memory; after a server restart, carry on
-            # from the warnings already recorded rather than starting at zero.
-            if student_exam and student_exam.total_violations:
-                proctor_state.warning_count = int(student_exam.total_violations)
-            vision = OpenVINOProctor(
-                proctor_state,
-                device="CPU",
-                feature_flags=feature_flags,
-            )
-            PROCTOR_INSTANCES[student_exam_id] = (proctor_state, vision)
-        return PROCTOR_INSTANCES[student_exam_id]
+_vision_configs = {}          # attempt id -> config sent with each frame
+
+
+def evidence_dir_for(student_exam, exam):
+    """frontend/static/violations/<exam>_<start>/<prn>/, relative to the project."""
+    student = student_exam.student
+    exam_title_safe = re.sub(r'[^a-zA-Z0-9_\- ]', '', exam.title or 'exam').strip().replace(' ', '_')
+    exam_date = (student_exam.started_at or datetime.utcnow()).strftime('%Y-%m-%d_%H-%M')
+    student_prn = (student.prn_number if student and student.prn_number else
+                   (student.username if student else f'student_{student_exam.id}'))
+    return os.path.join('frontend', 'static', 'violations', f'{exam_title_safe}_{exam_date}', str(student_prn))
+
+
+def _json_or_none(text):
+    import json
+    try:
+        return json.loads(text) if text else None
+    except (TypeError, ValueError):
+        return None
+
+
+def vision_config(student_exam, exam):
+    """What a vision worker needs to set up this attempt's proctoring
+    (services/vision_worker.py). Built once per attempt and cached."""
+    cfg = _vision_configs.get(student_exam.id)
+    if cfg is None:
+        from backend.services import proctor_rules
+        rules = proctor_rules.normalise(safe_get_proctor_settings(exam))
+        # The worker only reports what it sees; whether the exam ends is
+        # decided here (proctor_rules.after_flag), so its own limit is off.
+        flags = dict(rules, max_warnings=10 ** 6)
+        cfg = {
+            'attempt_id': student_exam.id,
+            'exam_id': exam.id,
+            'student_id': student_exam.student_id,
+            'rules': rules,
+            'flags': flags,
+            'evidence_dir': evidence_dir_for(student_exam, exam),
+            # Engine state lives in memory; after a restart, carry on from the
+            # warnings already recorded rather than starting at zero.
+            'warnings': int(student_exam.total_violations or 0),
+            # The face from the first calibration (identity on the server)
+            'face_ref': student_exam.face_ref,
+            'calibration': _json_or_none(student_exam.calibration_state),
+        }
+        _vision_configs[student_exam.id] = cfg
+    return cfg
+
+
+def save_evidence(student_exam, exam, jpeg_bytes, violation_type):
+    """Write a labelled evidence image (used where no worker is involved,
+    e.g. a voice flag with the latest snapshot). Returns its relative path."""
+    try:
+        frame = cv2.imdecode(np.frombuffer(jpeg_bytes, np.uint8), cv2.IMREAD_COLOR)
+        if frame is None:
+            return None
+        folder = evidence_dir_for(student_exam, exam)
+        from backend.services.retention import PROJECT_ROOT
+        os.makedirs(os.path.join(PROJECT_ROOT, folder), exist_ok=True)
+        stamp = time.strftime('%Y%m%d_%H%M%S')
+        name = f'exam-{student_exam.id}_{violation_type}_{stamp}_{os.urandom(3).hex()}.jpg'
+        cv2.putText(frame, f'VIOLATION: {violation_type}', (6, 18), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 0, 255), 1)
+        cv2.imwrite(os.path.join(PROJECT_ROOT, folder, name), frame)
+        return os.path.join(folder, name)
+    except Exception:
+        log.warning('Could not save %s evidence for attempt %s', violation_type, student_exam.id, exc_info=True)
+        return None
 
 
 def cleanup_proctor_instance(student_exam_id: int):
-    """Remove proctor instance when exam ends to free memory."""
+    """Forget an attempt's proctoring state (its worker drops it too)."""
     with _proctor_lock:
-        if student_exam_id in PROCTOR_INSTANCES:
-            del PROCTOR_INSTANCES[student_exam_id]
+        PROCTOR_INSTANCES.pop(student_exam_id, None)
+    _vision_configs.pop(student_exam_id, None)
+    from backend.services.vision_pool import get_pool
+    get_pool().forget(student_exam_id)
     _heartbeat_registry.pop(student_exam_id, None)
     _last_frame_processed.pop(student_exam_id, None)
+    from backend.services.live_console import drop_thumb
+    from backend.services.voice_judge import forget
+    from backend.services import identity_watch
+    drop_thumb(student_exam_id)
+    forget(student_exam_id)
+    identity_watch.forget(student_exam_id)
 
 
 def log_proctor_event(student_exam_id: int, event_type: str, severity: str,
@@ -194,7 +239,7 @@ def log_proctor_event(student_exam_id: int, event_type: str, severity: str,
 
         db.session.commit()
     except Exception as e:
-        print(f"⚠️ Event logging error: {e}")
+        log.exception('Proctor event logging failed')
         try:
             db.session.rollback()
         except Exception:

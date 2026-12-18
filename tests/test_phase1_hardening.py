@@ -132,7 +132,7 @@ def test_p0_3_idle_session_is_signed_out(app, seed):
 def test_p0_3_logout_clears_session(app, seed):
     client = app.test_client()
     login(client, 'stud1')
-    client.get('/logout')
+    client.post('/logout')
     assert client.get('/student/dashboard').status_code == 302
 
 
@@ -771,7 +771,12 @@ def test_p2_3_warning_count_survives_restart(app, seed):
     with app.app_context():
         exam = db.session.get(Exam, seed['exam'])
         proctor_service.cleanup_proctor_instance(seed['attempt'])
-        state, _vision = proctor_service.get_proctor_instance(seed['attempt'], exam)
+        se = db.session.get(StudentExam, seed['attempt'])
+        cfg = proctor_service.vision_config(se, exam)
+        assert cfg['warnings'] == 7
+        # The engine a worker builds from it starts from the recorded count
+        from backend.services.vision_worker import Engines
+        state, _vision = Engines()._get(cfg)
         assert state.warning_count == 7
         proctor_service.cleanup_proctor_instance(seed['attempt'])
 

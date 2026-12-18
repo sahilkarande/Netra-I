@@ -27,6 +27,7 @@ def _esc(value) -> str:
     """
     return _xml_escape('' if value is None else str(value))
 from datetime import datetime
+from backend.services.time_service import utc_to_local
 
 
 # Professional Color Palette
@@ -88,7 +89,7 @@ class NumberedCanvas(canvas.Canvas):
         )
         self.drawRightString(
             page_width - 50, 25,
-            f"Generated: {datetime.now().strftime('%d %b %Y')}"
+            f"Generated: {utc_to_local(datetime.utcnow()).strftime('%d %b %Y')}"
         )
 
 
@@ -250,7 +251,7 @@ def create_info_cards(student, exam, student_exam, styles):
         ['Total Questions:', str(len(exam.questions))],
         ['Total Marks:', f"{student_exam.total_points:.1f}"],
         ['Passing Criteria:', f"{exam.passing_score}%"],
-        ['Date & Time:', student_exam.submitted_at.strftime('%d %B %Y at %I:%M %p') if student_exam.submitted_at else 'N/A'],
+        ['Date & Time:', utc_to_local(student_exam.submitted_at).strftime('%d %B %Y at %I:%M %p') if student_exam.submitted_at else 'N/A'],
         ['Time Taken:', f"{student_exam.time_taken_minutes} minutes" if student_exam.time_taken_minutes else 'N/A'],
     ]
     
@@ -362,7 +363,7 @@ def create_summary_table(answers_with_questions, styles):
         summary_data.append([
             str(idx),
             your_answer,
-            question.correct_answer,
+            '—' if question.key_env else question.correct_answer,
             Paragraph(result_color, styles['Normal']),
             f"{answer.points_earned:.1f}/{question.points:.1f}"
         ])
@@ -442,7 +443,8 @@ def create_detailed_questions(answers_with_questions, styles):
         question_elements.append(header_table)
         
         # Question text
-        q_text = Paragraph(f"<b>Q.</b> {_esc(question.question_text)}", styles['QuestionText'])
+        q_text = Paragraph(f"<b>Q.</b> {'<i>Sealed question</i>' if question.paper_env else _esc(question.question_text)}",
+                           styles['QuestionText'])
         question_elements.append(Spacer(1, 0.08*inch))
         question_elements.append(q_text)
         question_elements.append(Spacer(1, 0.1*inch))
@@ -451,6 +453,8 @@ def create_detailed_questions(answers_with_questions, styles):
         options = []
         option_labels = ['A', 'B', 'C', 'D']
         option_values = [question.option_a, question.option_b, question.option_c, question.option_d]
+        if question.paper_env:               # protected exam: the options stay sealed
+            option_values = ['Sealed option' if v else v for v in option_values]
         
         for label, option_text in zip(option_labels, option_values):
             if option_text:  # Only show non-empty options
@@ -590,7 +594,7 @@ def create_footer_section(styles):
     <para alignment='center' fontSize='9' textColor='#64748b'>
         <b>CONFIDENTIAL DOCUMENT</b><br/>
         This is a computer-generated result report and does not require a physical signature.<br/>
-        Generated on {datetime.now().strftime('%d %B %Y at %I:%M %p')}<br/><br/>
+        Generated on {utc_to_local(datetime.utcnow()).strftime('%d %B %Y at %I:%M %p')}<br/><br/>
         <i>© 2024-2025 Proctored Exam Platform. All rights reserved.</i><br/>
         For queries or concerns, please contact your examination administrator.
     </para>
@@ -749,7 +753,7 @@ def generate_batch_report_pdf(batch_name, exam_titles, report_data, summary_data
     <para alignment='center' fontSize='9' textColor='#64748b'>
         <b>CONFIDENTIAL DOCUMENT</b><br/>
         Batch Performance Report generated automatically.<br/>
-        Generated on {datetime.now().strftime('%d %B %Y at %I:%M %p')}<br/><br/>
+        Generated on {utc_to_local(datetime.utcnow()).strftime('%d %B %Y at %I:%M %p')}<br/><br/>
         <i>© 2024-2025 Proctored Exam Platform. All rights reserved.</i>
     </para>
     """

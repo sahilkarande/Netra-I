@@ -39,14 +39,30 @@ def generate_temp_password(length: int = TEMP_PASSWORD_LENGTH) -> str:
     return ''.join(secrets.choice(TEMP_PASSWORD_ALPHABET) for _ in range(length))
 
 
+_FORMULA_START = ('=', '+', '-', '@', '\t', '\r')
+
+
+def csv_cell(value) -> str:
+    """A spreadsheet-safe cell (audit VAPT-3).
+
+    Names and e-mails can be typed by anyone who registers. A value starting
+    with = + - @ is run as a formula when the sheet is opened in Excel or
+    LibreOffice (=HYPERLINK(...) sends data away, DDE can start programs), so
+    such values get a leading apostrophe: shown as text, never evaluated.
+    """
+    text = '' if value is None else str(value)
+    return "'" + text if text.startswith(_FORMULA_START) else text
+
+
 def credentials_csv(rows: Iterable[dict]) -> bytes:
     """One-time credentials sheet for the faculty to hand out."""
     out = io.StringIO()
     writer = csv.writer(out)
     writer.writerow(['full_name', 'username', 'prn_number', 'email', 'temporary_password'])
     for r in rows:
-        writer.writerow([r.get('full_name') or '', r.get('username') or '',
-                         r.get('prn_number') or '', r.get('email') or '',
+        # The password is shown exactly as generated (letters and digits only)
+        writer.writerow([csv_cell(r.get('full_name')), csv_cell(r.get('username')),
+                         csv_cell(r.get('prn_number')), csv_cell(r.get('email')),
                          r.get('temporary_password') or ''])
     return out.getvalue().encode('utf-8')
 

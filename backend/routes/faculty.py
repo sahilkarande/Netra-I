@@ -3,6 +3,7 @@ import csv
 import io
 import json
 import pandas as pd
+from backend.services import notifications
 import shutil
 import traceback
 from datetime import datetime
@@ -14,10 +15,12 @@ from werkzeug.utils import secure_filename
 from werkzeug.security import generate_password_hash
 
 from backend.database import db
-from backend.models import User, Exam, Question, StudentExam, StudentAnswer, ExamViolation
+from backend.services.time_service import utc_to_local
+from backend.models import User, Exam, Question, StudentExam, StudentAnswer, ExamViolation, QuestionReport
 from backend.services.pdf_generator import generate_batch_report_pdf
 from backend.services.proctor_service import PROCTOR_INSTANCES, _heartbeat_registry, _last_frame_processed
 from backend.services.exam_service import assign_shuffle, finalize_overdue_attempts
+from backend.services import face_service
 from backend.socket_io import socketio
 from backend.services import account_service
 
@@ -135,11 +138,24 @@ def faculty_dashboard():
     leaderboard_visible_count = sum(1 for e in exams if e.show_leaderboard)
     visibility = _visibility_state(exams)
     
-    # Get recent submissions
-    recent_activities = StudentExam.query.filter(StudentExam.exam_id.in_(exam_ids)).order_by(StudentExam.submitted_at.desc()).limit(10).all()
-        
-    return render_template('faculty/dashboard.html', 
+    # Latest submissions (finished attempts only — the list is labelled as such)
+    recent_activities = (StudentExam.query
+                         .filter(StudentExam.exam_id.in_(exam_ids),
+                                 StudentExam.submitted_at.isnot(None))
+                         .order_by(StudentExam.submitted_at.desc())
+                         .limit(8).all()) if exam_ids else []
+
+    from backend.services import dashboard_service
+    exam_rows = dashboard_service.exam_rows(exams)
+
+    return render_template('faculty/dashboard.html',
                          exams=exams,
+                         exam_rows=exam_rows,
+                         attention=dashboard_service.attention_items(exam_rows),
+                         score_bands=dashboard_service.score_distribution(exam_ids),
+                         active_count=sum(1 for r in exam_rows if r['status'] in ('live', 'open')),
+                         scheduled_count=sum(1 for r in exam_rows if r['status'] == 'scheduled'),
+                         submitted_count=len(submitted_exams),
                          total_attempts=total_attempts,
                          unique_students=unique_students,
                          avg_class_score=avg_class_score,
@@ -262,21 +278,42 @@ def faculty_set_results_visibility():
     visible = _parse_bool(raw)
 
     def _apply(exam):
+        if visible and not exam.results_published:
+            notifications.results_published(exam)
         exam.results_published = visible
         exam.results_published_at = datetime.utcnow() if visible else None
         exam.results_published_by = current_user.id if visible else None
 
+    def _unmarked(exam):
+        """Written answers still to mark; such an exam is not published."""
+        if not visible or not any(q.is_written for q in exam.questions):
+            return 0
+        return _to_mark(StudentExam.query.filter(
+            StudentExam.exam_id == exam.id,
+            db.or_(StudentExam.completed == True, StudentExam.status.in_(FINISHED)),  # noqa: E712
+        ).all())
+
+    held = 0
     if exam_id:
         exam = Exam.query.get(exam_id)
         if not exam or not _faculty_can_access_exam(exam):
             return jsonify({"success": False, "message": "Exam not found"}), 404
+        waiting = _unmarked(exam)
+        if waiting:
+            return jsonify({"success": False,
+                            "message": f"{waiting} written answer{'s' if waiting != 1 else ''} still need "
+                                       "marking. Mark them first, then publish."}), 409
         _apply(exam)
         updated = 1
     else:
         exams = _get_faculty_exams()
+        updated = 0
         for e in exams:
+            if _unmarked(e):
+                held += 1
+                continue
             _apply(e)
-        updated = len(exams)
+            updated += 1
         current_user.default_results_published = visible
 
     db.session.commit()
@@ -292,9 +329,36 @@ def faculty_set_results_visibility():
             if updated == 0 and not exam_id else
             (f"Results published for {updated} exam(s)" if visible
              else f"Results hidden for {updated} exam(s)")
-        )
+        ) + (f". {held} exam(s) with unmarked written answers were left unpublished." if held else '')
     })
     return jsonify(state)
+
+
+def _bank_setup_from_form(form):
+    """New exams are question-bank exams while protected exams are on: faculty set the paper's
+    rules here and never upload questions; the ESO invites the contributors, so faculty never
+    learn who set the paper. Returns (setup or None, errors)."""
+    from backend.services import question_bank, secure_exams
+    if not secure_exams.enabled():
+        return None, []
+    mode = form.get('bank_mode') or 'per_student'
+    errors = [] if mode in Exam.BANK_MODES else ['Choose a different paper per student or the same paper for all.']
+    rows = [{'section': s_, 'difficulty': d, 'count': c, 'points': p}
+            for s_, d, c, p in zip(form.getlist('rule_section'), form.getlist('rule_difficulty'),
+                                   form.getlist('rule_count'), form.getlist('rule_points'))]
+    rules, rule_errors = question_bank.normalise_rules(rows)
+    return {'mode': mode, 'rules': rules}, errors + rule_errors
+
+
+def _apply_bank_setup(exam, setup):
+    """Make a just-flushed exam a question-bank exam with these rules."""
+    exam.bank_mode = setup['mode']
+    exam.bank_rules = json.dumps(setup['rules'])
+
+
+def _bank_only():
+    from backend.services import secure_exams
+    return secure_exams.enabled()
 
 
 @faculty_bp.route('/faculty/exam/create', methods=['GET', 'POST'])
@@ -313,31 +377,106 @@ def create_exam():
 
     if request.method == 'POST':
         errors, new_exam = exam_builder.build_exam(request.form, current_user)
+        bank, bank_errors = _bank_setup_from_form(request.form)
+        errors = (errors or []) + bank_errors
 
         if errors:
             for message in errors:
                 flash(message, 'error')
             # Hand the submitted values back so nothing typed is lost.
-            return render_template('faculty/create_exam.html',
-                                   form=request.form), 400
+            return render_template('faculty/create_exam.html', form=request.form,
+                                   **_proctor_form_context(request.form)), 400
 
         try:
             db.session.add(new_exam)
+            db.session.flush()
+            if bank:
+                _apply_bank_setup(new_exam, bank)
+            notifications.exam_created(new_exam, current_user)
             db.session.commit()
         except Exception as e:
             db.session.rollback()
             current_app.logger.exception('create_exam failed')
             flash('Could not create the exam. Please try again.', 'error')
-            return render_template('faculty/create_exam.html',
-                                   form=request.form), 500
+            return render_template('faculty/create_exam.html', form=request.form,
+                                   **_proctor_form_context(request.form)), 500
 
         summary = exam_builder.summarise(new_exam)
         key_note = (f" Access key: {summary['access_key']}."
                     if summary['access_key'] else '')
+        if bank:
+            flash(f"Exam \"{new_exam.title}\" created.{key_note} "
+                  "The exam security officer now invites the question contributors.", 'success')
+            return redirect(url_for('faculty.view_exam', exam_id=new_exam.id) + '#bank-title')
         flash(f"Exam \"{new_exam.title}\" created.{key_note} Now add questions.", 'success')
         return redirect(url_for('faculty.upload_questions', exam_id=new_exam.id))
 
-    return render_template('faculty/create_exam.html', form={})
+    return render_template('faculty/create_exam.html', form={}, **_proctor_form_context({}))
+
+
+def _standard_proctor_settings():
+    from backend.services import proctor_rules
+    settings = dict(Exam.PROCTOR_DEFAULTS)
+    settings.update(sensitivity='medium', object_detection=True, head_pose=False)
+    return proctor_rules.normalise(settings)
+
+
+def _saved_proctor_defaults(user):
+    from backend.services import proctor_rules
+    try:
+        saved = json.loads(user.proctor_defaults or '') if user.proctor_defaults else None
+    except (ValueError, TypeError):
+        saved = None
+    if not isinstance(saved, dict):
+        return None
+    merged = _standard_proctor_settings()
+    merged.update(saved)
+    return proctor_rules.normalise(merged)
+
+
+def _proctor_form_context(form):
+    """Starting values for the proctoring panel: what was just submitted (on a
+    validation error), else this faculty's saved defaults, else the standard."""
+    from backend.services import proctor_rules
+    start = None
+    raw = form.get('proctor_settings_json') if form else None
+    if raw:
+        try:
+            start = json.loads(raw)
+        except (ValueError, TypeError):
+            start = None
+    saved = _saved_proctor_defaults(current_user)
+    standard = _standard_proctor_settings()
+    if not isinstance(start, dict):
+        start = saved or standard
+    return {'proctor_start': start, 'proctor_standard': standard,
+            'proctor_has_saved': saved is not None, 'proctor_cases': proctor_rules.CASES,
+            'bank_only': _bank_only(),
+            'proctor_limits': {'warnings': (proctor_rules.WARNINGS_MIN, proctor_rules.WARNINGS_MAX),
+                               'tabs': (proctor_rules.TABS_MIN, proctor_rules.TABS_MAX)}}
+
+
+@faculty_bp.route('/api/faculty/proctor-defaults', methods=['POST', 'DELETE'])
+@login_required
+@staff_required
+def save_proctor_defaults():
+    """Save (POST) or clear (DELETE) this faculty's default proctoring settings."""
+    from backend.services import proctor_rules
+    if request.method == 'DELETE':
+        current_user.proctor_defaults = None
+        db.session.commit()
+        return jsonify({'success': True, 'settings': _standard_proctor_settings()})
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'success': False, 'error': 'Send the settings as JSON.'}), 400
+    errors = proctor_rules.range_errors(data)
+    if errors:
+        return jsonify({'success': False, 'error': ' '.join(errors)}), 400
+    from backend.services.exam_builder import build_proctor_settings
+    settings = build_proctor_settings({'proctor_settings_json': json.dumps(data)})
+    current_user.proctor_defaults = json.dumps(settings)
+    db.session.commit()
+    return jsonify({'success': True, 'settings': settings})
 
 
 @faculty_bp.route('/faculty/import_students', methods=['POST'])
@@ -405,6 +544,7 @@ def import_students():
 
                 existing = User.query.filter_by(email=email).first()
                 if existing:
+                    errors.append(f"Row {index + 2}: {email} is already registered")
                     skipped += 1
                     continue
 
@@ -427,6 +567,10 @@ def import_students():
                     # collide with the next student who also has none.
                     prn_number=prn_clean or None,
                     roll_id=clean_string(row.get('roll_id')) or None,
+                    batch=clean_string(row.get('batch')) or None,
+                    department=clean_string(row.get('department')) or None,
+                    course=clean_string(row.get('course')) or None,
+                    phone=clean_string(row.get('phone')) or None,
                     password_hash=hashed_pw,
                     role='student',
                     is_verified=True,
@@ -456,7 +600,12 @@ def import_students():
                 db.session.rollback()
 
         db.session.commit()
-        flash(f"✅ {added} added | ⚠️ {skipped} skipped", 'success')
+        flash(f"{added} student{'s' if added != 1 else ''} added"
+              + (f", {skipped} skipped" if skipped else '') + '.', 'success' if added else 'warning')
+        if errors:
+            shown = errors[:6]
+            more = f' (+{len(errors) - len(shown)} more)' if len(errors) > len(shown) else ''
+            flash('Skipped: ' + '; '.join(shown) + more, 'warning')
         if credentials:
             _stash_credentials(credentials)
             flash(f"{len(credentials)} student(s) were given a random temporary password. "
@@ -477,10 +626,22 @@ def delete_exam(exam_id):
     if not _faculty_can_access_exam(exam):
         flash('Unauthorized access', 'error')
         return redirect(url_for('faculty.faculty_dashboard'))
-        
+
+    # Archive first (audit P2-10): if the archive can't be written, nothing is deleted
+    from backend.services import retention
+    try:
+        retention.archive_exam(exam, current_user)
+    except OSError:
+        current_app.logger.exception('Could not archive exam %s; not deleting it', exam.id)
+        flash('The exam could not be deleted because its backup copy could not be saved. '
+              'Please tell your administrator.', 'error')
+        return redirect(url_for('faculty.faculty_dashboard'))
+
+    title = exam.title
     db.session.delete(exam)
     db.session.commit()
-    flash('Exam deleted successfully', 'success')
+    flash(f'"{title}" deleted. An administrator can restore it within '
+          f'{retention.archive_days()} days.', 'success')
     return redirect(url_for('faculty.faculty_dashboard'))
 
 @faculty_bp.route('/faculty/exam/<int:exam_id>/upload', methods=['GET', 'POST'])
@@ -490,6 +651,11 @@ def upload_questions(exam_id):
     exam = Exam.query.get_or_404(exam_id)
     if not _faculty_can_access_exam(exam):
         return redirect(url_for('faculty.faculty_dashboard'))
+    from backend.services import secure_exams
+    refusal = secure_exams.edit_refusal(exam)
+    if refusal:
+        flash(refusal, 'error')
+        return redirect(url_for('faculty.view_exam', exam_id=exam.id))
         
     if request.method == 'POST':
         file = request.files.get('file')
@@ -501,6 +667,8 @@ def upload_questions(exam_id):
 
         filename = secure_filename(file.filename or '').lower()
         questions, errors = validate_questions(filename, file.read())
+        if not errors:
+            errors = _prepare_sql_questions(questions)
         if errors:
             # All-or-nothing: a paper is never half-uploaded
             shown = errors[:8]
@@ -521,6 +689,10 @@ def upload_questions(exam_id):
                     option_c=q['option_c'],
                     option_d=q['option_d'],
                     correct_answer=q['correct_answer'],
+                    section=q.get('section'),
+                    question_type=q.get('type') or 'mcq',
+                    accepted_answers=json.dumps(q['accepted']) if q.get('accepted') else None,
+                    sql_spec=json.dumps(q['sql_spec']) if q.get('sql_spec') else None,
                     points=q['points'],
                     order_number=next_order + i,
                 ))
@@ -536,6 +708,24 @@ def upload_questions(exam_id):
 
     return render_template('faculty/upload_questions.html', exam=exam)
 
+def _prepare_sql_questions(questions):
+    """Run each SQL question's correct query on its test cases and keep the
+    expected results, as saving one in the editor does. Returns errors."""
+    from backend.services import sql_judge, sql_pool
+    errors = []
+    for n, q in enumerate(questions, start=1):
+        if q.get('type') != 'sql':
+            continue
+        try:
+            spec, problems = sql_judge.prepare(q['sql_spec'], sql_pool.run)
+        except RuntimeError as exc:
+            return [f'The SQL checker is not available right now ({exc}). Try again.']
+        if problems:
+            errors.extend(f'Question {n}: {p}' for p in problems)
+        q['sql_spec'] = spec
+    return errors
+
+
 @faculty_bp.route('/faculty/exam/<int:exam_id>')
 @login_required
 @staff_required
@@ -543,37 +733,158 @@ def view_exam(exam_id):
     exam = Exam.query.get_or_404(exam_id)
     if not _faculty_can_access_exam(exam):
         return redirect(url_for('faculty.faculty_dashboard'))
+    if exam.is_practical:
+        # Practical exams have their own workspace, apart from the MCQ pages
+        return redirect(url_for('practical.practical_workspace', exam_id=exam.id))
     finalize_overdue_attempts(exam_ids=[exam.id])
 
-    # Get all students for the selection modal
+    from backend.services.dashboard_service import exam_status, STATUS_LABELS
+
+    # Students this staff member manages, for the "who can sit it" picker
     all_students = account_service.scoped_students_query(current_user).order_by(User.full_name).all()
-    
-    # Get unique batches
-    all_batches = db.session.query(User.batch).filter(User.role == 'student', User.batch != None).distinct().all()
-    all_batches = sorted([b[0] for b in all_batches if b[0]])
-    
-    # Map which exams students are already in for this specific exam
+    all_batches = sorted({s.batch for s in all_students if s.batch})
+    student_ids = {s.id for s in all_students}
+
     student_exam_map = {se.student_id: se for se in exam.student_exams}
-    
-    # Find other active exams for these students
-    other_active_enrollments = db.session.query(StudentExam, Exam.title).join(Exam).filter(
-        StudentExam.exam_id != exam_id,
-        Exam.status == 'active',
-        Exam.force_ended == False
-    ).all()
-    
+
+    # Which of this staff member's other open exams each student is already
+    # picked for (helps split a hall into sets). Other departments' exam titles
+    # are not shown.
+    accessible_ids = [e.id for e in _get_faculty_exams() if e.id != exam_id]
     other_exam_map = {}
-    for se, title in other_active_enrollments:
-        if se.student_id not in other_exam_map:
-            other_exam_map[se.student_id] = []
-        other_exam_map[se.student_id].append(title)
-    
-    return render_template('faculty/view_exam.html', 
-                         exam=exam, 
-                         all_students=all_students, 
-                         all_batches=all_batches,
-                         student_exam_map=student_exam_map,
-                         other_exam_map=other_exam_map)
+    if accessible_ids:
+        rows = db.session.query(StudentExam.student_id, Exam.title).join(Exam).filter(
+            StudentExam.exam_id.in_(accessible_ids),
+            Exam.status == 'active',
+            Exam.force_ended == False  # noqa: E712
+        ).all()
+        for sid, title in rows:
+            if sid in student_ids:
+                other_exam_map.setdefault(sid, []).append(title)
+
+    attempts = sorted(exam.student_exams,
+                      key=lambda se: (se.status != 'started', -(se.started_at or datetime.min).timestamp()
+                                      if se.started_at else 0))
+    in_progress = sum(1 for se in attempts if se.status == 'started')
+    status = exam_status(exam, in_progress)
+    allowed_ids = {sid for sid in (exam.allowed_students or '').split(',') if sid.strip()}
+
+    from backend.services import integrity as integrity_service
+
+    from backend.services import secure_exams
+    protect_problem = (None if exam.is_protected or not secure_exams.enabled()
+                       else secure_exams.protect_problem(exam))
+    sealed_key = secure_exams.has_sealed_key(exam)
+    return render_template('faculty/view_exam.html',
+                           exam=exam,
+                           bank=_bank_view(exam),
+                           window_refusal=window_refusal(exam),
+                           window_inputs={k: (utc_to_local(v).strftime('%Y-%m-%dT%H:%M') if v else '')
+                                          for k, v in (('start', exam.start_time), ('end', exam.end_time))},
+                           protect_problem=protect_problem,
+                           sealed_key=sealed_key,
+                           marks_pending=sealed_key and exam.marked_at is None,
+                           attempts=attempts,
+                           integrity=integrity_service.assess_many(attempts, exam),
+                           in_progress=in_progress,
+                           status=status,
+                           status_label=STATUS_LABELS[status],
+                           allowed_ids=allowed_ids,
+                           all_students=all_students,
+                           all_batches=all_batches,
+                           student_exam_map=student_exam_map,
+                           other_exam_map=other_exam_map)
+
+def _bank_view(exam):
+    """What the Question bank panel shows: tags and counts only, never a question."""
+    from backend.models import ExamContributor
+    from backend.services import question_bank, secure_exams
+    if not secure_exams.enabled() and not exam.is_bank:
+        return None
+    counts = question_bank.tag_counts(exam) if exam.is_bank else {}
+    invited = ExamContributor.query.filter_by(exam_id=exam.id).count()
+    rules = exam.get_bank_rules()
+    return {
+        'can_start': not exam.is_bank and not exam.is_protected and not exam.questions
+                     and not exam.is_practical,
+        'editable': exam.is_bank and not exam.is_protected,
+        'rules': [dict(r, available=counts.get((r['section'].lower(), r['difficulty']), 0)) for r in rules],
+        'size': sum(counts.values()),
+        'invited': invited,   # a count only: faculty never see who the contributors are
+        'problem': question_bank.bank_problem(exam) if exam.is_bank else None,
+        'thin': exam.is_bank and exam.bank_mode == 'per_student' and bool(question_bank.thin_rules(exam)),
+    }
+
+
+def _bank_exam_or_redirect(exam_id):
+    exam = Exam.query.get_or_404(exam_id)
+    if not _faculty_can_access_exam(exam):
+        flash('Unauthorized access', 'error')
+        return None, redirect(url_for('faculty.faculty_dashboard'))
+    return exam, redirect(url_for('faculty.view_exam', exam_id=exam.id) + '#bank-title')
+
+
+@faculty_bp.route('/faculty/exam/<int:exam_id>/bank', methods=['POST'])
+@login_required
+@staff_required
+def exam_bank(exam_id):
+    """Turn on the sealed question bank, or save its mode and rules (STEP7_PLAN.md)."""
+    from backend.services import question_bank, secure_exams
+    exam, back = _bank_exam_or_redirect(exam_id)
+    if exam is None:
+        return back
+    view = _bank_view(exam)
+    mode = request.form.get('mode')
+    if mode not in Exam.BANK_MODES:
+        flash('Choose whether each student gets a different paper or everyone the same one.', 'error')
+        return back
+    if not exam.is_bank:
+        if not (view and view['can_start']) or not secure_exams.enabled():
+            flash('A question bank can be used only on a new exam with no questions yet.', 'error')
+            return back
+        exam.bank_mode = mode
+        db.session.commit()
+        flash('This exam now uses a sealed question bank. Set the rules; the exam security officer invites the contributors.', 'success')
+        return back
+    if exam.is_protected:
+        flash(secure_exams.edit_refusal(exam), 'error')
+        return back
+    rows = [{'section': s_, 'difficulty': d, 'count': c, 'points': p}
+            for s_, d, c, p in zip(request.form.getlist('section'), request.form.getlist('difficulty'),
+                                   request.form.getlist('count'), request.form.getlist('points'))]
+    rules, errors = question_bank.normalise_rules(rows)
+    if errors:
+        for e in errors[:5]:
+            flash(e, 'error')
+        return back
+    exam.bank_mode = mode
+    exam.bank_rules = json.dumps(rules)
+    db.session.commit()
+    flash('Question bank rules saved.', 'success')
+    return back
+
+
+@faculty_bp.route('/faculty/exam/<int:exam_id>/protect', methods=['POST'])
+@login_required
+@staff_required
+def protect_exam(exam_id):
+    """Seal the paper so only the ESO can release it in the exam window (STEP2_PLAN.md)."""
+    from backend.services import secure_exams
+    exam = Exam.query.get_or_404(exam_id)
+    if not _faculty_can_access_exam(exam):
+        flash('Unauthorized access', 'error')
+        return redirect(url_for('faculty.faculty_dashboard'))
+    try:
+        secure_exams.protect(exam, current_user)
+    except ValueError as exc:
+        db.session.rollback()
+        flash(str(exc), 'error')
+    else:
+        current_app.logger.info('%s protected exam %s', current_user.username, exam.id)
+        flash('The paper is protected. Only the exam security officer can release it, '
+              'during the exam window.', 'success')
+    return redirect(url_for('faculty.view_exam', exam_id=exam.id))
+
 
 @faculty_bp.route('/faculty/exam/<int:exam_id>/analytics')
 @login_required
@@ -584,42 +895,364 @@ def exam_analytics(exam_id):
         return redirect(url_for('faculty.faculty_dashboard'))
     finalize_overdue_attempts(exam_ids=[exam.id])
 
+    from backend.services.dashboard_service import band_counts
+    from backend.services import integrity as integrity_service
+
     student_exams = StudentExam.query.filter_by(exam_id=exam_id).all()
-    
-    total_attempts = len(student_exams)
-    completed_exams = [se for se in student_exams if se.status == 'completed' or se.status == 'submitted']
-    passed = sum(1 for se in completed_exams if se.passed)
-    failed = sum(1 for se in completed_exams if not se.passed)
-    
-    avg_score = sum(se.percentage or 0 for se in completed_exams) / len(completed_exams) if completed_exams else 0
-    avg_time = sum(se.time_taken_minutes or 0 for se in completed_exams) / len(completed_exams) if completed_exams else 0
-    
-    flagged_exams = [se for se in student_exams if (se.total_violations or 0) >= 3 or (se.tab_switch_count or 0) > (exam.max_tab_switches or 5)]
-    
-    # Question-wise performance
+    finished = [se for se in student_exams
+                if se.completed or se.status in ('submitted', 'completed', 'force_ended')]
+    scored = [se for se in finished if not se.is_invalidated]
+    passed = sum(1 for se in scored if se.passed)
+    failed = len(scored) - passed
+    avg_score = (sum(se.percentage or 0 for se in scored) / len(scored)) if scored else 0
+    timed = [se.time_taken_minutes for se in scored if se.time_taken_minutes is not None]
+    avg_time = (sum(timed) / len(timed)) if timed else None
+
+    # Flagged = integrity Medium or Low (services/integrity.py)
+    integrity = integrity_service.assess_many(student_exams, exam)
+    flagged_exams = [se for se in student_exams if integrity[se.id].needs_review]
+    needs_review = [se for se in flagged_exams if not se.faculty_review_note and not se.is_invalidated]
+    review_set = set(needs_review)
+
+    # Most actionable first: flagged and unreviewed, lowest integrity first,
+    # then by score
+    def _order(se):
+        score = integrity[se.id].score
+        return (0 if se in review_set else 1,
+                score if score is not None else 101,
+                -(se.percentage or 0))
+    rows = sorted(student_exams, key=_order)
+    integrity_bands = {b: sum(1 for i in integrity.values() if i.band == b)
+                       for b in ('high', 'medium', 'low')}
+
+    # Per-question accuracy over submitted attempts, in paper order
+    answered = {}
+    finished_ids = {se.id for se in scored}
+    earned_by_q = {}
+    for a in StudentAnswer.query.filter(StudentAnswer.student_exam_id.in_(finished_ids)).all() if finished_ids else []:
+        stat = answered.setdefault(a.question_id, {'total': 0, 'correct': 0})
+        stat['total'] += 1
+        stat['correct'] += 1 if a.is_correct else 0
+        earned_by_q[a.question_id] = earned_by_q.get(a.question_id, 0) + (a.points_earned or 0)
     question_stats = []
-    for q in exam.questions:
-        q_answers = [a for a in q.answers if a.student_exam.exam_id == exam_id]
-        total_q = len(q_answers)
-        correct_q = sum(1 for a in q_answers if a.is_correct)
-        accuracy = (correct_q / total_q * 100) if total_q > 0 else 0
+    from backend.services.exam_service import group_by_section, paper_order
+    for i, q in enumerate(group_by_section(paper_order(exam.questions)), start=1):
+        stat = answered.get(q.id, {'total': 0, 'correct': 0})
         question_stats.append({
-            'question': q.question_text,
-            'total_answers': total_q,
-            'correct_answers': correct_q,
-            'accuracy': accuracy
+            'number': i,
+            'question': q,
+            'answered': stat['total'],
+            'skipped': max(0, len(scored) - stat['total']),
+            'correct': stat['correct'],
+            'accuracy': (stat['correct'] / len(scored) * 100) if scored else None,
         })
-    
-    return render_template('faculty/analytics.html', 
-                         exam=exam, 
-                         student_exams=student_exams,
-                         total_attempts=total_attempts,
-                         passed=passed,
-                         failed=failed,
-                         avg_score=avg_score,
-                         avg_time=avg_time,
-                         flagged_exams=flagged_exams,
-                         question_stats=question_stats)
+    hardest = sorted([q for q in question_stats if q['accuracy'] is not None
+                      and (q['question'].scoring or 'normal') == 'normal'],
+                     key=lambda q: q['accuracy'])[:5]
+
+    reported = _question_reports(exam, question_stats)
+
+    # Average share of the marks per section, over scored attempts
+    section_stats = []
+    if any(q.section for q in exam.questions) and scored:
+        by_name = {}
+        for stat in question_stats:
+            q = stat['question']
+            if (q.scoring or 'normal') == 'dropped':
+                continue
+            name = q.section or 'Other questions'
+            s = by_name.setdefault(name, {'name': name, 'questions': 0, 'earned': 0.0, 'possible': 0.0})
+            s['questions'] += 1
+            s['possible'] += (q.points or 1) * len(scored)
+            s['earned'] += earned_by_q.get(q.id, 0)
+        for s in by_name.values():
+            s['pct'] = s['earned'] / s['possible'] * 100 if s['possible'] else None
+            section_stats.append(s)
+
+    return render_template('faculty/analytics.html',
+                           exam=exam,
+                           rows=rows,
+                           total_attempts=len(student_exams),
+                           finished_count=len(finished),
+                           scored_count=len(scored),
+                           passed=passed,
+                           failed=failed,
+                           avg_score=avg_score,
+                           avg_time=avg_time,
+                           flagged_ids={se.id for se in flagged_exams},
+                           integrity=integrity,
+                           integrity_bands=integrity_bands,
+                           needs_review_ids={se.id for se in needs_review},
+                           score_bands=band_counts(se.percentage for se in scored),
+                           question_stats=question_stats,
+                           reported=reported,
+                           section_stats=section_stats,
+                           has_written=any(q.is_written for q in exam.questions),
+                           to_mark=_to_mark(finished),
+                           open_reports=sum(r['open'] for r in reported),
+                           hardest=hardest)
+
+
+def _to_mark(attempts):
+    from backend.services.exam_service import awaiting_marking
+    return sum(awaiting_marking([se.id for se in attempts]).values())
+
+
+def _question_reports(exam, question_stats):
+    """Reported questions, open ones first: [{stat, reasons, notes, open, total}]."""
+    rows = (QuestionReport.query.join(Question, QuestionReport.question_id == Question.id)
+            .filter(Question.exam_id == exam.id)
+            .order_by(QuestionReport.created_at).all())
+    if not rows:
+        return []
+    by_q = {}
+    for r in rows:
+        item = by_q.setdefault(r.question_id, {'reasons': {}, 'notes': [], 'open': 0, 'total': 0})
+        item['total'] += 1
+        if r.status == 'open':
+            item['open'] += 1
+        item['reasons'][r.reason_label] = item['reasons'].get(r.reason_label, 0) + 1
+        if r.note:
+            item['notes'].append(r.note)
+    out = []
+    for stat in question_stats:
+        item = by_q.get(stat['question'].id)
+        if item:
+            item['stat'] = stat
+            item['reasons'] = sorted(item['reasons'].items(), key=lambda kv: -kv[1])
+            out.append(item)
+    out.sort(key=lambda i: (-i['open'], -i['total']))
+    return out
+
+
+# ── Marking written answers ────────────────────────────────────────────────
+
+FINISHED = ('submitted', 'completed', 'force_ended')
+
+
+@faculty_bp.route('/faculty/exam/<int:exam_id>/marking', methods=['GET', 'POST'])
+@login_required
+@staff_required
+def mark_answers(exam_id):
+    """Mark written answers, one question at a time.
+
+    Each answer gets points (0 to the question's points) and optional
+    feedback. Leaving the points empty takes a person's mark away again, so a
+    short answer goes back to being marked automatically. Every attempt
+    touched is re-marked straight away.
+    """
+    from backend.services.exam_service import (answer_matches, awaiting_marking,
+                                               calculate_student_score, group_by_section,
+                                               paper_order)
+
+    exam = Exam.query.get_or_404(exam_id)
+    if not _faculty_can_access_exam(exam):
+        flash('Unauthorized access', 'error')
+        return redirect(url_for('faculty.faculty_dashboard'))
+    finalize_overdue_attempts(exam_ids=[exam.id])
+    from backend.services import secure_exams
+    if secure_exams.marks_pending(exam):
+        flash('The answers are sealed until the exam security officer runs the marking after the exam closes.', 'info')
+        return redirect(url_for('faculty.view_exam', exam_id=exam.id))
+
+    questions = [q for q in group_by_section(paper_order(exam.questions)) if q.is_written]
+    numbers = {q.id: i for i, q in enumerate(group_by_section(paper_order(exam.questions)), start=1)}
+    if not questions:
+        flash('This exam has no written questions to mark.', 'info')
+        return redirect(url_for('faculty.exam_analytics', exam_id=exam.id))
+
+    finished = StudentExam.query.filter(
+        StudentExam.exam_id == exam.id,
+        db.or_(StudentExam.completed == True, StudentExam.status.in_(FINISHED)),  # noqa: E712
+    ).all()
+    finished_ids = [se.id for se in finished]
+
+    try:
+        current = int(request.values.get('question') or 0)
+    except ValueError:
+        current = 0
+    question = next((q for q in questions if q.id == current), None)
+
+    if request.method == 'POST':
+        if question is None:
+            return redirect(url_for('faculty.mark_answers', exam_id=exam.id))
+        answers = {a.id: a for a in StudentAnswer.query.filter(
+            StudentAnswer.question_id == question.id,
+            StudentAnswer.student_exam_id.in_(finished_ids)).all()} if finished_ids else {}
+        changed, bad = set(), 0
+        now = datetime.utcnow()
+        top = float(question.points or 1)
+        for answer_id, a in answers.items():
+            if f'mark-{answer_id}' not in request.form:
+                continue
+            raw = (request.form.get(f'mark-{answer_id}') or '').strip()
+            feedback = (request.form.get(f'fb-{answer_id}') or '').strip()[:1000] or None
+            if raw == '':
+                if a.marked_at is not None or a.feedback != feedback:
+                    a.marked_at = a.marked_by = None
+                    a.feedback = feedback
+                    changed.add(a.student_exam_id)
+                continue
+            try:
+                value = float(raw)
+            except ValueError:
+                bad += 1
+                continue
+            if not 0 <= value <= top:
+                bad += 1
+                continue
+            if a.marked_at is None or a.points_earned != value or a.feedback != feedback:
+                a.points_earned = value
+                a.is_correct = value >= top
+                a.feedback = feedback
+                a.marked_by = current_user.id
+                a.marked_at = now
+                changed.add(a.student_exam_id)
+        db.session.commit()
+        for se_id in changed:
+            calculate_student_score(se_id, finalize=False)
+        if bad:
+            flash(f'{bad} mark{"s were" if bad != 1 else " was"} not saved: use a number from 0 to {top:g}.', 'error')
+        if changed:
+            current_app.logger.info('%s marked %d answer(s) to question %s of exam %s',
+                                    current_user.username, len(changed), question.id, exam.id)
+            note = ' Published results have changed.' if exam.results_published else ''
+            flash(f'Saved. {len(changed)} attempt{"s" if len(changed) != 1 else ""} re-marked.{note}', 'success')
+        # Straight on to the next question that still has answers to mark
+        pending_by_q = _pending_by_question(questions, finished_ids)
+        nxt = request.form.get('next') and next((q for q in questions if pending_by_q.get(q.id)), None)
+        target = nxt.id if nxt else question.id
+        return redirect(url_for('faculty.mark_answers', exam_id=exam.id, question=target))
+
+    pending_by_q = _pending_by_question(questions, finished_ids)
+    if question is None:
+        question = next((q for q in questions if pending_by_q.get(q.id)), questions[0])
+
+    students = {se.id: se for se in finished}
+    rows = []
+    if finished_ids:
+        for a in (StudentAnswer.query.filter(StudentAnswer.question_id == question.id,
+                                             StudentAnswer.student_exam_id.in_(finished_ids)).all()):
+            text = (a.answer_text or '').strip()
+            if not text and a.marked_at is None:
+                continue                     # not answered: nothing to mark
+            se = students[a.student_exam_id]
+            auto = None
+            detail = None
+            if question.kind == 'short' and question.get_accepted():
+                auto = answer_matches(text, question.get_accepted())
+            elif question.is_code:
+                detail = a.get_auto_detail()
+                auto = None if 'error' in detail or not detail.get('total') else detail['passed'] == detail['total']
+            pending = a.marked_at is None and (question.marked_by_hand or
+                                               (question.is_code and 'error' in (detail or {})))
+            rows.append({'answer': a, 'attempt': se, 'student': se.student, 'text': text, 'auto': auto,
+                         'detail': detail, 'pending': pending})
+    # Unmarked first, then by name
+    rows.sort(key=lambda r: (not r['pending'], ((r['student'].full_name or r['student'].username) if r['student'] else '').lower()))
+    unanswered = len(finished_ids) - len(rows)
+
+    return render_template('faculty/marking.html', exam=exam, questions=questions, question=question,
+                           numbers=numbers, rows=rows, unanswered=unanswered,
+                           pending_by_q=pending_by_q,
+                           total_pending=sum(awaiting_marking(finished_ids).values()))
+
+
+def _pending_by_question(questions, attempt_ids):
+    """{question id: answers a person still has to mark}."""
+    if not attempt_ids:
+        return {}
+    normal = [q for q in questions if (q.scoring or 'normal') == 'normal']
+    hand = {q.id for q in normal if q.marked_by_hand}
+    sql = {q.id for q in normal if q.is_code}      # waiting only if the checker could not mark them
+    if not hand and not sql:
+        return {}
+    out = {}
+    for qid, text, detail in (db.session.query(StudentAnswer.question_id, StudentAnswer.answer_text,
+                                               StudentAnswer.auto_detail)
+                              .filter(StudentAnswer.question_id.in_(hand | sql),
+                                      StudentAnswer.student_exam_id.in_(attempt_ids),
+                                      StudentAnswer.marked_at.is_(None))):
+        if not (text or '').strip():
+            continue
+        if qid in sql and '"error"' not in (detail or ''):
+            continue
+        out[qid] = out.get(qid, 0) + 1
+    return out
+
+
+QUESTION_FIXES = ('answer', 'free', 'drop', 'restore', 'dismiss')
+
+
+@faculty_bp.route('/faculty/exam/<int:exam_id>/question/<int:question_id>/fix', methods=['POST'])
+@login_required
+@staff_required
+def fix_question(exam_id, question_id):
+    """Act on a reported (or any) question, then re-mark every finished attempt.
+
+    answer   change the correct option (form field `key`: A-D)
+    free     everyone gets the points, whatever they chose
+    drop     leave it out of the score and the total
+    restore  count it normally again
+    dismiss  close its reports without changing anything
+    """
+    from backend.services.exam_service import rescore_exam
+
+    exam = Exam.query.get_or_404(exam_id)
+    if not _faculty_can_access_exam(exam):
+        flash('Unauthorized access', 'error')
+        return redirect(url_for('faculty.faculty_dashboard'))
+    question = Question.query.filter_by(id=question_id, exam_id=exam.id).first_or_404()
+    action = (request.form.get('action') or '').strip()
+    back = redirect(url_for('faculty.exam_analytics', exam_id=exam.id) + '#reports-title')
+    from backend.services import secure_exams
+    refusal = secure_exams.edit_refusal(exam)
+    if refusal:
+        flash(refusal + ' Fixing a question comes with result processing (a later step).', 'error')
+        return back
+    if action not in QUESTION_FIXES:
+        flash('Choose what to do with the question.', 'error')
+        return back
+
+    if action == 'answer':
+        key = (request.form.get('key') or '').strip().upper()
+        options = {'A': question.option_a, 'B': question.option_b,
+                   'C': question.option_c, 'D': question.option_d}
+        if key not in options or not (options[key] or '').strip():
+            flash('Pick one of the question\'s options as the correct answer.', 'error')
+            return back
+        question.correct_answer = key
+        question.scoring = 'normal'
+        message = f'Correct answer changed to {key}'
+    elif action == 'free':
+        question.scoring = 'free'
+        message = 'Everyone now gets the marks for this question'
+    elif action == 'drop':
+        question.scoring = 'dropped'
+        message = 'Question dropped from the score'
+    elif action == 'restore':
+        question.scoring = 'normal'
+        message = 'Question counts normally again'
+    else:
+        message = 'Reports dismissed'
+
+    status = 'dismissed' if action in ('dismiss', 'restore') else 'resolved'
+    now = datetime.utcnow()
+    for r in QuestionReport.query.filter_by(question_id=question.id, status='open'):
+        r.status = status
+        r.resolved_by = current_user.id
+        r.resolved_at = now
+    db.session.commit()
+
+    if action in ('dismiss',):
+        flash(message + '.', 'success')
+        return back
+    count = rescore_exam(exam.id)
+    current_app.logger.info('Question %s of exam %s: %s by %s; %d attempt(s) re-marked',
+                            question.id, exam.id, action, current_user.username, count)
+    note = ' Published results have changed.' if exam.results_published and count else ''
+    flash(f'{message}. {count} attempt{"s" if count != 1 else ""} re-marked.{note}', 'success')
+    return back
 
 @faculty_bp.route('/api/faculty/publish-results/<int:exam_id>', methods=['POST'])
 @login_required
@@ -632,45 +1265,43 @@ def faculty_publish_results(exam_id):
     if not _faculty_can_access_exam(exam):
         return jsonify({"error": "Not your exam"}), 403
 
-    student_exams = StudentExam.query.filter_by(exam_id=exam_id).all()
-    deleted_images = 0
-    deleted_dirs = set()
+    # Evidence is no longer deleted here (audit P2-10): it stays for
+    # EVIDENCE_RETENTION_DAYS so a result can still be disputed, then the
+    # retention sweep removes it. Only the in-memory proctoring state goes.
+    from backend.services.proctor_service import cleanup_proctor_instance
+    for (se_id,) in db.session.query(StudentExam.id).filter_by(exam_id=exam_id):
+        cleanup_proctor_instance(se_id)
 
-    for se in student_exams:
-        violations = ExamViolation.query.filter_by(student_exam_id=se.id).all()
-        for v in violations:
-            if hasattr(v, 'evidence_path') and v.evidence_path:
-                try:
-                    if os.path.exists(v.evidence_path):
-                        os.remove(v.evidence_path)
-                        deleted_images += 1
-                    parent = os.path.dirname(v.evidence_path)
-                    if parent: deleted_dirs.add(parent)
-                except Exception:
-                    pass
-                v.evidence_path = None
+    # Protected exam with a sealed answer key: nothing is marked before the ESO's run
+    from backend.services import secure_exams
+    if secure_exams.marks_pending(exam):
+        return jsonify({"success": False,
+                        "error": "This exam is not marked yet. The exam security officer runs the marking "
+                                 "after it closes; publish after that."}), 409
 
-        if se.id in PROCTOR_INSTANCES:
-            try: del PROCTOR_INSTANCES[se.id]
-            except: pass
-        _heartbeat_registry.pop(se.id, None)
-        _last_frame_processed.pop(se.id, None)
+    # Written answers still waiting for a person would publish as 0
+    finished = StudentExam.query.filter(
+        StudentExam.exam_id == exam.id,
+        db.or_(StudentExam.completed == True, StudentExam.status.in_(FINISHED)),  # noqa: E712
+    ).all()
+    waiting = _to_mark(finished)
+    if waiting:
+        return jsonify({"success": False,
+                        "error": f"{waiting} written answer{'s' if waiting != 1 else ''} still need marking. "
+                                 "Mark them first, then publish."}), 409
 
-    for d in deleted_dirs:
-        try:
-            if os.path.isdir(d) and not os.listdir(d):
-                os.rmdir(d)
-                parent = os.path.dirname(d)
-                if os.path.isdir(parent) and not os.listdir(parent): os.rmdir(parent)
-        except:
-            pass
-
+    first_time = not exam.results_published
     exam.results_published = True
     exam.results_published_at = datetime.utcnow()
     exam.results_published_by = current_user.id
+    if first_time:
+        notifications.results_published(exam)
     db.session.commit()
 
-    return jsonify({"success": True, "message": f"Results published! {deleted_images} images cleaned."})
+    from backend.services import retention
+    days = retention.evidence_days()
+    return jsonify({"success": True,
+                    "message": f"Results published. Proctoring images are kept for {days} days, then deleted."})
 
 def _credentials_dir():
     path = os.path.join(current_app.instance_path, 'credentials')
@@ -685,7 +1316,9 @@ def _stash_credentials(rows):
     session, and deleted on download.
     """
     import secrets as _secrets
-    token = _secrets.token_urlsafe(16)
+    # Hex only: secure_filename() strips a leading or trailing "_" or "-",
+    # which made about 1 in 32 sheets impossible to download
+    token = _secrets.token_hex(16)
     with open(os.path.join(_credentials_dir(), f'{token}.csv'), 'wb') as f:
         f.write(account_service.credentials_csv(rows))
     try:
@@ -759,16 +1392,18 @@ def faculty_students():
     students = query.all()
     
     # Get unique batches and departments for filters
-    batches = db.session.query(User.batch).filter(User.role == 'student', User.batch != None, User.batch != '').distinct().all()
-    batches = [b[0] for b in batches]
-    
-    departments = db.session.query(User.department).filter(User.role == 'student', User.department != None, User.department != '').distinct().all()
-    departments = [d[0] for d in departments]
+    # Filter options from the students this staff member manages only
+    scoped = account_service.scoped_students_query(current_user)
+    batches = sorted({b for (b,) in scoped.with_entities(User.batch).distinct() if b})
+    departments = sorted({d for (d,) in scoped.with_entities(User.department).distinct() if d})
+    total_managed = scoped.count()
 
     return render_template('faculty/manage_students.html', 
                          students=students, 
                          batches=batches, 
                          departments=departments,
+                         total_managed=total_managed,
+                         filtered=bool(q or batch or dept or verified),
                          credentials_token=session.get('credentials_token'))
 
 def _empty_summary():
@@ -807,6 +1442,10 @@ def _build_batch_report(selected_batch, selected_exam_ids, exams):
     by_id = {e.id: e for e in exams}
     selected_exams = [by_id[eid] for eid in selected_exam_ids if eid in by_id]
     exam_titles = [e.title for e in selected_exams]
+    pass_mark = report_pass_mark(selected_exams)
+    # What a full score is on each exam, for students who did not sit it
+    paper_max = {e.id: float((e.bank_total_points() if e.is_bank else sum((q.points or 1) for q in e.questions)) or 100.0)
+                 for e in selected_exams}
 
     students = account_service.scoped_students_query(current_user).filter(
         User.batch == selected_batch).all()
@@ -820,32 +1459,46 @@ def _build_batch_report(selected_batch, selected_exam_ids, exams):
             'max_possible': 0.0,
             'percentage': 0.0,
             'status': 'absent',
+            'pass_mark': pass_mark,
+            'exam_max': [],
         }
         for exam in selected_exams:
             se = StudentExam.query.filter_by(student_id=student.id, exam_id=exam.id).first()
             if se and se.status in ('submitted', 'completed'):
                 score = se.score or 0.0
                 row['exam_marks'].append(round(score, 2))
+                row['exam_max'].append(float(se.total_points or paper_max[exam.id]))
                 row['total_marks'] += score
-                row['max_possible'] += (se.total_points or 100.0)
             else:
                 row['exam_marks'].append('Absent')
+                row['exam_max'].append(paper_max[exam.id])
         _finish_row(row)
         report_data.append(row)
 
     return exam_titles, report_data, _summarise_rows(report_data)
 
 
+def report_pass_mark(exams):
+    """Overall pass line for a multi-exam report: the selected exams' own
+    pass marks, averaged (it used to be a fixed 50%, so a student who passed
+    every 40%-pass exam could show as failed)."""
+    marks = [e.passing_score for e in exams if e.passing_score is not None]
+    return round(sum(marks) / len(marks), 2) if marks else 50.0
+
+
 def _finish_row(row):
     """Percentage and pass/fail from a row's marks."""
     marks = [m for m in row['exam_marks'] if m != 'Absent']
+    if row.get('exam_max'):
+        # Out of the exams actually sat (also right after a hand edit)
+        row['max_possible'] = sum(mx for m, mx in zip(row['exam_marks'], row['exam_max']) if m != 'Absent')
     if not marks:
         row['status'] = 'absent'
         row['percentage'] = 0.0
         return
     if row['max_possible'] > 0:
         row['percentage'] = row['total_marks'] / row['max_possible'] * 100
-    row['status'] = 'pass' if row['percentage'] >= 50 else 'fail'
+    row['status'] = 'pass' if row['percentage'] >= row.get('pass_mark', 50.0) else 'fail'
 
 
 @faculty_bp.route('/faculty/student_report', methods=['GET'])
@@ -855,9 +1508,9 @@ def faculty_student_report():
     if current_user.role not in ('faculty', 'admin'):
         return redirect(url_for('auth.index'))
         
-    # Get all distinct batches
-    batches_query = db.session.query(User.batch).filter(User.role == 'student', User.batch != None, User.batch != '').distinct().all()
-    batches = sorted([b[0] for b in batches_query])
+    # Batches of the students this staff member manages
+    scoped = account_service.scoped_students_query(current_user)
+    batches = sorted({b for (b,) in scoped.with_entities(User.batch).distinct() if b})
     
     # Get exams for the current faculty (or all if admin)
     if current_user.role == 'admin':
@@ -872,7 +1525,10 @@ def faculty_student_report():
     exam_titles, report_data, summary = _build_batch_report(
         selected_batch, selected_exam_ids, exams)
 
+    by_id = {e.id: e for e in exams}
+    pass_mark = report_pass_mark([by_id[i] for i in selected_exam_ids if i in by_id])
     return render_template('faculty/student_report.html',
+                         pass_mark=pass_mark,
                          batches=batches,
                          exams=exams,
                          selected_batch=selected_batch,
@@ -927,9 +1583,21 @@ def faculty_student_report_pdf():
         _finish_row(row)
         row['full_name'] = f"{row['full_name']} (edited)"
 
-    # Visible order / filtering from the page, by PRN
+    # Visible order / filtering from the page: row positions in database
+    # order. (Ordering by PRN dropped every student without a PRN.)
+    row_order = payload.get('row_order')
     prn_order = [str(p) for p in (payload.get('prn_order') or []) if str(p)]
-    if prn_order:
+    if isinstance(row_order, list):
+        picked = []
+        for i in row_order:
+            try:
+                i = int(i)
+            except (TypeError, ValueError):
+                continue
+            if 0 <= i < len(report_data):
+                picked.append(report_data[i])
+        report_data = picked
+    elif prn_order:
         by_prn = {}
         for row in report_data:
             by_prn.setdefault(str(row['prn_number'] or ''), []).append(row)
@@ -962,7 +1630,9 @@ def faculty_student_profile(student_id):
     student_exams = (StudentExam.query.filter(StudentExam.student_id == student_id,
                                               StudentExam.exam_id.in_(accessible)).all()
                      if accessible else [])
-    return render_template('student/student_profile.html', student=student, student_exams=student_exams)
+    student_exams.sort(key=lambda se: se.submitted_at or se.started_at or datetime.min, reverse=True)
+    return render_template('student/student_profile.html', student=student, student_exams=student_exams,
+                           face_registered=face_service.enrollment_locked(student))
 
 @faculty_bp.route('/faculty/student/<int:student_id>/edit', methods=['GET', 'POST'])
 @login_required
@@ -981,22 +1651,47 @@ def faculty_edit_student(student_id):
         abort(404)
 
     if request.method == 'POST':
-        full_name = (request.form.get('full_name') or '').strip()
-        email = (request.form.get('email') or '').strip().lower()
-        if not email:
-            flash('Email is required.', 'error')
-            return render_template('faculty/edit_student.html', student=student)
-        clash = User.query.filter(User.email == email, User.id != student.id).first()
-        if clash:
-            flash('That email is already used by another account.', 'error')
-            return render_template('faculty/edit_student.html', student=student)
+        form = request.form
 
-        student.full_name = full_name or None
+        def text(name, limit):
+            return (form.get(name) or '').strip()[:limit] or None
+
+        email = (form.get('email') or '').strip().lower()
+        prn = (form.get('prn_number') or '').replace(' ', '').strip() or None
+        gender = text('gender', 20)
+        errors = {}
+        if not email or '@' not in email:
+            errors['email'] = 'Enter a valid email.'
+        elif User.query.filter(User.email == email, User.id != student.id).first():
+            errors['email'] = 'Another account already uses this email.'
+        if prn and not (prn.isdigit() and len(prn) == 12):
+            errors['prn_number'] = 'A PRN is 12 digits.'
+        elif prn and User.query.filter(User.prn_number == prn, User.id != student.id).first():
+            errors['prn_number'] = 'Another student already has this PRN.'
+        if gender and gender not in ('Male', 'Female', 'Other'):
+            errors['gender'] = 'Choose from the list.'
+
+        if errors:
+            return render_template('faculty/edit_student.html', student=student,
+                                   form=form, errors=errors), 400
+
+        # Every field the form shows is saved (only name and email used to be)
+        student.full_name = text('full_name', 100)
         student.email = email
+        student.prn_number = prn
+        student.roll_id = text('roll_id', 20)
+        student.batch = text('batch', 20)
+        student.department = text('department', 100)
+        student.course = text('course', 100)
+        student.phone = text('phone', 20)
+        student.gender = gender
+        if 'is_verified' in form:
+            student.is_verified = form.get('is_verified') == 'true'
         db.session.commit()
-        flash('Student updated successfully', 'success')
-        return redirect(url_for('faculty.faculty_students'))
-    return render_template('faculty/edit_student.html', student=student)
+        current_app.logger.info('user %s edited student %s', current_user.id, student.id)
+        flash('Changes saved.', 'success')
+        return redirect(url_for('faculty.faculty_student_profile', student_id=student.id))
+    return render_template('faculty/edit_student.html', student=student, form={}, errors={})
 
 @faculty_bp.route('/faculty/download_template')
 @login_required
@@ -1007,8 +1702,8 @@ def download_template():
 
     output = io.StringIO()
     writer = csv.writer(output)
-    writer.writerow(['full_name', 'username', 'email', 'prn_number', 'roll_id', 'password'])
-    writer.writerow(['Asha Patil', 'asha.patil', 'asha.patil@example.com', '250840125001', '01', ''])
+    writer.writerow(['full_name', 'username', 'email', 'prn_number', 'roll_id', 'batch', 'department', 'phone', 'password'])
+    writer.writerow(['Asha Patil', 'asha.patil', 'asha.patil@example.com', '250840125001', '01', 'DBDA Aug-25', 'DBDA', '', ''])
     return send_file(
         io.BytesIO(output.getvalue().encode('utf-8')),
         mimetype='text/csv',
@@ -1182,8 +1877,7 @@ def faculty_reset_student_face(student_id):
         }), 400
 
     from backend.services import face_service
-    ip = (request.headers.get('X-Forwarded-For', request.remote_addr or '')
-          .split(',')[0].strip())
+    ip = request.remote_addr or ''
 
     ok, message = face_service.reset_enrollment(student, current_user,
                                                 reason=reason, ip_address=ip)
@@ -1249,6 +1943,9 @@ def batch_create_exams():
     shared = {k: v for k, v in request.form.items() if k != 'exams_json'}
 
     created, failed = [], []
+    bank, bank_errors = _bank_setup_from_form(request.form)
+    if bank_errors:
+        return jsonify({"success": False, "error": ' '.join(bank_errors[:5])}), 400
 
     try:
         for index, row in enumerate(exams_data):
@@ -1267,12 +1964,17 @@ def batch_create_exams():
 
             db.session.add(new_exam)
             db.session.flush()              # need the id for question rows
+            notifications.exam_created(new_exam, current_user)
+            if bank:                        # question-bank exam: no question files
+                _apply_bank_setup(new_exam, bank)
 
             questions_count = 0
-            upload = request.files.get(f'file_{index}')
+            upload = None if bank else request.files.get(f'file_{index}')
             if upload and upload.filename:
                 questions, q_errors = question_splitter.validate_questions(
                     secure_filename(upload.filename), upload.read())
+                if not q_errors:
+                    q_errors = _prepare_sql_questions(questions)
                 if q_errors:
                     # Same rule as a single upload: no half-built paper
                     db.session.delete(new_exam)     # it was flushed for its id
@@ -1291,6 +1993,10 @@ def batch_create_exams():
                             option_c=q['option_c'],
                             option_d=q['option_d'],
                             correct_answer=q['correct_answer'],
+                            section=q.get('section'),
+                            question_type=q.get('type') or 'mcq',
+                            accepted_answers=json.dumps(q['accepted']) if q.get('accepted') else None,
+                            sql_spec=json.dumps(q['sql_spec']) if q.get('sql_spec') else None,
                             points=q['points'],
                             order_number=order,
                         ))
@@ -1407,16 +2113,9 @@ def export_students():
     writer.writerow(['Full Name', 'Username', 'Email', 'PRN Number', 'Roll ID', 'Batch', 'Department', 'Verified'])
     
     for s in students:
-        writer.writerow([
-            s.full_name or '',
-            s.username or '',
-            s.email or '',
-            s.prn_number or '',
-            s.roll_id or '',
-            s.batch or '',
-            s.department or '',
-            'Yes' if s.is_verified else 'No'
-        ])
+        writer.writerow([account_service.csv_cell(v) for v in (
+            s.full_name, s.username, s.email, s.prn_number, s.roll_id, s.batch, s.department,
+        )] + ['Yes' if s.is_verified else 'No'])
         
     output.seek(0)
     return send_file(
@@ -1437,27 +2136,24 @@ def preview_questions(exam_id):
     file = request.files.get('file') or request.files.get('csv_file')
     if not file:
         return jsonify({"error": "No file uploaded"}), 400
-        
-    filename = secure_filename(file.filename).lower()
-    try:
-        rows = []
-        if filename.endswith('.csv'):
-            stream = io.StringIO(file.stream.read().decode("UTF8"), newline=None)
-            rows = list(csv.DictReader(stream))
-        elif filename.endswith('.json'):
-            rows = json.loads(file.stream.read().decode("UTF8"))
-            if not isinstance(rows, list): rows = []
-        elif filename.endswith('.xlsx') or filename.endswith('.xls'):
-            import pandas as pd
-            df = pd.read_excel(file.stream)
-            rows = df.to_dict(orient='records')
-            
-        return jsonify({"rows": rows})
-    except Exception as e:
-        traceback.print_exc()
-        current_app.logger.exception('preview_questions failed')
-        return jsonify({"error": "Could not read the file."}), 500
-    return jsonify({"error": "Invalid file format"}), 400
+
+    # The same strict rules the upload applies, so a file that previews
+    # cleanly will upload, and one that will not is explained row by row.
+    from backend.services.question_splitter import validate_questions
+    filename = secure_filename(file.filename or '').lower()
+    questions, errors = validate_questions(filename, file.read())
+    if not errors:
+        errors = _prepare_sql_questions(questions)
+    for q in questions:
+        q.pop('sql_spec', None)          # the preview lists questions; the specs stay here
+    return jsonify({
+        "success": not errors,
+        "total": len(questions),
+        "total_points": sum(q['points'] for q in questions),
+        "questions": questions[:50],
+        "errors": errors[:50],
+        "error_count": len(errors),
+    })
 
 @faculty_bp.route('/faculty/exam/<int:exam_id>/force_end', methods=['POST'])
 @login_required
@@ -1474,6 +2170,7 @@ def faculty_force_end_exam(exam_id):
     from backend.services.proctor_service import cleanup_proctor_instance
 
     for se in active_exams:
+        se.paused_at = None
         se.status = 'submitted'
         se.submitted_at = datetime.utcnow()
         calculate_student_score(se.id)
@@ -1483,6 +2180,7 @@ def faculty_force_end_exam(exam_id):
     # nobody can open a fresh attempt until the exam is reactivated.
     exam.force_ended = True
     exam.status = 'ended'
+    notifications.exam_force_ended(exam, active_exams)
     db.session.commit()
 
     from backend.routes.exam import exam_room
@@ -1502,17 +2200,7 @@ def faculty_force_end_student(exam_id, student_exam_id):
     if se.exam_id != exam.id or not _faculty_can_access_exam(exam):
         return jsonify({"success": False, "error": "Unauthorized"}), 403
 
-    if not se.completed:
-        se.status = 'submitted'
-        se.submitted_at = datetime.utcnow()
-        from backend.services.exam_service import calculate_student_score
-        from backend.services.proctor_service import cleanup_proctor_instance
-        calculate_student_score(se.id)
-        cleanup_proctor_instance(se.id)
-        db.session.commit()
-
-        from backend.routes.exam import attempt_room
-        socketio.emit('student_force_ended', {'student_exam_id': se.id}, to=attempt_room(se.id))
+    _end_attempt(se)
     return redirect(url_for('faculty.view_exam', exam_id=exam_id))
 @faculty_bp.route('/faculty/exam/<int:exam_id>/generate_key', methods=['POST'])
 @login_required
@@ -1542,6 +2230,42 @@ def clear_exam_key(exam_id):
     exam.access_key = None
     db.session.commit()
     return jsonify({"success": True})
+
+def window_refusal(exam):
+    """Why the opening and closing times can no longer be changed, or None."""
+    if StudentExam.query.filter_by(exam_id=exam.id).first():
+        return 'Students have already started this exam, so its times can no longer be changed.'
+    return None
+
+
+@faculty_bp.route('/faculty/exam/<int:exam_id>/window', methods=['POST'])
+@login_required
+@staff_required
+def update_exam_window(exam_id):
+    """Change the opening and closing times until the first student starts."""
+    from backend.services import exam_builder
+    exam = Exam.query.get_or_404(exam_id)
+    if not _faculty_can_access_exam(exam):
+        flash('Unauthorized access', 'error')
+        return redirect(url_for('faculty.faculty_dashboard'))
+    back = redirect(url_for('faculty.view_exam', exam_id=exam.id) + '#window-title')
+    refusal = window_refusal(exam)
+    if refusal:
+        flash(refusal, 'error')
+        return back
+    starts_at, ends_at, errors = exam_builder.read_window(request.form)
+    if (exam.is_protected or exam.is_bank) and not (starts_at and ends_at):
+        errors.append('This exam needs both times: the paper is released only in that window.')
+    if errors:
+        for e in errors:
+            flash(e, 'error')
+        return back
+    exam.start_time, exam.end_time, exam.times_utc = starts_at, ends_at, True
+    db.session.commit()
+    current_app.logger.info('faculty %s changed the window of exam %s', current_user.id, exam.id)
+    flash('Exam times saved.', 'success')
+    return back
+
 
 @faculty_bp.route('/faculty/exam/<int:exam_id>/update_access', methods=['POST'])
 @login_required
@@ -1587,31 +2311,164 @@ def faculty_extend_exam_time(exam_id):
         flash('Unauthorized', 'error')
         return redirect(url_for('faculty.faculty_dashboard'))
         
+    payload = request.get_json(silent=True) or request.form
     try:
-        minutes = int(request.form.get('minutes') or request.form.get('extra_minutes') or 0)
+        minutes = int(payload.get('minutes') or payload.get('extra_minutes') or 0)
     except (TypeError, ValueError):
         minutes = 0
-    if 0 < minutes <= 600:
-        # Extend for all currently active students
-        active_exams = StudentExam.query.filter_by(exam_id=exam_id, status='started').all()
-        # Note: If we don't have a per-student end_time, we might need to store it
-        # For now, let's just log it or update the exam duration if that's the intent
-        exam.duration_minutes += minutes
-        db.session.commit()
-        # Open exam pages re-read their remaining time from the server
-        from backend.routes.exam import exam_room
-        socketio.emit('time_extended', {'exam_id': exam.id, 'minutes': minutes}, to=exam_room(exam.id))
-        flash(f'Exam duration extended by {minutes} minutes.', 'success')
-        
+    from backend.services import live_console
+    extended = live_console.add_time_to_exam(exam, current_user, minutes)
+    if request.is_json:
+        if extended is None:
+            return jsonify({"success": False, "error": "Give between 1 and 600 minutes."}), 400
+        return jsonify({"success": True, "extended": extended})
+    if extended is not None:
+        flash(f'{minutes} minute(s) added for the {extended} student(s) writing now'
+              + (', and the closing time moved.' if exam.end_time else '.'), 'success')
     return redirect(url_for('faculty.view_exam', exam_id=exam_id))
+
+
+# ═══════════════════════════════════════════════════════════════════════
+# Live console (services/live_console.py)
+# ═══════════════════════════════════════════════════════════════════════
+
+@faculty_bp.route('/faculty/exam/<int:exam_id>/live')
+@login_required
+@staff_required
+def live_console_page(exam_id):
+    exam = Exam.query.get_or_404(exam_id)
+    if not _faculty_can_access_exam(exam):
+        return redirect(url_for('faculty.faculty_dashboard'))
+    from backend.services import live_console
+    return render_template('faculty/live.html', exam=exam,
+                           thumb_seconds=int(live_console.LIVE_THUMB_SECONDS))
+
+
+@faculty_bp.route('/api/faculty/exam/<int:exam_id>/live')
+@login_required
+@staff_required
+def live_console_data(exam_id):
+    exam = Exam.query.get_or_404(exam_id)
+    if not _faculty_can_access_exam(exam):
+        return jsonify({"success": False, "error": "Not found"}), 404
+    from backend.services import live_console
+    finalize_overdue_attempts(exam_ids=[exam.id])
+    data = live_console.live_rows(exam)
+    data.update(success=True, exam_closed=bool(exam.force_ended or not exam.is_active))
+    resp = jsonify(data)
+    resp.headers['Cache-Control'] = 'no-store'
+    return resp
+
+
+@faculty_bp.route('/faculty/attempt/<int:student_exam_id>/snapshot.jpg')
+@login_required
+@staff_required
+def live_snapshot(student_exam_id):
+    """The newest in-memory thumbnail of a student's camera. Never stored."""
+    se = _staff_attempt_or_none(student_exam_id)
+    if not se:
+        abort(404)
+    from backend.services import live_console
+    thumb = live_console.get_thumb(se.id)
+    if not thumb:
+        abort(404)
+    resp = current_app.response_class(thumb[1], mimetype='image/jpeg')
+    resp.headers['Cache-Control'] = 'no-store, private'
+    return resp
+
+
+@faculty_bp.route('/api/faculty/attempt/<int:student_exam_id>/action', methods=['POST'])
+@login_required
+@staff_required
+def live_attempt_action(student_exam_id):
+    """One student: message, pause, resume, time (+minutes), end, release (move device)."""
+    se = _staff_attempt_or_none(student_exam_id)
+    if not se:
+        return jsonify({"success": False, "error": "Not found"}), 404
+    from backend.services import live_console
+    data = request.get_json(silent=True) or {}
+    action = (data.get('action') or '').strip()
+
+    if action == 'message':
+        ok = live_console.send_message(se, current_user, data.get('text')) is not None
+        err = 'Write a message first.' if not (data.get('text') or '').strip() else 'This attempt is not running.'
+    elif action == 'pause':
+        ok, err = live_console.pause(se, current_user, data.get('reason')), 'Already paused or not running.'
+    elif action == 'resume':
+        ok, err = live_console.resume(se, current_user), 'Not paused.'
+    elif action == 'time':
+        try:
+            minutes = float(data.get('minutes') or 0)
+        except (TypeError, ValueError):
+            minutes = 0
+        ok, err = live_console.add_time(se, current_user, minutes), 'Give between 1 and 600 minutes.'
+    elif action == 'end':
+        ok, err = _end_attempt(se), 'Already finished.'
+    elif action == 'release':
+        ok, err = live_console.release_device(se, current_user), 'This attempt is not running.'
+    elif action in ('id_approve', 'id_reject'):
+        ok, err = live_console.decide_id_card(se, current_user, action == 'id_approve'), 'No ID card was shown.'
+    else:
+        return jsonify({"success": False, "error": "Unknown action."}), 400
+
+    if not ok:
+        return jsonify({"success": False, "error": err}), 409
+    current_app.logger.info('Live console: %s on attempt %s by %s', action, se.id, current_user.username)
+    return jsonify({"success": True})
+
+
+@faculty_bp.route('/api/faculty/exam/<int:exam_id>/broadcast', methods=['POST'])
+@login_required
+@staff_required
+def live_broadcast(exam_id):
+    """Everyone writing this exam: message, pause, resume."""
+    exam = Exam.query.get_or_404(exam_id)
+    if not _faculty_can_access_exam(exam):
+        return jsonify({"success": False, "error": "Not found"}), 404
+    from backend.services import live_console
+    data = request.get_json(silent=True) or {}
+    action = (data.get('action') or '').strip()
+    running = [se for se in StudentExam.query.filter_by(exam_id=exam.id, status='started')
+               if live_console.is_running(se)]
+    if action == 'message':
+        if not (data.get('text') or '').strip():
+            return jsonify({"success": False, "error": "Write a message first."}), 400
+        done = sum(1 for se in running if live_console.send_message(se, current_user, data.get('text')))
+    elif action == 'pause':
+        done = sum(1 for se in running if live_console.pause(se, current_user, data.get('reason')))
+    elif action == 'resume':
+        done = sum(1 for se in running if live_console.resume(se, current_user))
+    else:
+        return jsonify({"success": False, "error": "Unknown action."}), 400
+    current_app.logger.info('Live console: %s to %d student(s) of exam %s by %s',
+                            action, done, exam.id, current_user.username)
+    return jsonify({"success": True, "count": done})
+
+
+def _end_attempt(se):
+    """Submit one running attempt now and tell its page. False if already finished."""
+    if se.completed:
+        return False
+    from backend.services.exam_service import calculate_student_score
+    from backend.services.proctor_service import cleanup_proctor_instance
+    if se.paused_at is not None:
+        se.paused_seconds = (se.paused_seconds or 0) + int((datetime.utcnow() - se.paused_at).total_seconds())
+        se.paused_at = None
+    se.status = 'submitted'
+    se.submitted_at = datetime.utcnow()
+    calculate_student_score(se.id)
+    cleanup_proctor_instance(se.id)
+    notifications.attempt_submitted(se, 'staff')
+    db.session.commit()
+    from backend.routes.exam import attempt_room
+    socketio.emit('student_force_ended', {'student_exam_id': se.id}, to=attempt_room(se.id))
+    return True
 
 
 # ═══════════════════════════════════════════════════════════════════════
 # Proctoring review
 # ═══════════════════════════════════════════════════════════════════════
 
-_PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
-_EVIDENCE_ROOT = os.path.join(_PROJECT_ROOT, 'frontend', 'static', 'violations')
 
 
 def _staff_attempt_or_none(student_exam_id):
@@ -1627,16 +2484,8 @@ def _staff_attempt_or_none(student_exam_id):
 def _evidence_file(violation):
     """Absolute path of a violation's evidence image, only if it is inside the
     evidence directory — the stored path is never trusted to point elsewhere."""
-    if not violation or not violation.evidence_path:
-        return None
-    path = violation.evidence_path
-    if not os.path.isabs(path):
-        path = os.path.join(_PROJECT_ROOT, path)
-    path = os.path.realpath(path)
-    root = os.path.realpath(_EVIDENCE_ROOT)
-    if os.path.commonpath([path, root]) != root or not os.path.isfile(path):
-        return None
-    return path
+    from backend.services.retention import evidence_file
+    return evidence_file(violation.evidence_path) if violation else None
 
 
 @faculty_bp.route('/api/proctor/status/<int:student_exam_id>')
@@ -1653,8 +2502,21 @@ def proctor_status(student_exam_id):
                   .order_by(ExamViolation.timestamp.desc())
                   .limit(100).all())
 
+    from backend.services import integrity as integrity_service
+    from backend.services import attempt_events
+    everything = attempt_events.timeline(
+        se.id, evidence_url=lambda v: (url_for('faculty.violation_evidence', violation_id=v.id)
+                                       if _evidence_file(v) else None))
+    student = se.student
     return jsonify({
         "success": True,
+        "student": {"name": (student.full_name or student.username) if student else 'Removed student',
+                    "prn": (student.prn_number if student else None) or ''},
+        "tab_switches": se.tab_switch_count or 0,
+        "events": everything['events'],
+        "counts": everything['counts'],
+        "flag_total": everything['flags'],
+        "integrity": integrity_service.assess(se).as_dict(),
         "total_violations": se.total_violations or 0,
         "proctoring_status": se.proctoring_status or 'active',
         "calibration_completed": bool(se.calibration_completed),
@@ -1689,6 +2551,8 @@ def review_exam(student_exam_id):
         if not note:
             return jsonify({"success": False,
                             "error": "Please give a reason for invalidating this attempt."}), 400
+        if not se.is_invalidated:
+            notifications.attempt_reviewed(se, invalidated=True)
         se.is_invalidated = True
     elif action == 'accept':
         se.is_invalidated = False
@@ -1701,6 +2565,23 @@ def review_exam(student_exam_id):
     se.reviewed_at = datetime.utcnow()
     db.session.commit()
     return jsonify({"success": True, "is_invalidated": se.is_invalidated})
+
+
+@faculty_bp.route('/faculty/attempt/<int:student_exam_id>/id-card.jpg')
+@login_required
+@staff_required
+def id_card_photo(student_exam_id):
+    """The ID-card photo a student showed, for staff of that exam."""
+    se = _staff_attempt_or_none(student_exam_id)
+    if not se or not se.id_card_path:
+        return "Not found", 404
+    from backend.services.retention import evidence_file
+    path = evidence_file(se.id_card_path)
+    if not path:
+        return "Not found", 404
+    resp = send_file(path, mimetype='image/jpeg', max_age=0)
+    resp.headers['Cache-Control'] = 'no-store, private'
+    return resp
 
 
 @faculty_bp.route('/faculty/violation/<int:violation_id>/evidence')

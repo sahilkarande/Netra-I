@@ -16,6 +16,9 @@ def set_sqlite_pragma(dbapi_connection, connection_record):
         # SQLite ignores foreign keys unless asked, which is how deleted users
         # used to leave orphaned attempts behind.
         cursor.execute("PRAGMA foreign_keys=ON")
+        # Deleted or overwritten content is zeroed, not left in free space: protecting an
+        # exam must not leave the plain paper readable in the file (docs/security/STEP6_PLAN.md).
+        cursor.execute("PRAGMA secure_delete=ON")
         cursor.close()
 
 

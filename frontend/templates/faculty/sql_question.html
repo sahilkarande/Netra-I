@@ -1,0 +1,213 @@
+{% extends "layouts/app.html" %}
+{% import 'components/ui.html' as ui %}
+
+{% set heading = 'Edit SQL question' if question else 'New SQL question' %}
+{% block title %}{{ heading }} · {{ exam.title }}{% endblock %}
+{% block topbar_title %}<b>{{ heading }}</b> · {{ exam.title }}{% endblock %}
+
+{% block content %}
+{% call ui.page_header(heading, exam.title) %}
+  {{ ui.button('Back to the questions' if exam.is_practical else 'Exam page', href=back, icon='arrow-left') }}
+{% endcall %}
+
+<script type="application/json" id="sqlqData">{{ data|tojson }}</script>
+
+<div class="nx-sqlq" id="sqlq"
+     data-save-url="{{ url_for('sql_questions.save_sql_question', exam_id=exam.id, question_id=question.id) if question else url_for('sql_questions.save_sql_question', exam_id=exam.id) }}"
+     data-check-url="{{ url_for('sql_questions.check_sql') }}"
+     {% if question %}data-delete-url="{{ url_for('sql_questions.delete_sql_question', exam_id=exam.id, question_id=question.id) }}"{% endif %}
+     data-max-cases="{{ limits.cases }}">
+
+  {# ── Step bar ── #}
+  <nav class="nx-sqlq__steps nx-enter" aria-label="Steps">
+    <ol>
+      <li><button type="button" data-go="1" aria-current="step"><span class="nx-sqlq__n">1</span><span>Question</span></button></li>
+      <li><button type="button" data-go="2"><span class="nx-sqlq__n">2</span><span>{% if exam.is_practical %}Database{% else %}Tables &amp; test cases{% endif %}</span></button></li>
+      <li><button type="button" data-go="3"><span class="nx-sqlq__n">3</span><span>Correct answer</span></button></li>
+      <li><button type="button" data-go="4"><span class="nx-sqlq__n">4</span><span>Check &amp; save</span></button></li>
+    </ol>
+  </nav>
+
+  {% if answered %}
+  <div class="nx-sqlq__note" role="note">
+    <i class="bi bi-exclamation-triangle" aria-hidden="true"></i>
+    <span>Students have answered this question. Saving a change re-marks everyone's answers to it.</span>
+  </div>
+  {% endif %}
+
+  <div class="nx-sqlq__layout">
+    <div class="nx-sqlq__main">
+
+      {# ── 1 · Question ── #}
+      <section class="nx-panel nx-sqlq__step" data-step="1" aria-labelledby="s1-title">
+        <div class="nx-panel__head">
+          <div>
+            <h2 class="nx-panel__title" id="s1-title">What should the student do?</h2>
+            <span class="nx-panel__sub">Write it as students will read it. Name the tables and columns they should use.</span>
+          </div>
+        </div>
+        <div class="nx-panel__body nx-form">
+          <div class="nx-field">
+            <label class="nx-label" for="sqText">Question</label>
+            <textarea id="sqText" class="nx-input nx-textarea" rows="4" maxlength="5000"
+                      placeholder="e.g. List each department with the average salary of its employees."></textarea>
+          </div>
+          <div class="nx-field">
+            <span class="nx-label" id="sqModeLabel">The answer is</span>
+            <div class="nx-sqlq__modes" role="group" aria-labelledby="sqModeLabel">
+              <button type="button" class="nx-sqlq__mode" data-mode="select" aria-pressed="true">
+                <i class="bi bi-table" aria-hidden="true"></i>
+                <b>A SELECT query</b>
+                <small>The student's result table is compared with yours.</small>
+              </button>
+              <button type="button" class="nx-sqlq__mode" data-mode="modify" aria-pressed="false">
+                <i class="bi bi-pencil-square" aria-hidden="true"></i>
+                <b>Changes to the data</b>
+                <small>INSERT, UPDATE or DELETE. The tables are compared afterwards.</small>
+              </button>
+            </div>
+            <p class="nx-visually-hidden" id="sqModeHelp" aria-live="polite"></p>
+          </div>
+          <div class="nx-sqlq__row">
+            <div class="nx-field">
+              <label class="nx-label" for="sqPoints">Points</label>
+              <input id="sqPoints" class="nx-input" type="number" min="0.5" max="100" step="0.5">
+            </div>
+            <div class="nx-field">
+              <label class="nx-label" for="sqSection">Section <span class="nx-label__aside">optional</span></label>
+              <input id="sqSection" class="nx-input" maxlength="80" placeholder="e.g. SQL">
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {# ── 2 · Tables and test cases ── #}
+      <section class="nx-panel nx-sqlq__step" data-step="2" aria-labelledby="s2-title" hidden>
+        {% if exam.is_practical %}
+        <div class="nx-panel__body nx-sqlq__shared" id="sqSharedBox">
+          <div class="nx-sqlq__shared-on" id="sqSharedOn">
+            <i class="bi bi-database-check" aria-hidden="true"></i>
+            <div>
+              <b>Uses this exam's database</b>
+              <p class="nx-help" id="sqSharedInfo"></p>
+              <p class="nx-help">Change the tables or test cases for every question on the workspace's Database tab.</p>
+            </div>
+            <button type="button" class="nx-btn nx-btn--ghost nx-btn--sm" id="sqUnshare"><i class="bi bi-pencil" aria-hidden="true"></i><span>Use different tables for this question</span></button>
+          </div>
+          <div class="nx-sqlq__shared-off" id="sqSharedOff" hidden>
+            <span class="nx-help">This question has its own tables and test cases.</span>
+            <button type="button" class="nx-btn nx-btn--ghost nx-btn--sm" id="sqShare"><i class="bi bi-database" aria-hidden="true"></i><span>Use the exam's database again</span></button>
+          </div>
+        </div>
+        {% endif %}
+        <div class="nx-sqlq__own" id="sqOwn">
+        <div class="nx-panel__head">
+          <div>
+            <h2 class="nx-panel__title" id="s2-title">Tables</h2>
+            <span class="nx-panel__sub">CREATE TABLE statements, the same for every test case. Runs on SQLite.</span>
+          </div>
+        </div>
+        <div class="nx-panel__body">
+          <label class="nx-visually-hidden" for="sqSchema">Table statements</label>
+          <textarea id="sqSchema" class="nx-input nx-textarea nx-code-input" rows="7" spellcheck="false"
+                    placeholder="CREATE TABLE emp (&#10;  id     INTEGER PRIMARY KEY,&#10;  name   TEXT,&#10;  dept   TEXT,&#10;  salary REAL&#10;);"></textarea>
+        </div>
+        <div class="nx-panel__head nx-sqlq__subhead">
+          <div>
+            <h2 class="nx-panel__title">Test cases</h2>
+            <span class="nx-panel__sub">Rows as INSERT statements. The first is the sample students see and try; the others are hidden and decide the marks with it.</span>
+          </div>
+          <div class="nx-panel__actions">
+            <button type="button" class="nx-btn nx-btn--secondary nx-btn--sm" id="sqAddCase"><i class="bi bi-plus-lg" aria-hidden="true"></i><span>Add hidden case</span></button>
+          </div>
+        </div>
+        <ol class="nx-panel__body nx-sqlq__cases" id="sqCases"></ol>
+        </div>
+      </section>
+
+      {# ── 3 · Correct answer ── #}
+      <section class="nx-panel nx-sqlq__step" data-step="3" aria-labelledby="s3-title" hidden>
+        <div class="nx-panel__head">
+          <div>
+            <h2 class="nx-panel__title" id="s3-title">Correct answer</h2>
+            <span class="nx-panel__sub">Students pass when their result matches this one, however they write it.</span>
+          </div>
+        </div>
+        <div class="nx-panel__body nx-form">
+          <div class="nx-field" id="sqCheckField" hidden>
+            <label class="nx-label" for="sqCheckTables">Tables to compare afterwards <span class="nx-label__aside">comma separated · empty = all</span></label>
+            <input id="sqCheckTables" class="nx-input nx-mono" placeholder="e.g. emp">
+          </div>
+          <label class="nx-visually-hidden" for="sqSolution">Correct query</label>
+          <textarea id="sqSolution" class="nx-input nx-textarea nx-code-input" rows="7" spellcheck="false"
+                    placeholder="SELECT dept, AVG(salary) FROM emp GROUP BY dept;"></textarea>
+          <span class="nx-label">How answers are compared</span>
+          <div class="nx-choice nx-sqlq__opts" role="group" aria-label="How answers are compared">
+            <label class="nx-choice__item" data-select-only><input type="checkbox" id="opt_order_matters"><span><b>Row order matters</b><small>For ORDER BY questions</small></span></label>
+            <label class="nx-choice__item" data-select-only><input type="checkbox" id="opt_names_matter"><span><b>Column names must match</b><small>Otherwise only the values count</small></span></label>
+            <label class="nx-choice__item"><input type="checkbox" id="opt_ignore_case"><span><b>Ignore upper/lower case</b><small>'Pune' counts as 'PUNE'</small></span></label>
+            <label class="nx-choice__item"><input type="checkbox" id="opt_partial"><span><b>Part marks</b><small>Per test case passed, else all or nothing</small></span></label>
+            <label class="nx-choice__item"><input type="checkbox" id="opt_show_expected"><span><b>Show the sample's expected result</b><small>Students compare as they try</small></span></label>
+          </div>
+        </div>
+      </section>
+
+      {# ── 4 · Check and save ── #}
+      <section class="nx-panel nx-sqlq__step" data-step="4" aria-labelledby="s4-title" hidden>
+        <div class="nx-panel__head">
+          <div>
+            <h2 class="nx-panel__title" id="s4-title">Check and save</h2>
+            <span class="nx-panel__sub">Runs on the server, exactly the way answers will be marked.</span>
+          </div>
+          <div class="nx-panel__actions">
+            <button type="button" class="nx-btn nx-btn--secondary nx-btn--sm" id="sqRun"><i class="bi bi-arrow-repeat" aria-hidden="true"></i><span>Run again</span></button>
+          </div>
+        </div>
+        <div class="nx-panel__body nx-sqlq__check">
+          <div class="nx-sqlq__out" id="sqOut" aria-live="polite"></div>
+          <div class="nx-sqlq__trial nx-form">
+            <div class="nx-field">
+              <label class="nx-label" for="sqTrial">Try a student's answer <span class="nx-label__aside">optional</span></label>
+              <textarea id="sqTrial" class="nx-input nx-textarea nx-code-input" rows="4" spellcheck="false"
+                        placeholder="A different (or wrong) query, to see how it would be marked"></textarea>
+            </div>
+            <button type="button" class="nx-btn nx-btn--ghost" id="sqTry"><i class="bi bi-clipboard-check" aria-hidden="true"></i><span>Mark this answer</span></button>
+          </div>
+        </div>
+      </section>
+
+      <ul class="nx-sqlq__errors" id="sqErrors" role="alert" hidden></ul>
+
+      {# ── Step buttons ── #}
+      <div class="nx-sqlq__nav">
+        <button type="button" class="nx-btn nx-btn--ghost" id="sqBack" hidden><i class="bi bi-arrow-left" aria-hidden="true"></i><span>Back</span></button>
+        {% if question %}
+        <button type="button" class="nx-btn nx-btn--ghost nx-sqlq__delete" id="sqDelete" data-nx-confirm="Delete this question?"><i class="bi bi-trash3" aria-hidden="true"></i><span>Delete</span></button>
+        {% endif %}
+        <span class="nx-sqlq__nav-gap"></span>
+        <button type="button" class="nx-btn nx-btn--primary" id="sqNext"><span>Next</span><i class="bi bi-arrow-right" aria-hidden="true"></i></button>
+        <button type="button" class="nx-btn nx-btn--primary" id="sqSave" hidden><i class="bi bi-check2" aria-hidden="true"></i><span>Save question</span></button>
+      </div>
+    </div>
+
+    {# ── Summary ── #}
+    <aside class="nx-panel nx-sqlq__summary" aria-labelledby="sum-title">
+      <div class="nx-panel__head"><h2 class="nx-panel__title" id="sum-title">Summary</h2></div>
+      <dl class="nx-panel__body nx-sqlq__facts" id="sqSummary">
+        <div><dt>Question</dt><dd data-sum="text">—</dd></div>
+        <div><dt>Answer</dt><dd data-sum="mode">—</dd></div>
+        <div><dt>Tables</dt><dd data-sum="tables">—</dd></div>
+        <div><dt>Test cases</dt><dd data-sum="cases">—</dd></div>
+        <div><dt>Points</dt><dd data-sum="points">—</dd></div>
+        <div><dt>Correct answer</dt><dd data-sum="solution">—</dd></div>
+      </dl>
+      <div class="nx-panel__foot nx-sqlq__tip" id="sqTip"></div>
+    </aside>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{{ url_for('static', filename='js/sql_table.js') }}"></script>
+<script src="{{ url_for('static', filename='js/pages/sql_question.js') }}"></script>
+{% endblock %}

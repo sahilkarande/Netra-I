@@ -83,6 +83,26 @@
     }
   }
 
+  /** Why this is not a full face, or null. The server checks the frontal
+   *  capture again; this only keeps the user from sending a half face. */
+  const FULL_FACE_HELP = 'Your full face must be visible: forehead to chin, both eyes and your mouth, ' +
+                         'with nothing covering it. Sit back a little and keep your face in the middle.';
+  function fullFaceProblem(det, video, frontal) {
+    const vw = video.videoWidth, vh = video.videoHeight;
+    if (!vw || !vh || !det || !det.detection) return null;
+    const b = det.detection.box;
+    const mx = vw * 0.03, my = vh * 0.03;
+    if (b.x < mx || b.y < my || b.x + b.width > vw - mx || b.y + b.height > vh - my) {
+      return 'Part of your face is outside the frame. ' + FULL_FACE_HELP;
+    }
+    if (!frontal) return null;
+    if (b.width < vw * 0.16) return 'Move a little closer to the camera. ' + FULL_FACE_HELP;
+    if (b.width / b.height < 0.6 || det.detection.score < 0.7) {
+      return 'Only part of your face is visible. ' + FULL_FACE_HELP;
+    }
+    return null;
+  }
+
   class NetraFaceLiveness {
     /**
      * @param {object} opts
@@ -202,6 +222,7 @@
           if (this.cancelled) throw new Error('cancelled');
 
           const step = challenge.steps[i];
+          this._stepPrompt = step.prompt;
           this.onPrompt(step.prompt, i, total);
 
           const captured = await this._captureStep(step.action, reference, i, total);
@@ -233,6 +254,7 @@
       let heldSince = null;
       let lastGood = null;
       let noFaceTicks = 0;
+      let partialTicks = 0;
 
       while (Date.now() - started < STEP_TIMEOUT_MS) {
         if (this.cancelled) throw new Error('cancelled');
@@ -250,6 +272,15 @@
           continue;
         }
         noFaceTicks = 0;
+
+        /* A half face is never captured: the student is told to show it all */
+        const partial = fullFaceProblem(det, this.video, action === 'center');
+        if (partial) {
+          heldSince = null;
+          if (++partialTicks % 4 === 1) this.onPrompt(partial, index, total);
+          continue;
+        }
+        if (partialTicks) { partialTicks = 0; this.onPrompt(this._stepPrompt || '', index, total); }
 
         const pose = coarsePose(det.landmarks);
         lastGood = { det, pose };
@@ -279,6 +310,7 @@
           t: Date.now()
         };
       }
+      if (partialTicks) throw new Error(FULL_FACE_HELP);
       throw new Error('No face was detected. Check your lighting and try again.');
     }
 

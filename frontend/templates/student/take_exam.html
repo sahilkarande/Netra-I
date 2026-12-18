@@ -1,143 +1,20 @@
-{% extends "base.html" %}
-{% block title %}{{ exam.title }} – Secure Exam{% endblock %}
-
-{# ── Inject exam-mode class so CSS can hide nav/footer ── #}
-{% block body_class %}exam-mode{% endblock %}
+{% set uses_face = True %}
+{% set body_class = 'exam-mode' %}
+{% extends "layouts/exam.html" %}
+{# Limits that submit the exam automatically; none = switched off #}
+{% set _ps = proctor_settings or exam.get_proctor_settings() %}
+{% set tab_limit = _ps.max_tab_switches if (_ps.get('tab_limit_on', True) and _ps.get('tab_switch', True)) else none %}
+{% set warn_limit = _ps.max_warnings if _ps.get('warning_limit_on', True) else none %}
+{% block title %}{{ exam.title }}{% endblock %}
 
 {% block content %}
-<script src="{{ url_for('static', filename='js/face_liveness.js') }}"></script>
-<style>
-  /* Hide all question slides; only the .active one is shown */
-  .question-slide { display: none !important; }
-  .question-slide.active { display: block !important; }
-
-  /* ── Whitespace-aware question & option text ──
-     white-space: pre-wrap  →  honours <br> we inject AND wraps long lines.
-     font-family stack keeps code readable while staying legible for prose. */
-  .q-text {
-    white-space: pre-wrap;
-    word-break: break-word;
-    line-height: 1.65;
-  }
-  .opt-text {
-    white-space: pre-wrap;
-    word-break: break-word;
-    line-height: 1.55;
-  }
-</style>
-
-{# ══════════════════════════════════════
-ACCESS KEY OVERLAY (shown only when exam requires a key)
-══════════════════════════════════════ #}
-{% if needs_key %}
-<div id="key-overlay" style="
-  position:fixed; inset:0; z-index:9999;
-  background:radial-gradient(ellipse at 60% 40%, #0d1b2a 0%, #060d16 100%);
-  display:none; align-items:center; justify-content:center;
-">
-  <div style="
-    background:rgba(255,255,255,0.04);
-    border:1px solid rgba(255,255,255,0.10);
-    border-radius:20px;
-    padding:2.5rem 2rem;
-    max-width:420px;
-    width:92%;
-    text-align:center;
-    box-shadow:0 24px 64px rgba(0,0,0,0.5);
-    backdrop-filter:blur(12px);
-  ">
-    <div style="font-size:3rem; margin-bottom:0.5rem;">🔑</div>
-    <h2 style="color:#e8eaf0; font-size:1.4rem; margin:0 0 0.4rem;">Exam Access Key Required</h2>
-    <p style="color:#8899aa; font-size:0.9rem; margin:0 0 1.5rem;">
-      Enter the key shared by your faculty to unlock <strong style="color:#a5b4fc;">{{ exam.title }}</strong>.
-    </p>
-
-    <div style="position:relative; margin-bottom:1rem;">
-      <input id="keyInput" type="text" maxlength="12" placeholder="Enter access key" autocomplete="off"
-        spellcheck="false" style="
-          width:100%; box-sizing:border-box;
-          padding:0.85rem 1rem;
-          font-size:1.2rem; letter-spacing:0.25em; text-transform:uppercase; text-align:center;
-          background:rgba(255,255,255,0.06);
-          border:1.5px solid rgba(255,255,255,0.15);
-          border-radius:10px;
-          color:#e8eaf0;
-          outline:none;
-          font-family:monospace;
-          transition:border-color 0.2s;
-        " oninput="this.value=this.value.toUpperCase(); document.getElementById('keyError').textContent='';"
-        onkeydown="if(event.key==='Enter') verifyKey();">
-    </div>
-
-    <div id="keyError" style="color:#f87171; font-size:0.85rem; min-height:1.2em; margin-bottom:0.8rem;"></div>
-
-    <button id="keyBtn" onclick="verifyKey()" style="
-        width:100%; padding:0.85rem;
-        background:linear-gradient(135deg,#6366f1,#4f46e5);
-        color:#fff; border:none; border-radius:10px;
-        font-size:1rem; font-weight:600; cursor:pointer;
-        transition:opacity 0.2s;
-      ">
-      <i class="bi bi-unlock-fill"></i> Verify &amp; Continue
-    </button>
-  </div>
-</div>
-
-<script>
-  (function () {
-    const keyOverlay = document.getElementById('key-overlay');
-    const keyInput = document.getElementById('keyInput');
-    const keyError = document.getElementById('keyError');
-    const keyBtn = document.getElementById('keyBtn');
-
-    window.addEventListener('DOMContentLoaded', () => keyInput && keyInput.focus());
-
-    window.verifyKey = async function () {
-      const key = (keyInput.value || '').trim().toUpperCase();
-      if (!key) { keyError.textContent = 'Please enter the access key.'; return; }
-
-      keyBtn.disabled = true;
-      keyBtn.textContent = 'Verifying…';
-
-      try {
-        const resp = await fetch('{{ url_for("exam.verify_exam_key", exam_id=exam.id) }}', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-          body: 'access_key=' + encodeURIComponent(key)
-        });
-        const data = await resp.json();
-
-        if (data.success) {
-          keyOverlay.style.transition = 'opacity 0.4s';
-          keyOverlay.style.opacity = '0';
-          setTimeout(() => {
-            keyOverlay.style.display = 'none';
-            keyOverlay.style.opacity = '';
-            /* Key verified — now show the instructions modal */
-            const instr = document.getElementById('modal-instr');
-            if (instr) instr.style.display = 'flex';
-          }, 400);
-        } else {
-          keyError.textContent = data.error || 'Invalid key. Please try again.';
-          keyInput.select();
-        }
-      } catch (e) {
-        keyError.textContent = 'Network error. Please try again.';
-      } finally {
-        keyBtn.disabled = false;
-        keyBtn.innerHTML = '<i class="bi bi-unlock-fill"></i> Verify &amp; Continue';
-      }
-    };
-  })();
-</script>
-{% endif %}
 
 {# ══════════════════════════════════════════════════════════
    SCREEN RECORDING BLOCKER (fixed, always in DOM)
 ══════════════════════════════════════════════════════════ #}
 <div id="sc-rec-blocker" style="display:none;">
   <div class="scrb-inner">
-    <div class="scrb-ico"><i class="bi bi-record-circle-fill" style="font-size:48px;color:#f05454;"></i></div>
+    <div class="scrb-ico"><i class="bi bi-record-circle" aria-hidden="true"></i></div>
     <div class="scrb-title">Screen Recording / Sharing Detected</div>
     <div class="scrb-sub">Screen capture is strictly prohibited during this exam.<br>Stop all recording software, then close this alert to continue.</div>
     <button class="scrb-btn" onclick="dismissRecBlocker()">I have stopped recording — Resume</button>
@@ -151,14 +28,28 @@ SYSTEM CHECK OVERLAY — combined calibration, mic test, checks
   <div class="sc-bg-grid"></div>
   <div class="sc-layout">
 
-    <!-- ═══ LEFT PANEL: Live camera + Face guide + Audio meter ═══ -->
-    <div class="sc-cam-panel">
-
-      <div class="sc-cam-section-title">
-        <i class="bi bi-shield-lock-fill"></i> Netra<span style="color:var(--exam-primary)">-I</span>
-        <span class="sc-cam-subtitle">Pre-Exam Verification</span>
+    <!-- ═══ Header: what is being checked, overall state ═══ -->
+    <header class="sc-top">
+      <div class="sc-brand"><i class="bi bi-shield-check" aria-hidden="true"></i> Netra-I
+        <span class="sc-cam-subtitle">Pre-exam check</span></div>
+      <div class="sc-header-info">
+        <div class="sc-exam-name">{{ exam.title }}</div>
+        <div class="sc-subtitle">{{ questions|length }} questions · {{ exam.duration_minutes }} min{% if exam.passing_score is not none %} · pass {{ exam.passing_score|int }}%{% endif %}</div>
       </div>
+      <div class="sc-overall-badge" id="scOverallBadge">
+        <div class="sc-badge-ring" id="scBadgeRing">
+          <i class="bi bi-hourglass-split" id="scBadgeIco"></i>
+        </div>
+        <span id="scBadgeTxt">Checking…</span>
+      </div>
+      <div class="sc-progress-bar">
+        <div class="sc-progress-fill" id="scProgressFill" style="width:0%"></div>
+      </div>
+    </header>
 
+    <!-- ═══ 1 · Camera and microphone ═══ -->
+    <section class="sc-col sc-cam-panel" aria-labelledby="scCol1">
+      <h2 class="sc-col-title" id="scCol1"><span class="sc-col-n">1</span>Camera and microphone</h2>
       <!-- Live camera with face-api overlay canvas -->
       <div class="sc-cam-wrap" id="scCamWrap">
         <video id="calib-video" autoplay muted playsinline></video>
@@ -179,7 +70,7 @@ SYSTEM CHECK OVERLAY — combined calibration, mic test, checks
       </div>
 
       <!-- Calibration progress (used by initCam() JS) -->
-      <div class="calib-prog" style="margin:8px 0 4px">
+      <div class="calib-prog">
         <div class="calib-fill" id="calibFill"></div>
       </div>
       <div class="calib-steps">
@@ -187,7 +78,10 @@ SYSTEM CHECK OVERLAY — combined calibration, mic test, checks
         <div class="cs" id="cs2"><i class="bi bi-person-bounding-box"></i> Face Lock</div>
         <div class="cs" id="cs3"><i class="bi bi-check2-circle"></i> Ready</div>
       </div>
-      <div id="calib-msg" style="text-align:center;"></div>
+      <div id="calib-msg" role="status"></div>
+      <button type="button" class="nx-btn nx-btn--secondary nx-btn--sm" id="camRetryBtn" hidden>
+        <i class="bi bi-arrow-clockwise" aria-hidden="true"></i><span>Try camera again</span>
+      </button>
 
       <!-- Microphone meter -->
       <div class="sc-audio-wrap">
@@ -209,52 +103,12 @@ SYSTEM CHECK OVERLAY — combined calibration, mic test, checks
         <i id="calibBtnIco"></i><span id="calibBtnTxt"></span>
       </button>
 
-    </div>{# /sc-cam-panel #}
+    </section>
 
-    <!-- ═══ RIGHT PANEL: Header + Checks + Footer ═══ -->
-    <div class="sc-right-panel">
-
-      <!-- Header -->
-      <div class="sc-header">
-        <div class="sc-header-info">
-          <div class="sc-exam-name">{{ exam.title }}</div>
-          <div class="sc-subtitle">System Readiness Check</div>
-        </div>
-        <div class="sc-overall-badge" id="scOverallBadge">
-          <div class="sc-badge-ring" id="scBadgeRing">
-            <i class="bi bi-hourglass-split" id="scBadgeIco"></i>
-          </div>
-          <span id="scBadgeTxt">Checking…</span>
-        </div>
-      </div>
-
-      <!-- Progress track -->
-      <div class="sc-progress-bar">
-        <div class="sc-progress-fill" id="scProgressFill" style="width:0%"></div>
-      </div>
-
-      <!-- Check list, grouped so it reads as three short sections -->
+    <!-- ═══ 2 · This device and the connection ═══ -->
+    <section class="sc-col" aria-labelledby="scCol2">
+      <h2 class="sc-col-title" id="scCol2"><span class="sc-col-n">2</span>Device and connection</h2>
       <div class="sc-grid" id="scGrid">
-
-        <div class="sc-group-label">Connection</div>
-        <div class="sc-item" id="sci-network">
-          <div class="sc-item-icon-wrap si-blue"><i class="bi bi-globe2"></i></div>
-          <div class="sc-item-body">
-            <div class="sc-item-name">Network / Ports</div>
-            <div class="sc-item-desc" id="sci-network-desc">Checking VPN, proxy &amp; remote access tools…</div>
-          </div>
-          <div class="sc-item-status" id="sci-network-st"><div class="sc-spin"></div></div>
-        </div>
-        <div class="sc-item" id="sci-internet">
-          <div class="sc-item-icon-wrap si-cyan"><i class="bi bi-wifi"></i></div>
-          <div class="sc-item-body">
-            <div class="sc-item-name">Internet Stability</div>
-            <div class="sc-item-desc" id="sci-internet-desc">Measuring latency and connection quality…</div>
-          </div>
-          <div class="sc-item-status" id="sci-internet-st"><div class="sc-spin"></div></div>
-        </div>
-
-        <div class="sc-group-label">This device</div>
         <div class="sc-item" id="sci-camera">
           <div class="sc-item-icon-wrap si-green"><i class="bi bi-camera-video-fill"></i></div>
           <div class="sc-item-body">
@@ -279,8 +133,51 @@ SYSTEM CHECK OVERLAY — combined calibration, mic test, checks
           </div>
           <div class="sc-item-status" id="sci-devices-st"><div class="sc-spin"></div></div>
         </div>
+        <div class="sc-item" id="sci-network">
+          <div class="sc-item-icon-wrap si-blue"><i class="bi bi-globe2"></i></div>
+          <div class="sc-item-body">
+            <div class="sc-item-name">Network / Ports</div>
+            <div class="sc-item-desc" id="sci-network-desc">Checking VPN, proxy &amp; remote access tools…</div>
+          </div>
+          <div class="sc-item-status" id="sci-network-st"><div class="sc-spin"></div></div>
+        </div>
+        <div class="sc-item" id="sci-internet">
+          <div class="sc-item-icon-wrap si-cyan"><i class="bi bi-wifi"></i></div>
+          <div class="sc-item-body">
+            <div class="sc-item-name">Internet Stability</div>
+            <div class="sc-item-desc" id="sci-internet-desc">Measuring latency and connection quality…</div>
+          </div>
+          <div class="sc-item-status" id="sci-internet-st"><div class="sc-spin"></div></div>
+        </div>
+      </div>
+    </section>
 
-        <div class="sc-group-label">Monitored during the exam</div>
+    <!-- ═══ 3 · Identity, what is monitored, and go ═══ -->
+    <section class="sc-col" aria-labelledby="scCol3">
+      <h2 class="sc-col-title" id="scCol3"><span class="sc-col-n">3</span>Identity and exam monitoring</h2>
+      <div class="sc-grid">
+        <div class="sc-item" id="sci-identity">
+          <div class="sc-item-icon-wrap si-teal"><i class="bi bi-person-badge-fill"></i></div>
+          <div class="sc-item-body">
+            <div class="sc-item-name">Identity Verification</div>
+            <div class="sc-item-desc" id="sci-identity-desc">Liveness + match against your registered face…</div>
+          </div>
+          <div class="sc-item-status" id="sci-identity-st"><div class="sc-spin"></div></div>
+        </div>
+        {% if proctor_settings.get('id_card_check') %}
+        <div class="sc-item" id="sci-idcard"
+             data-url="{{ url_for('exam.api_id_card', student_exam_id=student_exam.id) }}"
+             data-status="{{ student_exam.id_card_status or '' }}"
+             data-tries-left="{{ [0, 3 - (student_exam.id_card_tries or 0)]|max }}">
+          <div class="sc-item-icon-wrap si-teal"><i class="bi bi-person-vcard-fill"></i></div>
+          <div class="sc-item-body">
+            <div class="sc-item-name">ID card</div>
+            <div class="sc-item-desc" id="sci-idcard-desc">Hold your college ID card next to your face</div>
+            <button type="button" class="sc-idcard-btn" id="idCardBtn"><i class="bi bi-camera" aria-hidden="true"></i> Show my ID card</button>
+          </div>
+          <div class="sc-item-status" id="sci-idcard-st"><i class="bi bi-dash-circle"></i></div>
+        </div>
+        {% endif %}
         <div class="sc-item" id="sci-screen">
           <div class="sc-item-icon-wrap si-purple"><i class="bi bi-display-fill"></i></div>
           <div class="sc-item-body">
@@ -297,14 +194,6 @@ SYSTEM CHECK OVERLAY — combined calibration, mic test, checks
           </div>
           <div class="sc-item-status" id="sci-apps-st"><div class="sc-spin"></div></div>
         </div>
-        <div class="sc-item" id="sci-identity">
-          <div class="sc-item-icon-wrap si-teal"><i class="bi bi-person-badge-fill"></i></div>
-          <div class="sc-item-body">
-            <div class="sc-item-name">Identity Verification</div>
-            <div class="sc-item-desc" id="sci-identity-desc">Liveness + match against your registered face…</div>
-          </div>
-          <div class="sc-item-status" id="sci-identity-st"><div class="sc-spin"></div></div>
-        </div>
         <div class="sc-item" id="sci-behavior">
           <div class="sc-item-icon-wrap si-pink"><i class="bi bi-activity"></i></div>
           <div class="sc-item-body">
@@ -313,22 +202,20 @@ SYSTEM CHECK OVERLAY — combined calibration, mic test, checks
           </div>
           <div class="sc-item-status" id="sci-behavior-st"><div class="sc-spin"></div></div>
         </div>
-
-      </div>{# /sc-grid #}
+      </div>
 
       <!-- Footer / CTA -->
       <div class="sc-footer">
         <div class="sc-notice">
           <i class="bi bi-info-circle-fill"></i>
-          All checks logged. Circumventing AI monitoring may lead to disqualification.
+          All checks are logged. Trying to get around the monitoring may lead to disqualification.
         </div>
         <button class="sc-proceed-btn" id="scProceedBtn" disabled>
           <i class="bi bi-arrow-right-circle-fill" id="scProceedIco"></i>
           <span id="scProceedTxt">Verifying environment…</span>
         </button>
       </div>
-
-    </div>{# /sc-right-panel #}
+    </section>
   </div>{# /sc-layout #}
 </div>{# /syscheck-overlay #}
 
@@ -342,67 +229,68 @@ CALIBRATION OVERLAY — stub only, no longer displayed
 INSTRUCTIONS MODAL
 ══════════════════════════════════════ #}
 <div id="modal-instr">
-  <div class="instr-modal">
+  {% set ps = proctor_settings or exam.get_proctor_settings() %}
+  <div class="instr-modal" role="dialog" aria-modal="true" aria-labelledby="instrTitle">
     <div class="instr-hd">
-      <h2><i class="bi bi-clipboard-check"></i> Exam Instructions</h2>
-      <span
-        style="font-size:10px; color:var(--exam-muted2); font-family:monospace; font-weight:700; border:1px solid var(--exam-border); padding:3px 7px; border-radius:5px;">READ
-        CAREFULLY</span>
+      <div>
+        <h2 id="instrTitle">Instructions</h2>
+        <p class="instr-sub">{{ exam.title }}</p>
+      </div>
     </div>
     <div class="instr-body">
-      <div class="instr-rules">
-        <div class="rule-box">
-          <div class="rule-ico b"><i class="bi bi-fullscreen"></i></div>
-          <div>
-            <h4>Fullscreen Required</h4>
-            <p>Stay in fullscreen throughout the exam</p>
-          </div>
-        </div>
-        <div class="rule-box">
-          <div class="rule-ico a"><i class="bi bi-exclamation-triangle"></i></div>
-          <div>
-            <h4>No Tab Switching</h4>
-            <p>{{ exam.max_tab_switches or 3 }} warnings max — then auto-submit</p>
-          </div>
-        </div>
-        <div class="rule-box">
-          <div class="rule-ico g"><i class="bi bi-cloud-arrow-up"></i></div>
-          <div>
-            <h4>Auto-Save On</h4>
-            <p>Answers save automatically</p>
-          </div>
-        </div>
-        <div class="rule-box">
-          <div class="rule-ico b"><i class="bi bi-camera-video-fill"></i></div>
-          <div>
-            <h4>Proctoring — {{ 'Classroom' if exam.exam_mode == 'classroom' else 'Home' }} Mode</h4>
-            <p id="ruleProctorFeatures">Loading monitoring features...</p>
-          </div>
-        </div>
-        <div class="rule-box">
-          <div class="rule-ico r"><i class="bi bi-slash-circle"></i></div>
-          <div>
-            <h4>No Copy / Paste</h4>
-            <p>All clipboard actions are blocked &amp; logged</p>
-          </div>
-        </div>
-        <div class="rule-box">
-          <div class="rule-ico a"><i class="bi bi-hourglass-split"></i></div>
-          <div>
-            <h4>{{ exam.duration_minutes }} Minutes</h4>
-            <p>Auto-submits when countdown hits zero</p>
-          </div>
-        </div>
-      </div>
-      <div class="warn-strip">
-        <i class="bi bi-lightning-fill" style="flex-shrink:0;"></i>
-        Unanswered questions score <strong>0 points</strong>. Questions &amp; options are randomized per student. All
-        violations are reviewed by instructors.
-      </div>
+      <dl class="instr-facts">
+        <div><dt>Duration</dt><dd>{{ exam.duration_minutes }} min</dd></div>
+        <div><dt>Questions</dt><dd>{{ questions|length }}</dd></div>
+        {% if sections %}<div><dt>Sections</dt><dd>{{ sections|length }}</dd></div>{% endif %}
+        {% if exam.passing_score is not none %}<div><dt>Pass mark</dt><dd>{{ exam.passing_score|int }}%</dd></div>{% endif %}
+      </dl>
+
+      <section aria-labelledby="instrRulesTitle">
+        <h3 class="instr-h3" id="instrRulesTitle">During the exam</h3>
+        <ol class="instr-list">
+          <li>The exam runs in full screen. Stay on this page until you submit.</li>
+          {% if ps.get('tab_switch', True) %}
+          <li>Leaving full screen or switching to another tab or window is recorded.{% if tab_limit %} After
+            {{ tab_limit }} time{{ 's' if tab_limit != 1 }} the exam is submitted automatically.{% endif %}</li>
+          {% endif %}
+          {% if not ps.get('allow_multi_screen') %}
+          <li>Use one screen only. Connecting a second monitor during the exam is recorded.</li>
+          {% endif %}
+          {% if not ps.get('allow_external_devices') %}
+          <li>Headsets and external or virtual cameras are not allowed.</li>
+          {% endif %}
+          <li>The timer is kept by the server. When it reaches zero your answers are submitted
+            automatically; refreshing the page does not add time.</li>
+          <li>Answers save automatically as you go. You can change any answer until you submit.
+            Unanswered questions score zero.</li>
+          <li>Copy, paste, right-click and keyboard shortcuts are disabled.</li>
+          <li>The order of questions{{ ' (within each section)' if sections }} and options may differ from other
+            students.</li>
+          <li>You can mark questions for review{{ ', use the on-screen calculator' if exam.allow_calculator }}, and
+            report a question you think is wrong.</li>
+          <li>Keep this exam open on this computer only; opening it on another device is refused.</li>
+        </ol>
+      </section>
+
+      {% if ps.get('camera_enabled', True) or ps.get('voice_detection') %}
+      <section aria-labelledby="instrMonTitle">
+        <h3 class="instr-h3" id="instrMonTitle">Monitoring</h3>
+        <p class="instr-p" id="ruleProctorFeatures">Loading monitoring settings…</p>
+        <p class="instr-p instr-muted">Video and audio are not recorded. A photo is kept only when something is
+          flagged, and every flag is reviewed by your instructor. A flag on its own does not decide your result.</p>
+      </section>
+      {% endif %}
+
+      <label class="instr-consent">
+        <input type="checkbox" id="instrConsent">
+        <span>I have read these instructions. I consent to {{ 'camera ' if ps.get('camera_enabled', True) }}{{ 'and ' if ps.get('camera_enabled', True) and ps.get('voice_detection') }}{{ 'microphone ' if ps.get('voice_detection') }}{{ 'monitoring as described above, ' if ps.get('camera_enabled', True) or ps.get('voice_detection') }}and I will
+          not use unauthorised material or help during this exam.</span>
+      </label>
     </div>
     <div class="instr-foot">
-      <button class="btn-begin" onclick="startExam()">
-        <i class="bi bi-play-fill"></i> Begin Examination
+      <span class="instr-hint" id="instrHint">Tick the box to continue</span>
+      <button class="btn-begin" id="btnBegin" onclick="beginIfConsented()" disabled aria-describedby="instrHint">
+        Begin examination
       </button>
     </div>
   </div>
@@ -416,33 +304,39 @@ MAIN EXAM UI (2-col: left nav + main)
   {# ── STICKY TOP BAR ── #}
   <div id="exam-topbar">
     <div class="bar-title">
-      <i class="bi bi-shield-lock-fill" style="color:var(--exam-primary); flex-shrink:0;"></i>
+      <i class="bi bi-shield-check" aria-hidden="true"></i>
       <span class="bar-exam-name">{{ exam.title }}</span>
     </div>
 
     <div class="topbar-center">
-      <div class="exam-prog-track" style="width:220px;">
+      <div class="exam-prog-track">
         <div class="exam-prog-fill" id="progFill" style="width:0%"></div>
       </div>
-      <span id="progLabel" style="font-size:11px; color:var(--exam-muted); white-space:nowrap;">Q 1 / {{
+      <span id="progLabel">Q 1 / {{
         questions|length }}</span>
     </div>
 
     <div class="topbar-right">
       <div id="tab-counter">
         <i class="bi bi-arrow-left-right"></i>
-        <span id="tabNum">0</span>/{{ exam.max_tab_switches or 3 }}
+        <span id="tabNum">0</span>{% if tab_limit %}/{{ tab_limit }}{% endif %}
       </div>
-      <div id="timer-box">--:--:--</div>
+      <div id="timer-box" role="timer" aria-label="Time remaining">--:--:--</div>
+      {% if exam.allow_calculator %}
+      <button type="button" class="exam-icon-btn" id="btn-calc" aria-label="Calculator" aria-expanded="false" aria-controls="calc-panel" title="Calculator">
+        <i class="bi bi-calculator" aria-hidden="true"></i>
+      </button>
+      {% endif %}
+      {% include 'partials/theme_menu.html' %}
       <button id="btn-submit-top" onclick="openSubmit()">
-        <i class="bi bi-send-check"></i> Submit
+        <i class="bi bi-send-check" aria-hidden="true"></i> <span>Submit</span>
       </button>
     </div>
   </div>
 
   {# ── EXAM BODY: left sidebar + main ── #}
   <div id="exam-body-wrap">
-    <div class="exam-2col">
+    <div class="exam-2col exam-3col">
 
       {# ──── LEFT PANEL ──── #}
       <aside id="panel-left">
@@ -473,26 +367,41 @@ MAIN EXAM UI (2-col: left nav + main)
           </div>
         </div>
 
-        <div class="panel-label">Questions</div>
-        <div class="q-nav-grid" id="qNavGrid">
-          {% for q in questions %}
+        <div class="panel-label panel-label--q">Questions</div>
+        <div class="q-nav-filter" role="group" aria-label="Show questions">
+          <button type="button" data-qfilter="all" aria-pressed="true">All</button>
+          <button type="button" data-qfilter="todo" aria-pressed="false">Not answered</button>
+          <button type="button" data-qfilter="marked" aria-pressed="false">Marked</button>
+        </div>
+        {% macro nav_btn(q, i) -%}
           <div
-            class="q-nav-btn{% if loop.index0 == 0 %} qn-cur{% endif %}{% if q.id in existing_answers %} qn-ans{% endif %}"
-            id="qnb{{ loop.index0 }}" onclick="goQ({{ loop.index0 }})">{{ loop.index }}</div>
+            class="q-nav-btn{% if i == 0 %} qn-cur{% endif %}{% if existing_answers.get(q.id) %} qn-ans{% endif %}"
+            id="qnb{{ i }}" onclick="goQ({{ i }})">{{ i + 1 }}</div>
+        {%- endmacro %}
+        {% if sections %}
+        <label class="q-sec-jump">
+          <span class="nx-visually-hidden">Go to section</span>
+          <select id="secJump" aria-label="Go to section">
+            {% for sec in sections %}<option value="{{ sec.start }}">{{ loop.index }}. {{ sec.name }} ({{ sec.count }})</option>{% endfor %}
+          </select>
+        </label>
+        <div id="qNavGrid" class="q-nav-sections">
+          {% for sec in sections %}
+          <div class="q-nav-sec" data-sec="{{ loop.index0 }}">
+            <div class="q-nav-sec-name"><span>{{ sec.name }}</span><span class="q-nav-sec-count" id="secCount{{ loop.index0 }}">0/{{ sec.count }}</span></div>
+            <div class="q-nav-grid">
+              {% for q in questions[sec.start:sec.start + sec.count] %}{{ nav_btn(q, sec.start + loop.index0) }}{% endfor %}
+            </div>
+          </div>
           {% endfor %}
         </div>
-
-        <div class="panel-label">Proctoring</div>
-        <div class="proctor-info-box">
-          <div class="proctor-live-label">
-            <div class="live-dot-anim"></div> AI Monitoring Active
-          </div>
-          <div class="exam-pw-row"><span class="pk">Tab Switches</span><span class="pv pv-warn" id="pwTabs">0/{{
-              exam.max_tab_switches or 3 }}</span></div>
-          <div class="exam-pw-row"><span class="pk">Violations</span><span class="pv pv-ok" id="pwViol">0</span></div>
-          <div class="exam-pw-row"><span class="pk">Camera</span><span class="pv pv-ok" id="pwCam">Active</span></div>
-          <div class="exam-pw-row"><span class="pk">Face</span><span class="pv pv-ok" id="pwFace">Detected</span></div>
+        {% else %}
+        <div class="q-nav-grid" id="qNavGrid">
+          {% for q in questions %}{{ nav_btn(q, loop.index0) }}{% endfor %}
         </div>
+        {% endif %}
+        <p class="q-nav-none" id="qNavNone" hidden>None</p>
+
 
       </aside>
 
@@ -506,7 +415,8 @@ MAIN EXAM UI (2-col: left nav + main)
           data-opts='{{ q.option_a|tojson }},{{ q.option_b|tojson }},{{ (q.option_c or "")|tojson }},{{ (q.option_d or "")|tojson }}'>
 
           <div class="qh-row">
-            <div style="display:flex; align-items:center; gap:10px;">
+            <div class="cam-bar-group">
+              {% if q.section %}<span class="q-sec-tag" title="Section">{{ q.section }}</span>{% endif %}
               <span class="q-label-tag">Question</span>
               <span class="q-pos-txt">{{ loop.index }} of {{ questions|length }}</span>
             </div>
@@ -517,6 +427,10 @@ MAIN EXAM UI (2-col: left nav + main)
               <button class="btn-mark btn-clear" onclick="clearAns({{ loop.index0 }})">
                 <i class="bi bi-x-lg"></i> Clear
               </button>
+              <button type="button" class="btn-mark btn-report{% if q.id in reported %} is-reported{% endif %}" id="repBtn{{ loop.index0 }}"
+                onclick="openReport({{ loop.index0 }})" title="Tell your teacher something is wrong with this question">
+                <i class="bi bi-flag{% if q.id in reported %}-fill{% endif %}" aria-hidden="true"></i> <span>{{ 'Reported' if q.id in reported else 'Report' }}</span>
+              </button>
             </div>
           </div>
 
@@ -525,13 +439,107 @@ MAIN EXAM UI (2-col: left nav + main)
               <div class="qnum-badge">Q{{ '%02d'|format(loop.index) }}</div>
             <div class="q-text" id="qtxt{{ loop.index0 }}" data-raw="{{ q.question_text|e }}"></div>
             </div>
+            {% set q_images = q.images if q.images is defined and q.images else {} %}
+            {% if q_images.get('q') %}
+            <img class="q-img" src="{{ q_images.q }}" alt="Figure for question {{ loop.index }}" draggable="false">
+            {% endif %}
+            {% if q.kind == 'sql' %}
+            {# SQL: sample tables, an editor, and Run (in this browser, on the sample only).
+               Hidden test cases and the correct query are never sent here. #}
+            {% set limit = q.TEXT_LIMIT['sql'] %}
+            <div class="sql-answer" data-sql="{{ loop.index0 }}" data-qid="{{ q.id }}">
+              <script type="application/json" id="sqlView{{ loop.index0 }}">{{ sql_views.get(q.id, {})|tojson }}</script>
+              <details class="sql-tables" open>
+                <summary><i class="bi bi-table" aria-hidden="true"></i> Tables <small>sample rows</small></summary>
+                <div class="sql-tables__body" id="sqlTables{{ loop.index0 }}"></div>
+              </details>
+              <div class="sql-work">
+              <label class="sql-label" for="wa{{ loop.index0 }}">
+                Your {{ 'query' if sql_views.get(q.id, {}).get('mode') != 'modify' else 'statements (INSERT, UPDATE, DELETE)' }}
+              </label>
+              <textarea class="wa-input sql-editor" id="wa{{ loop.index0 }}" data-written="{{ loop.index0 }}" maxlength="{{ limit }}"
+                rows="7" autocomplete="off" autocapitalize="off" spellcheck="false" wrap="off"
+                placeholder="{{ 'SELECT ...' if sql_views.get(q.id, {}).get('mode') != 'modify' else 'UPDATE ...' }}">{{ existing_answers.get(q.id) or '' }}</textarea>
+              <div class="sql-bar">
+                <button type="button" class="sql-run" data-sql-run="{{ loop.index0 }}" disabled>
+                  <i class="bi bi-play-fill" aria-hidden="true"></i> <span>Run</span>
+                </button>
+                <span class="sql-hint">Ctrl + Enter · runs on the sample rows</span>
+                <span class="nx-num sql-count" id="waCount{{ loop.index0 }}">0 / {{ limit }}</span>
+              </div>
+              <div class="sql-out" id="sqlOut{{ loop.index0 }}" aria-live="polite"></div>
+              {% if sql_views.get(q.id, {}).get('hidden') %}
+              <p class="sql-note"><i class="bi bi-eye-slash" aria-hidden="true"></i>
+                {{ sql_views[q.id].hidden }} more hidden test case{{ 's' if sql_views[q.id].hidden != 1 }} with other rows will be checked when you submit. Write the query for any data, not just these rows.</p>
+              {% endif %}
+              </div>
+            </div>
+            {% elif q.kind == 'python' %}
+            {# Python: an editor and Run (Pyodide, in this browser, on the sample input only).
+               Hidden inputs and the correct program are never sent here. #}
+            {% set limit = q.TEXT_LIMIT['python'] %}
+            {% set pv = python_views.get(q.id, {}) %}
+            <div class="sql-answer py-answer" data-py="{{ loop.index0 }}" data-qid="{{ q.id }}">
+              <script type="application/json" id="pyView{{ loop.index0 }}">{{ pv|tojson }}</script>
+              <div class="py-io">
+                <div class="py-io__box">
+                  <div class="py-io__cap">Sample input</div>
+                  <pre class="py-pre">{{ pv.get('sample_input') or '(the program reads nothing)' }}</pre>
+                </div>
+                {% if pv.get('expected') is not none %}
+                <div class="py-io__box">
+                  <div class="py-io__cap">Expected output</div>
+                  <pre class="py-pre">{{ pv.get('expected') }}</pre>
+                </div>
+                {% endif %}
+              </div>
+              <div class="sql-work">
+                <label class="sql-label" for="wa{{ loop.index0 }}">Your program</label>
+                <textarea class="wa-input sql-editor py-editor" id="wa{{ loop.index0 }}" data-written="{{ loop.index0 }}" maxlength="{{ limit }}"
+                  rows="12" autocomplete="off" autocapitalize="off" spellcheck="false" wrap="off"
+                  placeholder="# Python 3">{{ existing_answers.get(q.id) if existing_answers.get(q.id) is not none else pv.get('starter', '') }}</textarea>
+                <div class="sql-bar">
+                  <button type="button" class="sql-run" data-py-run="{{ loop.index0 }}" disabled>
+                    <i class="bi bi-play-fill" aria-hidden="true"></i> <span>Run</span>
+                  </button>
+                  <span class="sql-hint" id="pyHint{{ loop.index0 }}">Loading Python…</span>
+                  <span class="nx-num sql-count" id="waCount{{ loop.index0 }}">0 / {{ limit }}</span>
+                </div>
+                <div class="sql-out" id="pyOut{{ loop.index0 }}" aria-live="polite"></div>
+                {% if pv.get('hidden') %}
+                <p class="sql-note"><i class="bi bi-eye-slash" aria-hidden="true"></i>
+                  {{ pv.hidden }} more hidden test case{{ 's' if pv.hidden != 1 }} with other inputs will be checked when you submit. Write the program for any input, not just this one.</p>
+                {% endif %}
+              </div>
+            </div>
+            {% elif q.is_written %}
+            {# Written answer: typed only (paste is blocked during the exam) #}
+            {% set limit = q.TEXT_LIMIT[q.kind] %}
+            <div class="written-answer" data-qid="{{ q.id }}" data-idx="{{ loop.index0 }}">
+              <label class="nx-visually-hidden" for="wa{{ loop.index0 }}">Your answer to question {{ loop.index }}</label>
+              {% if q.kind == 'short' %}
+              <input type="text" class="wa-input" id="wa{{ loop.index0 }}" data-written="{{ loop.index0 }}" maxlength="{{ limit }}"
+                autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Type your answer"
+                value="{{ existing_answers.get(q.id) or '' }}">
+              {% else %}
+              <textarea class="wa-input wa-long" id="wa{{ loop.index0 }}" data-written="{{ loop.index0 }}" maxlength="{{ limit }}"
+                rows="8" autocomplete="off" spellcheck="false" placeholder="Type your answer">{{ existing_answers.get(q.id) or '' }}</textarea>
+              {% endif %}
+              <div class="wa-meta">
+                <span>{{ 'Short answer' if q.kind == 'short' else 'Written answer, marked by your teacher' }}</span>
+                <span class="nx-num" id="waCount{{ loop.index0 }}">0 / {{ limit }}</span>
+              </div>
+            </div>
+            {% else %}
             {# Options rendered by JS after client-side shuffle #}
             <div class="opts-list" id="opts{{ loop.index0 }}" data-qid="{{ q.id }}" data-idx="{{ loop.index0 }}"
               data-oa="{{ q.option_a|e }}" data-ob="{{ q.option_b|e }}"
               data-oc="{{ q.option_c|e if q.option_c else '' }}" data-od="{{ q.option_d|e if q.option_d else '' }}"
               data-omap="{{ (option_mapping.get(q.id|string) or [])|join(',') }}"
-              data-sel="{{ existing_answers.get(q.id, '') }}">
+              {% for k in 'abcd' %}{% if q_images.get(k) %} data-i{{ k }}="{{ q_images[k] }}"{% endif %}{% endfor %}
+              data-sel="{{ existing_answers.get(q.id) or '' }}">
             </div>
+            {% endif %}
           </div>
 
           <div class="nav-btns-row">
@@ -554,68 +562,89 @@ MAIN EXAM UI (2-col: left nav + main)
 
       </main>
 
+      {# ──── RIGHT: CAMERA, PROCTORING, WARNINGS ────
+         A column of its own on wide screens; a small floating camera on
+         narrow ones (exam.css). #}
+      <div id="cam-widget" style="display:none;">
+        <div id="cam-widget-bar">
+          <div class="cam-bar-group">
+            <div class="live-dot-anim"></div>
+            <span>Camera</span>
+          </div>
+          <div class="cam-bar-group">
+            <div class="cam-badge-pill cbp-ok" id="camBadge">
+              <i class="bi bi-circle-fill" aria-hidden="true"></i> Active
+            </div>
+            <button id="cam-widget-toggle" title="Minimize/Restore camera" onclick="toggleCamWidget()">
+              <i class="bi bi-dash-lg" id="cam-widget-ico"></i>
+            </button>
+          </div>
+        </div>
+        <div id="cam-widget-body">
+          <div class="cam-live">
+            <video id="monitor-video" autoplay muted playsinline></video>
+            <div class="face-ring" id="monRing" {% if exam.exam_mode=='home' %} style="display:none;" {% endif %}></div>
+            <div class="rec-tag">
+              <div class="rec-pip"></div> REC
+            </div>
+          </div>
+          <div class="face-row">
+            <i id="faceIco" class="bi bi-person-check-fill" aria-hidden="true"></i>
+            <div>
+              <span class="face-main" id="faceMain">Face Detected</span>
+              <span class="face-sub" id="faceSub">Centered &amp; clear</span>
+            </div>
+          </div>
+          <!-- ── Active Monitoring Features (shows what faculty enabled) ── -->
+          <div id="activeFeatures" class="cam-features">
+            <div class="cam-features__label">Active monitoring</div>
+            <div id="featureBadges"></div>
+          </div>
+
+          <div class="viol-row">
+            <span class="viol-lbl">Reminders</span>
+            <div class="viol-pips" id="violPips">
+              {% set mv = warn_limit or 0 %}
+              {% for i in range(mv if mv <= 15 else 15) %}<div class="vpip" id="vp{{ i }}"></div>{% endfor %}
+            </div>
+            <span class="viol-num" id="violNum">0{% if warn_limit %}/{{ warn_limit }}{% endif %}</span>
+          </div>
+          <div class="cam-dock-only">
+                <div class="panel-label cam-section-label">Proctoring</div>
+                <div class="proctor-info-box">
+                  <div class="proctor-live-label">
+                    <div class="live-dot-anim"></div> AI Monitoring Active
+                  </div>
+                  <div class="exam-pw-row"><span class="pk">Tab Switches</span><span class="pv pv-warn" id="pwTabs">0{% if tab_limit %}/{{ tab_limit }}{% endif %}</span></div>
+                  <div class="exam-pw-row"><span class="pk">Violations</span><span class="pv pv-ok" id="pwViol">0</span></div>
+                  <div class="exam-pw-row"><span class="pk">Camera</span><span class="pv pv-ok" id="pwCam">Active</span></div>
+                  <div class="exam-pw-row"><span class="pk">Face</span><span class="pv pv-ok" id="pwFace">Detected</span></div>
+                </div>
+          </div>
+          <div class="cam-warns" id="camWarns">
+            <div class="exam-log-hd">Warnings <span id="warnBadge">0</span></div>
+            <ol class="cam-warns__list" id="warnList" aria-live="polite"><li class="cam-warns__none">No warnings. Keep it that way.</li></ol>
+          </div>
+          <div class="exam-log-card">
+            <div class="exam-log-hd">Log <span id="logBadge">0</span></div>
+            <div class="exam-log-scroll" id="logScroll"></div>
+          </div>
+        </div>
+      </div>
+
     </div>
   </div>
 </div>{# /exam-ui #}
 
-{# ══════════════════════════════════════
-DRAGGABLE FLOATING CAMERA WIDGET
-══════════════════════════════════════ #}
-<div id="cam-widget" style="display:none;">
-  <div id="cam-widget-bar">
-    <div style="display:flex; align-items:center; gap:6px;">
-      <div class="live-dot-anim"></div>
-      <span style="font-size:11px; font-weight:600; color:var(--exam-muted);">Camera</span>
-    </div>
-    <div style="display:flex; align-items:center; gap:6px;">
-      <div class="cam-badge-pill cbp-ok" id="camBadge">
-        <i class="bi bi-circle-fill" style="font-size:6px;"></i> Active
-      </div>
-      <button id="cam-widget-toggle" title="Minimize/Restore camera" onclick="toggleCamWidget()">
-        <i class="bi bi-dash-lg" id="cam-widget-ico"></i>
-      </button>
-    </div>
-  </div>
-  <div id="cam-widget-body">
-    <div class="cam-live">
-      <video id="monitor-video" autoplay muted playsinline></video>
-      <div class="face-ring" id="monRing" {% if exam.exam_mode=='home' %} style="display:none;" {% endif %}></div>
-      <div class="rec-tag">
-        <div class="rec-pip"></div> REC
-      </div>
-    </div>
-    <div class="face-row">
-      <i id="faceIco" class="bi bi-person-check-fill" style="font-size:14px; color:var(--exam-success);"></i>
-      <div>
-        <span class="face-main" id="faceMain">Face Detected</span>
-        <span class="face-sub" id="faceSub">Centered &amp; clear</span>
-      </div>
-    </div>
-    <!-- ── Active Monitoring Features (shows what faculty enabled) ── -->
-    <div id="activeFeatures" style="margin:8px 0; padding:6px 10px; background:rgba(255,255,255,0.04); border-radius:8px; border:1px solid rgba(255,255,255,0.08);">
-      <div style="font-size:10px; text-transform:uppercase; letter-spacing:1px; color:rgba(255,255,255,0.4); margin-bottom:5px; font-weight:600;">Active Monitoring</div>
-      <div id="featureBadges" style="display:flex; flex-wrap:wrap; gap:4px;"></div>
-    </div>
-
-    <div class="viol-row">
-      <span class="viol-lbl">Reminders</span>
-      <div class="viol-pips" id="violPips">
-        {% set mv = exam.max_violations if exam.max_violations else 25 %}
-        {% for i in range(mv if mv <= 15 else 15) %}<div class="vpip" id="vp{{ i }}"></div>{% endfor %}
-      </div>
-      <span class="viol-num" id="violNum">0/{{ mv }}</span>
-    </div>
-    <div class="exam-log-card" style="margin-top:8px;">
-      <div class="exam-log-hd">Log <span id="logBadge"
-          style="font-family:monospace; color:var(--exam-primary);">0</span></div>
-      <div class="exam-log-scroll" id="logScroll"></div>
-    </div>
-  </div>
-</div>
 
 {# ── AUTOSAVE PILL ── #}
 <div id="as-pill">
   <div class="as-dot"></div><span id="asTxt">All changes saved</span>
+</div>
+
+{# ── CONNECTION BANNER ── #}
+<div id="net-bar" role="status" aria-live="polite" hidden>
+  <span class="net-dot" aria-hidden="true"></span><span id="netTxt"></span>
 </div>
 
 {# ── TAB FLASH BORDER ── #}
@@ -624,12 +653,96 @@ DRAGGABLE FLOATING CAMERA WIDGET
 {# ── TOASTS ── #}
 <div id="toast-wrap"></div>
 
+{% if exam.allow_calculator %}
+{# ── CALCULATOR (allowed by the exam) ── #}
+<div id="calc-panel" class="calc-panel" role="dialog" aria-label="Calculator" tabindex="-1" hidden>
+  <div class="calc-head">
+    <span class="calc-title"><i class="bi bi-calculator" aria-hidden="true"></i> Calculator</span>
+    <button type="button" class="calc-mode" data-k="deg" data-calc-deg aria-pressed="true" title="Angle unit">DEG</button>
+    <button type="button" class="exam-icon-btn calc-close" data-calc-close aria-label="Close calculator"><i class="bi bi-x-lg" aria-hidden="true"></i></button>
+  </div>
+  <div class="calc-screen" aria-live="polite">
+    <div class="calc-expr" data-calc-expr>0</div>
+    <div class="calc-out" data-calc-out></div>
+  </div>
+  <div class="calc-keys">
+    <button type="button" class="ck-fn" data-k="sin(">sin</button>
+    <button type="button" class="ck-fn" data-k="cos(">cos</button>
+    <button type="button" class="ck-fn" data-k="tan(">tan</button>
+    <button type="button" class="ck-fn" data-k="log(">log</button>
+    <button type="button" class="ck-fn" data-k="ln(">ln</button>
+    <button type="button" class="ck-fn" data-k="asin(">sin⁻¹</button>
+    <button type="button" class="ck-fn" data-k="acos(">cos⁻¹</button>
+    <button type="button" class="ck-fn" data-k="atan(">tan⁻¹</button>
+    <button type="button" class="ck-fn" data-k="√(">√</button>
+    <button type="button" class="ck-fn" data-k="^">xʸ</button>
+    <button type="button" class="ck-fn" data-k="sq">x²</button>
+    <button type="button" class="ck-fn" data-k="inv">1/x</button>
+    <button type="button" class="ck-fn" data-k="!">n!</button>
+    <button type="button" class="ck-fn" data-k="π">π</button>
+    <button type="button" class="ck-fn" data-k="e">e</button>
+    <button type="button" class="ck-op" data-k="(">(</button>
+    <button type="button" class="ck-op" data-k=")">)</button>
+    <button type="button" class="ck-op" data-k=" mod ">mod</button>
+    <button type="button" class="ck-op" data-k="%">%</button>
+    <button type="button" class="ck-ctl" data-k="clear" aria-label="Clear">AC</button>
+    <button type="button" data-k="7">7</button>
+    <button type="button" data-k="8">8</button>
+    <button type="button" data-k="9">9</button>
+    <button type="button" class="ck-op" data-k="÷" aria-label="Divide">÷</button>
+    <button type="button" class="ck-ctl" data-k="back" aria-label="Delete last"><i class="bi bi-backspace" aria-hidden="true"></i></button>
+    <button type="button" data-k="4">4</button>
+    <button type="button" data-k="5">5</button>
+    <button type="button" data-k="6">6</button>
+    <button type="button" class="ck-op" data-k="×" aria-label="Multiply">×</button>
+    <button type="button" class="ck-op" data-k="neg" aria-label="Negative">(−)</button>
+    <button type="button" data-k="1">1</button>
+    <button type="button" data-k="2">2</button>
+    <button type="button" data-k="3">3</button>
+    <button type="button" class="ck-op" data-k="−" aria-label="Minus">−</button>
+    <button type="button" class="ck-op" data-k="Ans">Ans</button>
+    <button type="button" data-k="0">0</button>
+    <button type="button" data-k=".">.</button>
+    <button type="button" class="ck-op" data-k="×10^" aria-label="Times ten to the power">×10ˣ</button>
+    <button type="button" class="ck-op" data-k="+" aria-label="Plus">+</button>
+    <button type="button" class="ck-eq" data-k="eq" aria-label="Equals">=</button>
+  </div>
+</div>
+{% endif %}
+
+{# ── REPORT A QUESTION ── #}
+<div id="modal-report">
+  <form class="submit-modal report-modal" role="dialog" aria-modal="true" aria-labelledby="repTitle" onsubmit="sendReport(event)">
+    <div class="sm-head">
+      <div class="sm-icon"><i class="bi bi-flag"></i></div>
+      <div class="sm-title" id="repTitle">Report question <span id="repNum"></span></div>
+      <div class="sm-sub">Your teacher sees this after the exam. Answer as best you can meanwhile.</div>
+    </div>
+    <fieldset class="rep-reasons">
+      <legend class="nx-visually-hidden">What is wrong?</legend>
+      {% for key, label in report_reasons.items() %}
+      <label class="rep-reason"><input type="radio" name="rep-reason" value="{{ key }}"> <span>{{ label }}</span></label>
+      {% endfor %}
+    </fieldset>
+    <label class="rep-note">
+      <span>Details <small>(optional)</small></span>
+      <textarea id="repNote" maxlength="500" rows="3" placeholder="e.g. Option B and D are both correct"></textarea>
+    </label>
+    <p class="rep-err" id="repErr" role="alert"></p>
+    <div class="sm-foot rep-foot">
+      <button type="button" class="btn-sm-cancel" onclick="closeReport()">Cancel</button>
+      <button type="submit" class="btn-sm-confirm"><i class="bi bi-send"></i> Send report</button>
+      <button type="button" class="rep-withdraw" id="repWithdraw" onclick="withdrawReport()" hidden>Withdraw my report</button>
+    </div>
+  </form>
+</div>
+
 {# ── SUBMIT MODAL ── #}
 <div id="modal-submit">
-  <div class="submit-modal">
+  <div class="submit-modal" role="dialog" aria-modal="true" aria-labelledby="smTitle">
     <div class="sm-head">
       <div class="sm-icon"><i class="bi bi-send-check-fill"></i></div>
-      <div class="sm-title">Submit Examination?</div>
+      <div class="sm-title" id="smTitle">Submit Examination?</div>
       <div class="sm-sub">This cannot be undone. Answers are graded immediately.</div>
     </div>
     <div class="sm-stats">
@@ -637,6 +750,19 @@ DRAGGABLE FLOATING CAMERA WIDGET
       <div class="sm-stat"><span class="sn" id="ssSkip">{{ questions|length }}</span><span class="sl">Skipped</span>
       </div>
       <div class="sm-stat"><span class="sn" id="ssRev">0</span><span class="sl">For Review</span></div>
+    </div>
+    {% if sections %}
+    <table class="sm-sections">
+      <caption class="nx-visually-hidden">Answered per section</caption>
+      <thead><tr><th scope="col">Section</th><th scope="col">Answered</th><th scope="col">Marked</th></tr></thead>
+      <tbody>
+        {% for sec in sections %}<tr><th scope="row">{{ sec.name }}</th><td class="nx-num" id="smSecAns{{ loop.index0 }}">0/{{ sec.count }}</td><td class="nx-num" id="smSecRev{{ loop.index0 }}">0</td></tr>{% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+    <div class="sm-jump" id="smJump" hidden>
+      <div class="sm-jump-row" id="smJumpTodo"><span class="sm-jump-label">Not answered</span><span class="sm-jump-list"></span></div>
+      <div class="sm-jump-row" id="smJumpMarked"><span class="sm-jump-label">Marked for review</span><span class="sm-jump-list"></span></div>
     </div>
     <div class="sm-foot">
       <button class="btn-sm-cancel" onclick="closeSubmit()">Cancel</button>
@@ -647,12 +773,43 @@ DRAGGABLE FLOATING CAMERA WIDGET
   </div>
 </div>
 
+{# ── PAUSED BY STAFF (live console) ── #}
+<div id="paused-overlay" role="alertdialog" aria-modal="true" aria-labelledby="pausedTitle" aria-describedby="pausedSub">
+  <div class="fso-icon"><i class="bi bi-pause-circle" aria-hidden="true"></i></div>
+  <div class="fso-title" id="pausedTitle">Your exam is paused</div>
+  <div class="fso-sub" id="pausedSub">Your invigilator paused it. The clock has stopped and your answers are saved. Stay where you are; it carries on when they resume it.</div>
+  <div class="fso-reason" id="pausedReason" hidden></div>
+</div>
+
+{# ── MESSAGE FROM STAFF ── #}
+<div id="modal-message">
+  <div class="submit-modal" role="alertdialog" aria-modal="true" aria-labelledby="msgTitle" aria-describedby="msgText">
+    <div class="sm-head">
+      <div class="sm-icon"><i class="bi bi-chat-left-text"></i></div>
+      <div class="sm-title" id="msgTitle">Message from your invigilator</div>
+      <div class="sm-sub" id="msgMeta"></div>
+    </div>
+    <p class="msg-text" id="msgText"></p>
+    <div class="sm-foot msg-foot">
+      <button type="button" class="btn-sm-confirm" id="msgOk" onclick="closeMessage()">OK</button>
+    </div>
+  </div>
+</div>
+
+{# ── MOVED TO ANOTHER DEVICE ── #}
+<div id="moved-overlay" role="alertdialog" aria-modal="true" aria-labelledby="movedTitle" aria-describedby="movedSub">
+  <div class="fso-icon"><i class="bi bi-display" aria-hidden="true"></i></div>
+  <div class="fso-title" id="movedTitle">This exam moved to another device</div>
+  <div class="fso-sub" id="movedSub">It was opened on another computer after this one stopped responding. Carry on there; your saved answers went with it. If that wasn't you, tell your invigilator now.</div>
+  <a class="btn-begin" href="{{ url_for('student.student_dashboard') }}">Back to my dashboard</a>
+</div>
+
 {# ── FULLSCREEN BLOCKER ── #}
 <div id="fs-overlay">
-  <div class="fso-icon"><i class="bi bi-fullscreen-exit" style="color:var(--exam-warning);"></i></div>
+  <div class="fso-icon"><i class="bi bi-fullscreen-exit" aria-hidden="true"></i></div>
   <div class="fso-title">Fullscreen Required</div>
   <div class="fso-sub">Re-enter fullscreen to continue your examination.</div>
-  <button class="btn-begin" style="margin-top:10px;" onclick="enterFS()">
+  <button class="btn-begin" onclick="enterFS()">
     <i class="bi bi-fullscreen"></i> Enter Fullscreen
   </button>
 </div>
@@ -661,6 +818,18 @@ DRAGGABLE FLOATING CAMERA WIDGET
 
 {% block extra_js %}
 <script src="{{ url_for('static', filename='vendor/socket.io/socket.io.min.js') }}"></script>
+{% if exam.allow_calculator %}<script src="{{ url_for('static', filename='js/pages/exam_calculator.js') }}" defer></script>{% endif %}
+{% if (proctor_settings or {}).get('voice_detection') %}<script src="{{ url_for('static', filename='js/pages/exam_voice.js') }}"></script>{% endif %}
+{% if proctor_settings.get('id_card_check') %}
+<script src="{{ url_for('static', filename='js/pages/exam_id_card.js') }}" defer></script>
+{% endif %}
+{% if python_views %}
+<script src="{{ url_for('static', filename='js/pages/exam_python.js') }}" data-pyodide="{{ url_for('static', filename='vendor/pyodide/') }}" data-runner="{{ url_for('static', filename='js/py_runner.js') }}" defer></script>
+{% endif %}
+{% if sql_views %}
+<script src="{{ url_for('static', filename='js/sql_table.js') }}"></script>
+<script src="{{ url_for('static', filename='js/pages/exam_sql.js') }}" data-sqljs="{{ url_for('static', filename='vendor/sql.js/') }}" data-runner="{{ url_for('static', filename='js/sql_runner.js') }}" defer></script>
+{% endif %}
 
 <script>
   /* ── utils (must be first) ── */
@@ -702,8 +871,9 @@ DRAGGABLE FLOATING CAMERA WIDGET
     seId: {{ student_exam.id }},
     examId: {{ exam.id }},
     totalSec: {{ (time_remaining * 60) | int }},
-    maxTabs: {{ exam.max_tab_switches or 5 }},
-    maxViol: {{ exam.max_violations if exam.max_violations else 25 }},
+    /* Limits that submit the exam; null = switched off by the teacher */
+    maxTabs: {{ tab_limit|tojson }},
+    maxViol: {{ warn_limit|tojson }},
     examMode: "{{ exam.exam_mode or 'classroom' }}",
     /* Faculty-driven proctoring settings, merged with defaults server-side.
        Falls back to the exam's own getter if the view did not pass them in. */
@@ -713,10 +883,17 @@ DRAGGABLE FLOATING CAMERA WIDGET
     urls: {
       save: "{{ url_for('exam.save_answer') }}",
       tabUpd: "{{ url_for('exam.api_update_tabcount', student_exam_id=student_exam.id) }}",
+      begin: "{{ url_for('exam.api_begin_questions', student_exam_id=student_exam.id) }}",
       logAct: "{{ url_for('exam.api_log_activity',   student_exam_id=student_exam.id) }}",
       status: "{{ url_for('exam.api_check_exam_status', student_exam_id=student_exam.id) }}",
-      submit: "{{ url_for('exam.submit_exam', student_exam_id=student_exam.id) }}"
-    }
+      submit: "{{ url_for('exam.submit_exam', student_exam_id=student_exam.id) }}",
+      report: "{{ url_for('exam.report_question') }}"
+    },
+    /* newest staff message when the page loaded; used only if this browser
+       cannot remember which messages it already showed */
+    lastMessageId: {{ last_message_id|default(0) }},
+    paused: {{ 'true' if student_exam.paused_at else 'false' }},
+    pauseReason: {{ (student_exam.pause_reason or '')|tojson }}
   };
 
   /* ══════════════════════════════════
@@ -735,6 +912,19 @@ DRAGGABLE FLOATING CAMERA WIDGET
     logs: 0,
     _saveT: null, _timerT: null, _pollT: null, _frameT: null, _autoT: null,
   };
+
+  /* sections as shown to this student: [{name, start, count}] */
+  const SECTIONS = {{ (sections or [])|tojson }};
+  function sectionOf(idx) {
+    for (let i = SECTIONS.length - 1; i >= 0; i--) if (idx >= SECTIONS[i].start) return i;
+    return -1;
+  }
+
+  /* questions this attempt has reported: {qid: reason} */
+  S.reported = {{ (reported or {})|tojson }};
+
+  /* seed marks saved on the server (question ids) */
+  {{ (marked_ids or [])|tojson }}.forEach(qid => S.marked.add(qid));
 
   /* seed existing answers */
   {% for qid, ans in existing_answers.items() %}
@@ -756,7 +946,7 @@ DRAGGABLE FLOATING CAMERA WIDGET
   function writeJournal() {
     try {
       localStorage.setItem(JOURNAL_KEY, JSON.stringify({
-        answers: S.answers, cleared: Array.from(S.cleared), ts: Date.now()
+        answers: S.answers, cleared: Array.from(S.cleared), marked: Array.from(S.marked), ts: Date.now()
       }));
     } catch (_) { /* storage blocked — the server copy still applies */ }
   }
@@ -767,6 +957,7 @@ DRAGGABLE FLOATING CAMERA WIDGET
     if (!j || typeof j.answers !== 'object') return false;
     (j.cleared || []).forEach(qid => { delete S.answers[qid]; S.cleared.add(Number(qid)); });
     Object.entries(j.answers).forEach(([qid, key]) => { if (key) S.answers[qid] = key; });
+    if (Array.isArray(j.marked)) { S.marked.clear(); j.marked.forEach(q => S.marked.add(Number(q))); }
     return true;
   }
 
@@ -803,7 +994,8 @@ DRAGGABLE FLOATING CAMERA WIDGET
       el.innerHTML = formatText(el.dataset.raw);
     });
 
-    document.querySelectorAll('.opts-list').forEach((el, idx) => {
+    document.querySelectorAll('.opts-list').forEach(el => {
+      const idx = parseInt(el.dataset.idx, 10);
       const qid = parseInt(el.dataset.qid);
       const oa = el.dataset.oa || '';
       const ob = el.dataset.ob || '';
@@ -814,9 +1006,15 @@ DRAGGABLE FLOATING CAMERA WIDGET
 
       const keys = ['A', 'B', 'C', 'D'];
       const texts = { A: oa, B: ob, C: oc, D: od };
+      /* sealed bank questions may have an image per option (step 8); data: URIs only */
+      const imgs = {};
+      keys.forEach(k => {
+        const src = el.dataset['i' + k.toLowerCase()] || '';
+        if (/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(src)) imgs[k] = src;
+      });
 
-      /* only include keys that have non-empty text */
-      const available = keys.filter(k => texts[k].trim() !== '');
+      /* only include keys that have text or an image */
+      const available = keys.filter(k => texts[k].trim() !== '' || imgs[k]);
 
       /* The server decides the order and stores it on the attempt, so the paper
          is stable across refreshes and the arrangement is not derivable from
@@ -855,8 +1053,92 @@ DRAGGABLE FLOATING CAMERA WIDGET
         div.setAttribute('data-orig-key', origKey);
         div.onclick = () => pickAns(idx, qid, origKey, div);
         div.innerHTML = `<div class="opt-letter">${dispLetter}</div><div class="opt-text">${formatText(text)}</div>`;
+        if (imgs[origKey]) {
+          const im = document.createElement('img');
+          im.className = 'opt-img';
+          im.src = imgs[origKey];
+          im.alt = `Option ${dispLetter}`;
+          im.draggable = false;
+          div.querySelector('.opt-text').appendChild(im);
+        }
         el.appendChild(div);
       });
+    });
+  }
+
+  /* ══════════════════════════════════
+     LIVE CONSOLE: pause and messages from staff
+  ══════════════════════════════════ */
+  S.paused = false;
+  const MSG_KEY = `netra:msgseen:${CFG.seId}`;
+  /* Messages already shown on this device are not shown again after a
+     refresh; ones sent while this page was offline still are. */
+  try { S.lastMsg = parseInt(localStorage.getItem(MSG_KEY) || '0', 10) || 0; }
+  catch (_) { S.lastMsg = CFG.lastMessageId || 0; }
+  S.msgQueue = [];
+
+  function setPaused(on, reason) {
+    if (S.done) return;
+    S.paused = !!on;
+    const o = g('paused-overlay');
+    o.style.display = on ? 'flex' : 'none';
+    const r = g('pausedReason');
+    r.hidden = !reason;
+    r.textContent = reason ? `Reason: ${reason}` : '';
+    addLog(on ? 'Exam paused by invigilator' : 'Exam resumed', on ? 'lw' : 'lo');
+    if (!on) {
+      toast('Resumed', 'Your exam is running again.', 'ti');
+      if (S.unsaved || Object.keys(S.answers).length) triggerSave();
+      pollStatus();
+    }
+  }
+
+  function showMessage(m) {
+    if (!m || !m.id || m.id <= S.lastMsg) return;
+    S.lastMsg = m.id;
+    try { localStorage.setItem(MSG_KEY, String(m.id)); } catch (_) { }
+    S.msgQueue.push(m);
+    if (S.msgQueue.length === 1) renderMessage();
+  }
+  function renderMessage() {
+    const m = S.msgQueue[0];
+    if (!m) { g('modal-message').style.display = 'none'; return; }
+    g('msgText').textContent = m.text;
+    const at = m.at ? new Date(m.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+    g('msgMeta').textContent = [m.from, at].filter(Boolean).join(' · ');
+    g('modal-message').style.display = 'flex';
+    g('msgOk').focus();
+    addLog(`Message: ${m.text}`, 'lw');
+  }
+  function closeMessage() { S.msgQueue.shift(); renderMessage(); }
+
+  /* ══════════════════════════════════
+     WRITTEN ANSWERS
+     Typed text is the answer; an empty box means not answered.
+  ══════════════════════════════════ */
+  function writtenChanged(el) {
+    const idx = parseInt(el.dataset.written, 10);
+    const qid = getQid(idx);
+    const text = el.value;
+    if (text.trim()) { S.answers[qid] = text; S.cleared.delete(qid); }
+    else if (S.answers[qid] !== undefined) { delete S.answers[qid]; S.cleared.add(qid); }
+    const c = g(`waCount${idx}`);
+    if (c) c.textContent = `${text.length} / ${el.maxLength}`;
+    const nc = g(`qnb${idx}`);
+    if (nc && !nc.classList.contains('qn-cur')) nc.classList.toggle('qn-ans', !!text.trim());
+    writeJournal();
+    syncStats();
+    triggerSave();
+  }
+  function buildWritten() {
+    document.querySelectorAll('[data-written]').forEach(el => {
+      const idx = parseInt(el.dataset.written, 10);
+      const qid = getQid(idx);
+      /* the local journal may be newer than what the server sent */
+      if (typeof S.answers[qid] === 'string' && S.answers[qid] !== el.value) el.value = S.answers[qid];
+      const c = g(`waCount${idx}`);
+      if (c) c.textContent = `${el.value.length} / ${el.maxLength}`;
+      el.addEventListener('input', () => writtenChanged(el));
     });
   }
 
@@ -873,6 +1155,10 @@ DRAGGABLE FLOATING CAMERA WIDGET
 
   function initSocket() {
     S.socket = io();
+
+    /* Connection banner: shown only if the link stays down for a few seconds */
+    S.socket.on('disconnect', () => netDown());
+    S.socket.on('connect', () => netUp());
 
     /* Join rooms immediately on connect */
     S.socket.on('connect', () => {
@@ -905,6 +1191,12 @@ DRAGGABLE FLOATING CAMERA WIDGET
     }
 
     S.socket.on('proctor_result', d => {
+      if (typeof d.next_ms === 'number') {
+        /* Counted from this reply, not from when the frame was sent */
+        S.frameDelay = Math.min(20000, Math.max(1000, d.next_ms));
+        if (S.sendFrame && !S.done) { clearTimeout(S._frameT); S._frameT = setTimeout(S.sendFrame, S.frameDelay); }
+      }
+      if (d.skipped) return;               /* not judged: nothing to show */
       if (d.terminated) {
         addLog('Exam auto-submitted by system', 'le');
         toast('Exam Submitted', 'Your exam has been submitted. Please contact your instructor if you have concerns.', 'td');
@@ -912,7 +1204,8 @@ DRAGGABLE FLOATING CAMERA WIDGET
         return;
       }
       if (!d.success) {
-        S.viol = d.total_violations ?? (S.viol + 1);
+        /* Toward the limit: only the cases the teacher ticked count */
+        S.viol = (typeof d.counted === 'number') ? d.counted : (d.total_violations ?? (S.viol + 1));
         updateViolUI();
 
         const v = d.violation;
@@ -930,9 +1223,15 @@ DRAGGABLE FLOATING CAMERA WIDGET
           setFace(false, 'Facing Away', 'Face the screen');
           addLog('Head movement detected', 'lw');
           safeToast('Reminder', 'Please face the screen.', 'tw', 'looking_away');
-        } else if (v === 'cell_phone' || v === 'mobile_phone') {
-          addLog('Phone detected', 'lw');
-          safeToast('Reminder', 'A phone was detected — please keep it away.', 'tw', 'object');
+        } else if (v === 'cell_phone' || v === 'mobile_phone' || v === 'book' || v === 'laptop') {
+          const what = { book: 'A book', laptop: 'A laptop or tablet' }[v] || 'A mobile phone';
+          addLog(what + ' detected', 'le');
+          /* Serious: shown straight away, not held back by the reminder spacing */
+          toast('Warning', what + ' was detected. Please put it away.', 'td');
+        } else if (v === 'face_mismatch') {
+          addLog('Face does not match the registered student', 'le');
+          setFace(false, 'Identity', 'Not the registered student');
+          toast('Identity alert', d.message || 'The face at the camera does not match the registered student.', 'td');
         } else if (v === 'voice_detected') {
           addLog('Voice detected', 'lw');
           safeToast('Reminder', 'Please remain silent.', 'tw', 'voice');
@@ -941,10 +1240,14 @@ DRAGGABLE FLOATING CAMERA WIDGET
           safeToast('Reminder', d.message || 'Please follow exam guidelines.', 'tw', v);
         }
 
-        /* Only auto-submit at the limit — no early termination */
-        if (S.viol >= CFG.maxViol) {
+        /* The server decides when the warning limit is reached */
+        if (d.terminated) {
+          addLog('Warning limit reached', 'le');
+          toast('Exam Submitted', 'The warning limit was reached. Your exam is being submitted.', 'td');
           setTimeout(() => autoSubmit('Warning limit reached'), 3000);
         }
+      } else if (d.faces === 0) {
+        setFace(false, 'Face Not Visible', 'Look at the camera');
       } else {
         setFace(true, 'Face Detected', 'All good');
         if (CFG.examMode === 'classroom') g('monRing').classList.add('show');
@@ -972,6 +1275,23 @@ DRAGGABLE FLOATING CAMERA WIDGET
     });
 
     /* ── EXAM REACTIVATED ── */
+    /* ── LIVE CONSOLE: pause, resume, messages ── */
+    /* ── LIVE CONSOLE: staff let this student move to another computer ── */
+    S.socket.on('attempt_released', async d => {
+      if (S.done || d.student_exam_id != CFG.seId) return;
+      try { await pushAnswers(); } catch (_) { }
+      g('movedTitle').textContent = 'You can continue on another computer';
+      g('movedSub').textContent = 'Your invigilator has let you move. Your answers are saved and your time is kept. Sign in on the other computer and open the exam there.';
+      movedAway();
+    });
+    S.socket.on('attempt_paused', d => { if (d.student_exam_id == CFG.seId) setPaused(true, d.reason); });
+    S.socket.on('attempt_resumed', d => {
+      if (d.student_exam_id != CFG.seId) return;
+      setPaused(false);
+      if (typeof d.remaining_seconds === 'number') { S.secs = d.remaining_seconds; renderTimer(); }
+    });
+    S.socket.on('staff_message', d => showMessage(d));
+
     /* ── TIME EXTENDED: re-read the remaining time from the server ── */
     S.socket.on('time_extended', d => { pollStatus(); });
 
@@ -997,12 +1317,11 @@ DRAGGABLE FLOATING CAMERA WIDGET
     if (document.getElementById('force-end-banner')) return;
     const el = document.createElement('div');
     el.id = 'force-end-banner';
-    el.innerHTML =
-      '<div style="position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,0.88);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:20px;text-align:center;padding:40px;">' +
-      '<div style="font-size:52px;">🛑</div>' +
-      '<div style="font-size:22px;font-weight:700;color:#fff;">' + msg + '</div>' +
-      '<div style="font-size:15px;color:rgba(255,255,255,0.7);">Your answers are being saved and submitted automatically.</div>' +
-      '</div>';
+    el.className = 'nx-force-end';
+    el.setAttribute('role', 'alert');
+    el.innerHTML = '<i class="bi bi-stop-circle" aria-hidden="true"></i><b></b>' +
+      '<span>Your answers are being saved and submitted automatically.</span>';
+    el.querySelector('b').textContent = msg;
     document.body.appendChild(el);
   }
 
@@ -1010,6 +1329,12 @@ DRAGGABLE FLOATING CAMERA WIDGET
   const MAX_CALIB_RETRIES = 5;
 
   async function initCam() {
+    if (S._camStarting) return;
+    S._camStarting = true;
+    const retry = g('camRetryBtn');
+    if (retry) retry.hidden = true;
+    if (S.stream) { S.stream.getTracks().forEach(t => t.stop()); S.stream = null; }
+    cstep(1, 'ca'); cstep(2, ''); cstep(3, ''); setFill(0);
     setChip('ca', 'Requesting Camera...');
     setCalibMsg('Please allow camera access when prompted.', false);
 
@@ -1126,24 +1451,36 @@ DRAGGABLE FLOATING CAMERA WIDGET
       }
 
       await wait(500);
+      S._camStarting = false;
+      S._camFailed = false;
       sendCalibFrame();
     } catch (e) {
+      S._camStarting = false;
+      S._camFailed = true;
+      try { scSetDesc('camera', 'Camera not working — follow the steps under the camera'); scSetStatus('camera', 'warn', null); } catch (_) { }
       console.error('❌ Camera init failed:', e.name, e.message);
       setChip('', 'No Camera');
 
       /* Show specific error messages */
       let errMsg = '';
-      if (e.name === 'NotAllowedError' || e.name === 'PermissionDeniedError') {
-        errMsg = '⚠️ Camera permission denied. Click the 🔒 icon in your address bar → Site Settings → Camera → Allow, then reload the page.';
+      let canRetry = true;
+      if (!window.isSecureContext || e.message.includes('Camera API not available')) {
+        errMsg = 'The camera only works on a secure page. The address must start with https:// — '
+               + 'you opened ' + location.protocol + '//' + location.host + '. Ask your invigilator for the correct address.';
+        canRetry = false;
+      } else if (e.name === 'NotAllowedError' || e.name === 'PermissionDeniedError') {
+        errMsg = 'The camera is blocked for this site. Click the camera or lock icon at the left of the address bar, '
+               + 'choose Allow for the camera and microphone, then press Try camera again.';
       } else if (e.name === 'NotFoundError' || e.name === 'DevicesNotFoundError') {
-        errMsg = '⚠️ No camera found. Please connect a camera and reload.';
-      } else if (e.name === 'NotReadableError' || e.name === 'TrackStartError') {
-        errMsg = '⚠️ Camera is in use by another app. Close other apps using your camera and reload.';
-      } else if (e.message.includes('Camera API not available')) {
-        errMsg = '⚠️ Camera requires a secure connection (HTTPS). Please contact your instructor.';
+        errMsg = 'No camera found. Plug in a camera (or switch it on), then press Try camera again.';
+      } else if (e.name === 'NotReadableError' || e.name === 'TrackStartError' || e.name === 'AbortError') {
+        errMsg = 'Another app or browser tab is using the camera. Close Zoom, Teams, the Camera app or other tabs, then press Try camera again.';
+      } else if (e.message.includes('timeout')) {
+        errMsg = 'The camera did not answer. Check for a permission pop-up near the address bar, then press Try camera again.';
       } else {
-        errMsg = '⚠️ Camera unavailable: ' + e.message;
+        errMsg = 'Camera unavailable (' + e.message + '). Press Try camera again, or tell your invigilator.';
       }
+      if (retry) retry.hidden = !canRetry;
 
       setCalibMsg(errMsg, false);
       const cm = g('calib-msg');
@@ -1224,15 +1561,46 @@ DRAGGABLE FLOATING CAMERA WIDGET
   /* ══════════════════════════════════
      EXAM START
   ══════════════════════════════════ */
+  /* Consent: Begin stays disabled until the box is ticked */
+  (function wireConsent() {
+    const box = g('instrConsent'), btn = g('btnBegin'), hint = g('instrHint');
+    if (!box || !btn) return;
+    const sync = () => { btn.disabled = !box.checked; if (hint) hint.hidden = box.checked; };
+    box.addEventListener('change', sync);
+    sync();
+  })();
+  /* A phone's own microphones are named "Headset earpiece", "Speakerphone":
+     built in, not a headset someone plugged in */
+  const BUILT_IN_MIC = /earpiece|speakerphone|built-?in|internal/i;
+
+  function beginIfConsented() {
+    const box = g('instrConsent');
+    if (box && !box.checked) { box.focus(); return; }
+    logAct('consent', 'Read the instructions and consented to monitoring', 'low');
+    startExam();
+  }
+
   function startExam() {
+    S.examStarted = true;
     g('modal-instr').style.display = 'none';
     g('exam-ui').style.display = 'block';
     const showCam = CFG.proctor.camera_enabled !== false;
-    g('cam-widget').style.display = showCam ? 'block' : 'none';
+    /* The right-hand panel also holds the proctoring status and warnings, so
+       it stays even without a camera (only the picture is hidden) */
+    g('cam-widget').style.display = 'block';
+    g('cam-widget').classList.toggle('no-cam', !showCam);
 
     buildAllOptions();
+    buildWritten();
+    if (CFG.paused) setPaused(true, CFG.pauseReason);
+    document.querySelectorAll('.question-slide').forEach((_, i) => renderMark(i));
     showQ(0);
     startTimer();
+    /* The clock starts now, not at Start: the setup checks are not counted */
+    fetch(CFG.urls.begin, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+      .then(r => r.json()).then(d => {
+        if (typeof d.remaining_seconds === 'number') { S.secs = d.remaining_seconds; renderTimer(); }
+      }).catch(() => {});
     S._autoT = setInterval(pushAnswers, 20000);
     S._pollT = setInterval(pollStatus, 15000);
     /* Local edits from before a refresh or crash go back to the server now */
@@ -1271,14 +1639,17 @@ DRAGGABLE FLOATING CAMERA WIDGET
       el.classList.remove('qn-cur');
       const qid = getQid(i);
       el.classList.toggle('qn-ans', S.answers[qid] !== undefined);
-      el.classList.toggle('qn-rev', S.marked.has(i));
+      el.classList.toggle('qn-rev', S.marked.has(qid));
     });
     const nb = g(`qnb${idx}`);
     if (nb) { nb.classList.remove('qn-ans'); nb.classList.add('qn-cur'); }
 
     const pct = Math.round((idx + 1) / total * 100);
     g('progFill').style.width = pct + '%';
-    g('progLabel').textContent = `Q ${idx + 1} / ${total}`;
+    const si = sectionOf(idx);
+    g('progLabel').textContent = si >= 0 ? `Q ${idx + 1} / ${total} · ${SECTIONS[si].name}` : `Q ${idx + 1} / ${total}`;
+    const sj = g('secJump');
+    if (sj && si >= 0) sj.value = String(SECTIONS[si].start);
 
     /* Scroll left panel nav button into view */
     if (nb) nb.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
@@ -1315,29 +1686,112 @@ DRAGGABLE FLOATING CAMERA WIDGET
     S.cleared.add(qid);
     writeJournal();
     document.querySelectorAll(`#opts${idx} .opt-row`).forEach(r => r.classList.remove('opt-selected'));
+    const wa = g(`wa${idx}`);
+    if (wa) { wa.value = ''; const c = g(`waCount${idx}`); if (c) c.textContent = `0 / ${wa.maxLength}`; }
     const nc = g(`qnb${idx}`);
     if (nc) nc.classList.remove('qn-ans');
     syncStats();
     triggerSave();
   }
 
-  function toggleMark(idx) {
-    if (S.marked.has(idx)) {
-      S.marked.delete(idx);
-      const b = g(`markBtn${idx}`);
-      if (b) { b.classList.remove('is-marked'); b.innerHTML = '<i class="bi bi-bookmark"></i> Mark for Review'; }
-      const nc = g(`qnb${idx}`);
-      if (nc) nc.classList.remove('qn-rev');
-    } else {
-      S.marked.add(idx);
-      const b = g(`markBtn${idx}`);
-      if (b) { b.classList.add('is-marked'); b.innerHTML = '<i class="bi bi-bookmark-fill"></i> Marked'; }
-      const nc = g(`qnb${idx}`);
-      if (nc) nc.classList.add('qn-rev');
-      addLog(`Q${idx + 1} marked for review`, 'lo');
+  function renderMark(idx) {
+    const on = S.marked.has(getQid(idx));
+    const b = g(`markBtn${idx}`);
+    if (b) {
+      b.classList.toggle('is-marked', on);
+      b.setAttribute('aria-pressed', String(on));
+      b.innerHTML = on ? '<i class="bi bi-bookmark-fill"></i> Marked' : '<i class="bi bi-bookmark"></i> Mark for Review';
     }
-    syncStats();
+    const nc = g(`qnb${idx}`);
+    if (nc) nc.classList.toggle('qn-rev', on);
   }
+
+  function toggleMark(idx) {
+    const qid = getQid(idx);
+    if (qid === null) return;
+    if (S.marked.has(qid)) S.marked.delete(qid);
+    else { S.marked.add(qid); addLog(`Q${idx + 1} marked for review`, 'lo'); }
+    renderMark(idx);
+    writeJournal();
+    syncStats();
+    triggerSave();
+  }
+
+  /* ── Report a question ── */
+  S.repIdx = null;
+  function openReport(idx) {
+    S.repIdx = idx;
+    const qid = getQid(idx);
+    const current = S.reported[qid] || '';
+    g('repNum').textContent = String(idx + 1);
+    document.querySelectorAll('input[name="rep-reason"]').forEach(r => { r.checked = r.value === current; });
+    g('repNote').value = '';
+    g('repErr').textContent = '';
+    g('repWithdraw').hidden = !current;
+    g('modal-report').style.display = 'flex';
+    const first = document.querySelector('input[name="rep-reason"]:checked') || document.querySelector('input[name="rep-reason"]');
+    if (first) first.focus();
+  }
+  function closeReport() { g('modal-report').style.display = 'none'; S.repIdx = null; }
+
+  function renderReported(idx) {
+    const on = !!S.reported[getQid(idx)];
+    const b = g(`repBtn${idx}`);
+    if (!b) return;
+    b.classList.toggle('is-reported', on);
+    b.querySelector('i').className = on ? 'bi bi-flag-fill' : 'bi bi-flag';
+    b.querySelector('span').textContent = on ? 'Reported' : 'Report';
+  }
+
+  async function postReport(reason, note) {
+    const idx = S.repIdx, qid = getQid(idx);
+    let r = null, body = {};
+    try {
+      r = await fetch(CFG.urls.report, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ student_exam_id: CFG.seId, question_id: qid, reason, note })
+      });
+      body = await r.json().catch(() => ({}));
+    } catch (_) { r = null; }
+    if (r && r.status === 409 && body.moved) { closeReport(); movedAway(); return; }
+    if (!r || !r.ok) { g('repErr').textContent = body.error || 'Could not send. Check your connection and try again.'; return; }
+    if (reason) S.reported[qid] = reason; else delete S.reported[qid];
+    renderReported(idx);
+    closeReport();
+    toast(reason ? 'Report sent' : 'Report withdrawn', reason ? `Question ${idx + 1} has been reported to your teacher.` : `Question ${idx + 1} is no longer reported.`, 'ti');
+    addLog(`Q${idx + 1} ${reason ? 'reported' : 'report withdrawn'}`, 'lo');
+  }
+  function sendReport(ev) {
+    ev.preventDefault();
+    const picked = document.querySelector('input[name="rep-reason"]:checked');
+    if (!picked) { g('repErr').textContent = 'Choose what is wrong.'; return; }
+    postReport(picked.value, g('repNote').value.trim());
+  }
+  function withdrawReport() { postReport('', ''); }
+
+  /* ── Question filter: All / Not answered / Marked ── */
+  S.qfilter = 'all';
+  function applyQFilter() {
+    let shown = 0;
+    document.querySelectorAll('.q-nav-btn').forEach((el, i) => {
+      const qid = getQid(i);
+      const ok = S.qfilter === 'all'
+        || (S.qfilter === 'todo' && S.answers[qid] === undefined)
+        || (S.qfilter === 'marked' && S.marked.has(qid));
+      el.hidden = !ok;
+      if (ok) shown++;
+    });
+    document.querySelectorAll('.q-nav-sec').forEach(sec => {
+      sec.hidden = !sec.querySelector('.q-nav-btn:not([hidden])');
+    });
+    const none = g('qNavNone');
+    if (none) none.hidden = shown > 0;
+  }
+  document.querySelectorAll('[data-qfilter]').forEach(b => b.addEventListener('click', () => {
+    S.qfilter = b.dataset.qfilter;
+    document.querySelectorAll('[data-qfilter]').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+    applyQFilter();
+  }));
 
   function getQid(idx) {
     const s = g(`qs${idx}`);
@@ -1358,6 +1812,46 @@ DRAGGABLE FLOATING CAMERA WIDGET
     g('ssAns').textContent = ans;
     g('ssSkip').textContent = left;
     g('ssRev').textContent = rev;
+    SECTIONS.forEach((sec, si) => {
+      let a = 0, m = 0;
+      for (let i = sec.start; i < sec.start + sec.count; i++) {
+        const qid = getQid(i);
+        if (S.answers[qid] !== undefined) a++;
+        if (S.marked.has(qid)) m++;
+      }
+      const c = g(`secCount${si}`); if (c) c.textContent = `${a}/${sec.count}`;
+      const sa = g(`smSecAns${si}`); if (sa) sa.textContent = `${a}/${sec.count}`;
+      const sr = g(`smSecRev${si}`); if (sr) sr.textContent = String(m);
+    });
+    applyQFilter();
+  }
+  if (g('secJump')) g('secJump').addEventListener('change', e => goQ(parseInt(e.target.value, 10)));
+
+  function renderJumpList() {
+    const todo = [], marked = [];
+    document.querySelectorAll('.question-slide').forEach((el, i) => {
+      const qid = parseInt(el.dataset.qid);
+      if (S.answers[qid] === undefined) todo.push(i);
+      if (S.marked.has(qid)) marked.push(i);
+    });
+    const fill = (rowId, list) => {
+      const row = g(rowId);
+      row.hidden = list.length === 0;
+      const box = row.querySelector('.sm-jump-list');
+      box.textContent = '';
+      list.forEach(i => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'sm-jump-btn';
+        b.textContent = String(i + 1);
+        b.setAttribute('aria-label', `Go to question ${i + 1}`);
+        b.addEventListener('click', () => { closeSubmit(); goQ(i); });
+        box.appendChild(b);
+      });
+    };
+    fill('smJumpTodo', todo);
+    fill('smJumpMarked', marked);
+    g('smJump').hidden = !todo.length && !marked.length;
   }
 
   /* ══════════════════════════════════
@@ -1366,6 +1860,7 @@ DRAGGABLE FLOATING CAMERA WIDGET
   function startTimer() {
     renderTimer();
     S._timerT = setInterval(() => {
+      if (S.paused) return;            /* the server's clock is stopped too */
       S.secs--;
       renderTimer();
       if (S.secs <= 0) { clearInterval(S._timerT); autoSubmit('Time expired'); }
@@ -1397,7 +1892,7 @@ DRAGGABLE FLOATING CAMERA WIDGET
     try {
       r = await fetch(CFG.urls.save, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ student_exam_id: CFG.seId, answers: answersPayload() })
+        body: JSON.stringify({ student_exam_id: CFG.seId, answers: answersPayload(), marked: Array.from(S.marked) })
       });
     } catch (_) { r = null; }
 
@@ -1415,6 +1910,14 @@ DRAGGABLE FLOATING CAMERA WIDGET
     /* Exam closed server-side: stop retrying, the status poll will submit */
     let body = {};
     try { body = r ? await r.json() : {}; } catch (_) { }
+    if (r && r.status === 409 && body.moved) { movedAway(); return; }
+    if (r && r.status === 409 && body.paused) {
+      /* kept in the journal; sent again on resume */
+      S.unsaved = true;
+      setPaused(true, body.reason);
+      setAS('', 'Paused — answers kept on this device');
+      return;
+    }
     if (r && r.status === 409 && !body.retry) {
       setAS('', 'Exam closed — submitting');
       pollStatus();
@@ -1435,7 +1938,10 @@ DRAGGABLE FLOATING CAMERA WIDGET
   async function pollStatus() {
     if (S.done) return;
     try {
-      const d = await (await fetch(CFG.urls.status)).json();
+      const d = await (await fetch(`${CFG.urls.status}?after=${S.lastMsg}`)).json();
+      if (d.moved) { movedAway(); return; }
+      if (typeof d.paused === 'boolean' && d.paused !== !!S.paused) setPaused(d.paused, d.pause_reason);
+      (d.messages || []).forEach(showMessage);
       if (d.force_ended || d.exam_status === 'ended') { addLog('Exam force-ended by instructor', 'le'); autoSubmit('Exam ended by instructor'); return; }
       /* The server's clock is authoritative: picks up time extensions and
          corrects drift in this browser's countdown */
@@ -1449,23 +1955,59 @@ DRAGGABLE FLOATING CAMERA WIDGET
   }
 
   /* ══════════════════════════════════
-     FRAME LOOP (Enhanced: 1s interval for faster detection)
+     FRAME LOOP
+     One frame every few seconds (the server says when, next_ms). 640x480 so
+     a phone is big enough for the detector. With it goes the face
+     fingerprint (128 numbers from face-api.js, computed here), which the
+     server compares with the registered face: the identity check runs on
+     every frame instead of once every 45 s. No clear single face, no
+     fingerprint, so a hand or a phone in front of the face is never taken
+     for a different person.
   ══════════════════════════════════ */
+  const FRAME_W = 640, FRAME_H = 480;
+  const identityOn = CFG.proctor.identity_check !== false;
+  async function faceFingerprint(canvas) {
+    if (!identityOn || !window.faceapi || !faceapi.nets.faceRecognitionNet.isLoaded) return null;
+    try {
+      const opts = new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.5 });
+      /* One pass: every face with its fingerprint; use it only when exactly one is clear */
+      const all = await faceapi.detectAllFaces(canvas, opts).withFaceLandmarks(true).withFaceDescriptors();
+      if (all.length !== 1 || all[0].detection.score < 0.6 || !all[0].descriptor) return null;
+      return all[0].descriptor.buffer.slice(0);   /* Float32Array bytes */
+    } catch (_) { return null; }
+  }
+
   function startFrameLoop() {
     if (!S.stream || !S.socket) return;
     const vid = g('monitor-video');
-    const cvs = Object.assign(document.createElement('canvas'), { width: 320, height: 240 });
+    const cvs = Object.assign(document.createElement('canvas'), { width: FRAME_W, height: FRAME_H });
     const ctx = cvs.getContext('2d');
     /* Only send frames if camera is enabled by faculty */
     const cameraOn = CFG.proctor.camera_enabled !== false;
     if (cameraOn) {
-      S._frameT = setInterval(() => {
+      /* The server says when it wants the next frame (next_ms on each
+         proctor_result): a busy server checks each student a little less
+         often, and this page sends no frames it would only throw away. */
+      S.frameDelay = CFG.frameIntervalMs;
+      S.sendFrame = () => {
         if (S.done) return;
-        ctx.drawImage(vid, 0, 0, 320, 240);
-        cvs.toBlob(blob => blob && blob.arrayBuffer().then(buf =>
-          S.socket.emit('frameBinary', { studentExamId: CFG.seId, frame: buf })
-        ), 'image/jpeg', 0.6);
-      }, CFG.frameIntervalMs);  // matches the server-side inspection interval
+        if (!S.paused && vid.readyState >= 2) {
+          ctx.drawImage(vid, 0, 0, FRAME_W, FRAME_H);
+          Promise.all([
+            new Promise(res => cvs.toBlob(b => res(b ? b.arrayBuffer() : null), 'image/jpeg', 0.7)),
+            faceFingerprint(cvs)
+          ]).then(([buf, face]) => {
+            if (!buf || S.done) return;
+            const msg = { studentExamId: CFG.seId, frame: buf };
+            if (face) msg.face = face;
+            S.socket.emit('frameBinary', msg);
+          });
+        }
+        /* Fallback only: the reply normally reschedules this (see proctor_result) */
+        clearTimeout(S._frameT);
+        S._frameT = setTimeout(S.sendFrame, S.frameDelay + 3000);
+      };
+      S._frameT = setTimeout(S.sendFrame, CFG.frameIntervalMs);
     }
 
     // ── Heartbeat for network security (every 10s) ──
@@ -1483,10 +2025,10 @@ DRAGGABLE FLOATING CAMERA WIDGET
   /* ══════════════════════════════════
      AUDIO MONITORING (Voice Activity Detection)
   ══════════════════════════════════ */
-  let _audioCtx = null, _audioAnalyser = null, _audioInterval = null;
-  let _voiceStartTime = null;
-  const VOICE_THRESHOLD = 0.15;        // minimum RMS to consider as voice
-  const VOICE_SUSTAINED_MS = 2000;     // must be continuous for 2s to trigger
+  /* Voice: speech features only, judged on the server (exam_voice.js,
+     services/voice_judge.py). No audio is recorded or sent. */
+  let _voiceStop = null;
+  let _audioCtx = null, _audioInterval = null;   /* used by the pre-exam microphone check */
 
   function startAudioMonitor() {
     if (!S.stream || !S.socket) return;
@@ -1516,51 +2058,15 @@ DRAGGABLE FLOATING CAMERA WIDGET
   }
 
   function _initAudioAnalyser(stream) {
+    if (!window.NxVoice) { addLog('Voice monitoring unavailable', 'lo'); return; }
     try {
-      _audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-      const source = _audioCtx.createMediaStreamSource(stream);
-      _audioAnalyser = _audioCtx.createAnalyser();
-      _audioAnalyser.fftSize = 512;
-      source.connect(_audioAnalyser);
-
-      const dataArr = new Uint8Array(_audioAnalyser.frequencyBinCount);
-
-      _audioInterval = setInterval(() => {
-        if (S.done) return;
-        _audioAnalyser.getByteFrequencyData(dataArr);
-
-        // Calculate RMS (root mean square) for volume level
-        let sum = 0;
-        for (let i = 0; i < dataArr.length; i++) {
-          const v = dataArr[i] / 255;
-          sum += v * v;
-        }
-        const rms = Math.sqrt(sum / dataArr.length);
-
-        if (rms > VOICE_THRESHOLD) {
-          if (!_voiceStartTime) _voiceStartTime = Date.now();
-          const duration = Date.now() - _voiceStartTime;
-
-          if (duration >= VOICE_SUSTAINED_MS) {
-            // Sustained voice detected — send to backend
-            S.socket.emit('audioLevel', {
-              studentExamId: CFG.seId,
-              level: rms,
-              isVoice: true,
-              duration: duration
-            });
-            _voiceStartTime = null;  // reset after sending
-            addLog('Voice activity detected', 'lw');
-            toast('Warning', 'Talking/voice detected. Please remain silent.', 'tw');
-          }
-        } else {
-          _voiceStartTime = null;
-        }
-      }, 500);
-
-      addLog('Audio monitoring active', 'lo');
+      _voiceStop = window.NxVoice.start(stream, w => {
+        if (S.done || S.paused || !S.socket) return;
+        S.socket.emit('audioLevel', Object.assign({ studentExamId: CFG.seId }, w));
+      });
+      addLog('Voice monitoring active (no audio is recorded)', 'lo');
     } catch (e) {
-      console.log('🎤 Audio analyser error:', e);
+      addLog('Voice monitoring unavailable', 'lo');
     }
   }
 
@@ -1577,7 +2083,7 @@ DRAGGABLE FLOATING CAMERA WIDGET
       document.addEventListener(ev, e => {
         e.preventDefault(); e.stopImmediatePropagation();
         if (S.done) return;
-        logAct('clipboard_attempt', `${ev} blocked`, 'medium');
+        if (CFG.proctor.copy_paste_check !== false) logAct('clipboard_attempt', `${ev} blocked`, 'medium');
         addLog(`${ev} attempt blocked`, 'lw');
         toast('Blocked', `${ev} is not allowed during the exam.`, 'tw');
       }, true);
@@ -1590,11 +2096,14 @@ DRAGGABLE FLOATING CAMERA WIDGET
     });
     document.addEventListener('mousedown', e => {
       /* Prevent drag-to-select on question text & options */
+      if (e.target.closest('input, textarea, select')) return;   /* typing answers must still work */
       if (e.target.closest('.q-text, .opt-text, .q-main-card, .qh-row')) e.preventDefault();
     });
 
     /* ── KEYBOARD — block dev tools / print / inspect ── */
     document.addEventListener('keydown', e => {
+      /* Select-all inside the student's own answer box is harmless */
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a' && e.target.closest('input, textarea')) return;
       const blocked =
         (e.ctrlKey && ['a', 'c', 'v', 'x', 'u', 's', 'p'].includes(e.key.toLowerCase())) ||
         (e.metaKey && ['a', 'c', 'v', 'x', 'u', 's', 'p'].includes(e.key.toLowerCase())) ||
@@ -1606,7 +2115,7 @@ DRAGGABLE FLOATING CAMERA WIDGET
         (e.metaKey && e.altKey && ['i', 'j', 'c'].includes(e.key.toLowerCase()));
       if (blocked) {
         e.preventDefault(); e.stopImmediatePropagation();
-        logAct('keyboard_shortcut', `Blocked: ${e.key}`, 'medium');
+        if (CFG.proctor.copy_paste_check !== false) logAct('keyboard_shortcut', `Blocked: ${e.key}`, 'medium');
         addLog(`Blocked shortcut: ${e.key}`, 'lw');
       }
     }, true);
@@ -1628,8 +2137,8 @@ DRAGGABLE FLOATING CAMERA WIDGET
 
         if ((widthDiff || heightDiff) && !devToolsOpen && !S.done) {
           devToolsOpen = true;
-          logAct('devtools_detected', 'Developer tools opened', 'high');
-          addLog('⚠️ Developer tools detected!', 'le');
+          if (CFG.proctor.devtools_check !== false) logAct('devtools_detected', 'Developer tools opened', 'high');
+          addLog('Developer tools detected', 'le');
           toast('Security Alert', 'Developer tools detected. This has been logged.', 'td');
           handleTabSwitch('Developer tools detected');
         } else if (!widthDiff && !heightDiff) {
@@ -1645,7 +2154,7 @@ DRAGGABLE FLOATING CAMERA WIDGET
       Object.defineProperty(_devtoolsCheck, 'id', {
         get: function() {
           if (!S.done) {
-            logAct('devtools_console', 'Console access detected', 'high');
+            if (CFG.proctor.devtools_check !== false) logAct('devtools_console', 'Console access detected', 'high');
           }
         }
       });
@@ -1681,34 +2190,45 @@ DRAGGABLE FLOATING CAMERA WIDGET
   }
 
   async function handleTabSwitch(reason) {
+    if (S.paused) return;              /* students may move while paused */
     S.tabs++;
-    const max = CFG.maxTabs;
+    const max = CFG.maxTabs;            /* null: recorded, never submits */
+    const of = max ? `${S.tabs}/${max}` : String(S.tabs);
 
     const fl = g('tab-flash');
     fl.classList.remove('on'); void fl.offsetHeight; fl.classList.add('on');
 
     g('tabNum').textContent = S.tabs;
-    g('pwTabs').textContent = `${S.tabs}/${max}`;
+    g('pwTabs').textContent = of;
     const tb = g('tab-counter');
-    if (S.tabs >= max) tb.className = 'tab-counter danger';
-    else if (S.tabs >= Math.ceil(max / 2)) tb.className = 'tab-counter warn';
+    if (max && S.tabs >= max) tb.className = 'tab-counter danger';
+    else if (S.tabs >= Math.ceil((max || 6) / 2)) tb.className = 'tab-counter warn';
 
     addLog(`Tab switch #${S.tabs}: ${reason}`, 'le');
-    await fetch(CFG.urls.tabUpd, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tab_switch_count: S.tabs }) }).catch(() => { });
-    await logAct('tab_switch', `${reason} (${S.tabs}/${max})`, 'high');
+    const upd = await fetch(CFG.urls.tabUpd, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tab_switch_count: S.tabs }) })
+      .then(r => r.json()).catch(() => ({}));
+    await logAct('tab_switch', `${reason} (${of})`, 'high');
 
-    if (S.tabs >= max) { toast('Exam Submitted', `Tab switches reached the limit. Your exam has been submitted.`, 'td'); setTimeout(() => autoSubmit('Maximum tab switches exceeded'), 2000); }
-    else { toast('Reminder', `Tab switch ${S.tabs} of ${max}. Please stay in the exam window.`, 'tw'); }
+    if ((max && S.tabs >= max) || upd.limit_reached) { toast('Exam Submitted', `Tab switches reached the limit. Your exam has been submitted.`, 'td'); setTimeout(() => autoSubmit('Maximum tab switches exceeded'), 2000); }
+    else { toast('Reminder', max ? `Tab switch ${S.tabs} of ${max}. Please stay in the exam window.` : 'Leaving the exam window is recorded. Please stay in the exam window.', 'tw'); }
   }
 
   async function logAct(type, desc, sev) {
-    return fetch(CFG.urls.logAct, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ activity_type: type, description: desc, severity: sev }) }).catch(() => { });
+    const r = await fetch(CFG.urls.logAct, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ activity_type: type, description: desc, severity: sev }) })
+      .then(res => res.json()).catch(() => null);
+    if (r && typeof r.counted === 'number') { S.viol = r.counted; updateViolUI(); }
+    if (r && r.terminated && !S.done) {
+      addLog('Warning limit reached', 'le');
+      toast('Exam Submitted', 'The warning limit was reached. Your exam is being submitted.', 'td');
+      setTimeout(() => autoSubmit('Warning limit reached'), 3000);
+    }
+    return r;
   }
 
   /* ══════════════════════════════════
      SUBMIT FLOW
   ══════════════════════════════════ */
-  function openSubmit() { syncStats(); g('modal-submit').style.display = 'flex'; }
+  function openSubmit() { syncStats(); renderJumpList(); g('modal-submit').style.display = 'flex'; }
   function closeSubmit() { g('modal-submit').style.display = 'none'; }
 
   async function doSubmit() {
@@ -1717,8 +2237,7 @@ DRAGGABLE FLOATING CAMERA WIDGET
     await pushAnswers();
     [S._timerT, S._autoT, S._pollT, S._frameT, S._heartbeatT].forEach(clearInterval);
     clearTimeout(S._retryT);
-    if (_audioInterval) clearInterval(_audioInterval);
-    if (_audioCtx) { try { _audioCtx.close(); } catch(e) {} }
+    if (_voiceStop) { _voiceStop(); _voiceStop = null; }
     if (S.stream) S.stream.getTracks().forEach(t => t.stop());
     if (document.exitFullscreen) document.exitFullscreen().catch(() => { });
     const form = document.createElement('form');
@@ -1728,12 +2247,37 @@ DRAGGABLE FLOATING CAMERA WIDGET
     const ans = document.createElement('input');
     ans.type = 'hidden'; ans.name = 'answers'; ans.value = JSON.stringify(answersPayload());
     form.appendChild(ans);
+    if (S.autoLimit) {
+      const auto = document.createElement('input');
+      auto.type = 'hidden'; auto.name = 'auto'; auto.value = '1';
+      form.appendChild(auto);
+    }
     clearJournal();
     document.body.appendChild(form); form.submit();
   }
 
+  /* Another device took this attempt over (this one had gone quiet). Stop
+     everything here without submitting: the exam continues over there. */
+  function movedAway() {
+    if (S.done) return;
+    S.done = true;
+    [S._timerT, S._autoT, S._pollT, S._frameT, S._heartbeatT].forEach(clearInterval);
+    clearTimeout(S._retryT); clearTimeout(S._saveT);
+    if (_voiceStop) { _voiceStop(); _voiceStop = null; }
+    if (_audioInterval) clearInterval(_audioInterval);
+    if (_audioCtx) { try { _audioCtx.close(); } catch (e) { } }
+    if (S.stream) S.stream.getTracks().forEach(t => t.stop());
+    if (S.socket) { try { S.socket.disconnect(); } catch (e) { } }
+    clearJournal();
+    if (document.exitFullscreen && document.fullscreenElement) document.exitFullscreen().catch(() => { });
+    g('fs-overlay').style.display = 'none';
+    g('moved-overlay').style.display = 'flex';
+  }
+
   function autoSubmit(reason) {
     if (S.done) return;
+    /* A limit (warnings, tab switches) is recorded as an automatic submit */
+    if (/limit|Maximum/i.test(reason || '')) S.autoLimit = true;
     addLog(`Auto-submit: ${reason}`, 'le');
     toast('Auto-Submitting', reason, 'tw');
     setTimeout(doSubmit, 2000);
@@ -1757,6 +2301,7 @@ DRAGGABLE FLOATING CAMERA WIDGET
 
     bar.addEventListener('mousedown', e => {
       if (e.target.closest('button')) return;
+      if (getComputedStyle(widget).position !== 'fixed') return;   /* docked as a column: not draggable */
       dragging = true;
       ox = e.clientX - widget.offsetLeft;
       oy = e.clientY - widget.offsetTop;
@@ -1779,6 +2324,7 @@ DRAGGABLE FLOATING CAMERA WIDGET
     /* Touch support */
     bar.addEventListener('touchstart', e => {
       if (e.target.closest('button')) return;
+      if (getComputedStyle(widget).position !== 'fixed') return;
       const t = e.touches[0];
       ox = t.clientX - widget.offsetLeft;
       oy = t.clientY - widget.offsetTop;
@@ -1818,15 +2364,15 @@ DRAGGABLE FLOATING CAMERA WIDGET
     g('pwFace').className = ok ? 'pv pv-ok' : 'pv pv-bad';
     const b = g('camBadge');
     b.className = `cam-badge-pill ${ok ? 'cbp-ok' : 'cbp-warn'}`;
-    b.innerHTML = `<i class="bi bi-circle-fill" style="font-size:6px;"></i> ${ok ? 'Active' : 'Warning'}`;
+    b.innerHTML = `<i class="bi bi-circle-fill" aria-hidden="true"></i> ${ok ? 'Active' : 'Warning'}`;
   }
 
   function updateViolUI() {
-    const n = S.viol, mx = CFG.maxViol;
-    g('violNum').textContent = `${n}/${mx}`;
+    const n = S.viol, mx = CFG.maxViol || Infinity;
+    g('violNum').textContent = CFG.maxViol ? `${n}/${CFG.maxViol}` : String(n);
     g('pwViol').textContent = n;
     g('pwViol').className = n === 0 ? 'pv pv-ok' : n < mx ? 'pv pv-warn' : 'pv pv-bad';
-    const pipsToShow = Math.min(mx, 15); // cap visual pips at 15
+    const pipsToShow = Math.min(CFG.maxViol || 0, 15); // cap visual pips at 15
     for (let i = 0; i < pipsToShow; i++) {
       const p = g(`vp${i}`);
       if (!p) continue;
@@ -1849,21 +2395,17 @@ DRAGGABLE FLOATING CAMERA WIDGET
       { key: 'tab_switch',       label: 'Tab Switch',      icon: 'bi-window-stack',         on: P.tab_switch !== false },
     ];
 
-    container.innerHTML = features.map(f => {
-      const color = f.on ? 'rgba(99,220,150,0.9)' : 'rgba(255,255,255,0.25)';
-      const bg    = f.on ? 'rgba(99,220,150,0.12)' : 'rgba(255,255,255,0.04)';
-      const border = f.on ? 'rgba(99,220,150,0.25)' : 'rgba(255,255,255,0.08)';
-      return `<span style="display:inline-flex; align-items:center; gap:3px; padding:2px 7px; border-radius:10px; font-size:10px; font-weight:500; color:${color}; background:${bg}; border:1px solid ${border};">`
-        + `<i class="bi ${f.icon}" style="font-size:9px;"></i>${f.label}`
-        + (f.on ? '' : ' <span style="opacity:0.5">OFF</span>')
-        + `</span>`;
-    }).join('');
+    container.innerHTML = features.map(f =>
+      `<span class="feat-badge${f.on ? ' is-on' : ''}"><i class="bi ${f.icon}" aria-hidden="true"></i>${f.label}`
+        + (f.on ? '' : ' <span class="feat-badge__off">off</span>')
+        + `</span>`
+    ).join('');
 
     /* Show sensitivity level */
     const sens = P.sensitivity || 'medium';
-    const sensColors = { low: '#22c55e', medium: '#f59e0b', high: '#ef4444' };
+    const sensTones = { low: 'success', medium: 'warning', high: 'danger' };
     const sensLabels = { low: 'Relaxed', medium: 'Balanced', high: 'Strict' };
-    container.innerHTML += `<span style="display:inline-flex; align-items:center; gap:3px; padding:2px 7px; border-radius:10px; font-size:10px; font-weight:600; color:${sensColors[sens]}; background:${sensColors[sens]}15; border:1px solid ${sensColors[sens]}30;"><i class="bi bi-speedometer2" style="font-size:9px;"></i>${sensLabels[sens]}</span>`;
+    container.innerHTML += `<span class="feat-badge tone-${sensTones[sens] || 'warning'}"><i class="bi bi-speedometer2" aria-hidden="true"></i>${sensLabels[sens] || sensLabels.medium}</span>`;
   }
 
   /* ── Show active features in the instructions modal ── */
@@ -1872,26 +2414,69 @@ DRAGGABLE FLOATING CAMERA WIDGET
     if (!el) return;
     const P = CFG.proctor;
     const active = [];
-    if (P.camera_enabled !== false) active.push('📹 Camera');
-    if (P.head_pose === true) active.push('🔄 Head Tracking');
-    if (P.object_detection === true) active.push('📱 Object Detection');
-    if (P.voice_detection === true) active.push('🎤 Audio Monitoring');
-    if (P.tab_switch !== false) active.push('🪟 Tab Switch Detection');
+    if (P.camera_enabled !== false) active.push('your face in view (camera)');
+    if (P.camera_enabled !== false && P.identity_check !== false) active.push('that you are the registered student');
+    if (P.head_pose === true) active.push('looking away from the screen');
+    if (P.object_detection === true) active.push('phones and books in view');
+    if (P.voice_detection === true) active.push('talking (no audio is recorded)');
+    if (P.tab_switch !== false) active.push('tab switches');
     if (active.length === 0) {
       el.textContent = 'No active monitoring for this exam.';
     } else {
-      el.innerHTML = '<strong>Active:</strong> ' + active.join(' &nbsp;·&nbsp; ')
-        + '<br><span style="opacity:0.7; font-size:0.85em;">Max ' + CFG.maxViol + ' reminders before auto-submit</span>';
+      const list = active.join(', ');
+      el.textContent = 'This exam monitors: ' + list + '. You will get reminders'
+        + (CFG.maxViol ? '; after ' + CFG.maxViol + ' warnings the exam is submitted automatically.' : '.');
     }
+  }
+
+  /* One face with landmarks and descriptor, or null. A descriptor needs
+     landmarks first, and face-api tasks are thenables without .catch(). */
+  async function detectFace(source, opts) {
+    try {
+      return (await faceapi.detectSingleFace(source, opts).withFaceLandmarks(true).withFaceDescriptor()) || null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /* Read a design-system colour token, for drawing on canvas */
+  function examColour(token) {
+    return getComputedStyle(document.documentElement).getPropertyValue(token).trim() || 'currentColor';
   }
 
   function toast(title, msg, cls = 'ti') {
     const iconMap = { tw: 'bi-exclamation-triangle-fill', td: 'bi-x-octagon-fill', ti: 'bi-info-circle-fill', to: 'bi-check-circle-fill' };
     const el = document.createElement('div');
     el.className = `toast-item ${cls}`;
-    el.innerHTML = `<i class="bi ${iconMap[cls] || 'bi-info-circle-fill'}" style="font-size:15px; flex-shrink:0;"></i><div><div class="ti-title">${title}</div><div class="ti-msg">${msg}</div></div><button class="ti-close" onclick="this.closest('.toast-item').remove()"><i class="bi bi-x"></i></button>`;
+    el.setAttribute('role', cls === 'td' ? 'alert' : 'status');
+    el.innerHTML = `<i class="bi ${iconMap[cls] || 'bi-info-circle-fill'}" aria-hidden="true"></i><div><div class="ti-title"></div><div class="ti-msg"></div></div><button type="button" class="ti-close" aria-label="Dismiss"><i class="bi bi-x" aria-hidden="true"></i></button>`;
+    el.querySelector('.ti-title').textContent = title;
+    el.querySelector('.ti-msg').textContent = msg;
+    el.querySelector('.ti-close').addEventListener('click', () => el.remove());
     g('toast-wrap').appendChild(el);
+    if (cls === 'tw' || cls === 'td') addWarning(title, msg, cls);
     setTimeout(() => el.parentElement && el.remove(), 5500);
+  }
+
+  /* Warnings stay listed in the right-hand panel (toasts disappear) */
+  S.warnCount = 0;
+  function addWarning(title, msg, cls) {
+    const list = g('warnList');
+    if (!list) return;
+    const none = list.querySelector('.cam-warns__none');
+    if (none) none.remove();
+    S.warnCount++;
+    const li = document.createElement('li');
+    li.className = 'cam-warn ' + (cls === 'td' ? 'is-bad' : 'is-warn');
+    li.innerHTML = '<span class="cam-warn__t"></span><b></b><span class="cam-warn__m"></span>';
+    li.children[0].textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    li.children[1].textContent = title;
+    li.children[2].textContent = msg;
+    list.insertBefore(li, list.firstChild);
+    while (list.children.length > 30) list.lastChild.remove();
+    g('warnBadge').textContent = S.warnCount;
+    li.classList.add('is-new');
+    setTimeout(() => li.classList.remove('is-new'), 2500);
   }
 
   function addLog(msg, cls = '') {
@@ -1899,11 +2484,44 @@ DRAGGABLE FLOATING CAMERA WIDGET
     const t = new Date().toLocaleTimeString([], { hour12: false });
     const el = document.createElement('div');
     el.className = `log-item ${cls}`;
-    el.innerHTML = `<span class="lt">${t}</span><span class="lm">${msg}</span>`;
+    el.innerHTML = '<span class="lt"></span><span class="lm"></span>';
+    el.firstChild.textContent = t;
+    el.lastChild.textContent = msg;
     const scroll = g('logScroll');
     scroll.insertBefore(el, scroll.firstChild);
     g('logBadge').textContent = S.logs;
   }
+
+  /* ══════════════════════════════════
+     CONNECTION BANNER
+     Answers are kept on this computer (journal) and sent again when the
+     connection returns, so the student is told to carry on, not to reload.
+  ══════════════════════════════════ */
+  let _netDownT = null, _netWasDown = false;
+  function netShow(down) {
+    const bar = g('net-bar');
+    if (!bar) return;
+    bar.classList.toggle('is-down', down);
+    g('netTxt').textContent = down
+      ? 'Connection lost. Keep answering: your answers are kept on this computer and saved when it returns. Do not reload.'
+      : 'Back online. Your answers are being saved.';
+    bar.hidden = false;
+    if (!down) setTimeout(() => { if (!_netWasDown) bar.hidden = true; }, 4000);
+  }
+  function netDown() {
+    if (S.done || _netDownT) return;
+    _netDownT = setTimeout(() => { _netDownT = null; _netWasDown = true; netShow(true); addLog('Connection lost', 'lw'); }, 4000);
+  }
+  function netUp() {
+    clearTimeout(_netDownT); _netDownT = null;
+    if (!_netWasDown || S.done) return;
+    _netWasDown = false;
+    netShow(false);
+    addLog('Connection restored', 'lo');
+    if (S.unsaved && S.examStarted) pushAnswers();
+  }
+  window.addEventListener('offline', netDown);
+  window.addEventListener('online', netUp);
 
   function setAS(state, txt) {
     const pill = g('as-pill');
@@ -1995,7 +2613,10 @@ DRAGGABLE FLOATING CAMERA WIDGET
       if (el) el.innerHTML = html;
     }
     function tag(label, cls) {
-      return `<span class="sc-tag ${cls || ''}">${label}</span>`;
+      const span = document.createElement('span');
+      span.className = `sc-tag ${cls || ''}`;
+      span.textContent = label;   /* device names come from the OS: never markup */
+      return span.outerHTML;
     }
 
     /* ─────────────────────────────────────────────────────
@@ -2097,10 +2718,17 @@ DRAGGABLE FLOATING CAMERA WIDGET
     try {
       /* Try to get permission so labels are available */
       let allDevices = [];
-      try {
-        const tmpStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
-        tmpStream.getTracks().forEach(t => t.stop());
-      } catch (_) { /* permission not yet granted — labels may be blank */ }
+      /* The main camera start (initCam) asks for permission. Opening the
+         camera a second time while it is starting makes some laptops report
+         "camera in use", so wait for it and only open one ourselves if it
+         has finished without a camera. */
+      for (let i = 0; i < 100 && S._camStarting; i++) await wait(200);
+      if (!S.stream) {
+        try {
+          const tmpStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+          tmpStream.getTracks().forEach(t => t.stop());
+        } catch (_) { /* permission not yet granted — labels may be blank */ }
+      }
       allDevices = await navigator.mediaDevices.enumerateDevices();
       const cams = allDevices.filter(d => d.kind === 'videoinput');
       const count = cams.length;
@@ -2108,14 +2736,19 @@ DRAGGABLE FLOATING CAMERA WIDGET
         const label = c.label || `Camera ${i + 1}`;
         /* Try to guess if it's built-in vs external */
         const isExternal = /usb|external|virtual|obs|snap|droidcam|iriun|epoc/i.test(label);
-        return tag((isExternal ? '⚠ ' : '') + label, isExternal ? 'st-warn' : 'st-ok');
+        return tag((isExternal ? 'External: ' : '') + label, isExternal ? 'st-warn' : 'st-ok');
       }).join('');
       const state = count === 0 ? 'warn' : count === 1 ? 'ok' : 'warn';
       const msg = count === 0 ? 'No camera found — connect a camera'
                 : count === 1 ? '1 camera detected'
                 : `${count} cameras detected — external cameras flagged`;
-      scSetDesc('camera', `${msg}<div class="sc-tag-row">${camTags}</div>`);
-      scSetStatus('camera', state, null);
+      if (S._camFailed) {
+        scSetDesc('camera', 'Camera not working — follow the steps under the camera');
+        scSetStatus('camera', 'warn', null);
+      } else {
+        scSetDesc('camera', `${msg}<div class="sc-tag-row">${camTags}</div>`);
+        scSetStatus('camera', state, null);
+      }
     } catch {
       scSetDesc('camera', 'Camera permission will be requested on next step');
       scSetStatus('camera', 'info', null);
@@ -2133,8 +2766,8 @@ DRAGGABLE FLOATING CAMERA WIDGET
       const count = mics.length;
       let micTags = mics.map((m, i) => {
         const label = m.label || `Microphone ${i + 1}`;
-        const isExternal = /usb|external|headset|headphone|bluetooth|bt|airpod|jabra|plantronics|logitech/i.test(label);
-        return tag((isExternal ? '⚠ ' : '') + label, isExternal ? 'st-warn' : 'st-ok');
+        const isExternal = /usb|external|headset|headphone|bluetooth|bt|airpod|jabra|plantronics|logitech/i.test(label) && !BUILT_IN_MIC.test(label);
+        return tag((isExternal ? 'External: ' : '') + label, isExternal ? 'st-warn' : 'st-ok');
       }).join('');
       const state = count === 0 ? 'warn' : 'ok';
       const msg = count === 0 ? 'No microphone found' : `${count} microphone${count > 1 ? 's' : ''} detected`;
@@ -2164,7 +2797,9 @@ DRAGGABLE FLOATING CAMERA WIDGET
 
       /* Extended / secondary display */
       const isExtended = window.screen && window.screen.isExtended;
-      if (isExtended) {
+      if (isExtended && CFG.proctor.allow_multi_screen === true) {
+        devTags += tag('Second screen allowed', 'st-info');
+      } else if (isExtended) {
         devTags += tag('External Monitor Connected', 'st-warn');
         issues.push('External monitor');
         devState = 'warn';
@@ -2189,7 +2824,7 @@ DRAGGABLE FLOATING CAMERA WIDGET
 
       /* External microphones — only flag Bluetooth headsets and known external brands */
       /* Do NOT flag 'usb' — built-in audio controllers often report as USB internally */
-      const extMics = mics.filter(m => m.label && /bluetooth|airpod|headset|jabra|plantronics|sennheiser|corsair|steelseries|gaming/i.test(m.label));
+      const extMics = mics.filter(m => m.label && /bluetooth|airpod|headset|jabra|plantronics|sennheiser|corsair|steelseries|gaming/i.test(m.label) && !BUILT_IN_MIC.test(m.label));
       if (extMics.length > 0) {
         extMics.forEach(m => { devTags += tag((m.label.slice(0, 24) || 'External Mic'), 'st-warn'); });
         devState = 'warn';
@@ -2365,10 +3000,8 @@ DRAGGABLE FLOATING CAMERA WIDGET
       canvas.height = video.videoHeight;
 
       const opts = new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.45 });
-      const det = await faceapi.detectSingleFace(video, opts)
-        .withFaceLandmarks(true)
-        .withFaceDescriptor()
-        .catch(() => null);
+      /* face-api tasks are thenables, not Promises: no .catch() on them */
+      const det = await detectFace(video, opts);
 
       const ctx = canvas.getContext('2d');
       ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -2388,16 +3021,14 @@ DRAGGABLE FLOATING CAMERA WIDGET
       const good = centered && sized;
 
       /* Draw bounding box */
-      ctx.strokeStyle = good ? '#30d49e' : '#f7b731';
+      const boxColour = examColour(good ? '--success' : '--warning');
+      ctx.strokeStyle = boxColour;
       ctx.lineWidth = 2.5;
-      ctx.shadowColor = good ? 'rgba(48,212,158,.5)' : 'rgba(247,183,49,.5)';
-      ctx.shadowBlur = 8;
       ctx.strokeRect(x, y, width, height);
-      ctx.shadowBlur = 0;
 
       /* Face score badge */
       const score = (det.detection.score * 100).toFixed(0);
-      ctx.fillStyle = good ? '#30d49e' : '#f7b731';
+      ctx.fillStyle = boxColour;
       ctx.font = 'bold 10px monospace';
       ctx.fillText(`${score}%`, x + 4, y + 13);
 
@@ -2410,7 +3041,7 @@ DRAGGABLE FLOATING CAMERA WIDGET
 
       S._faceStable++;
       const needed = 4; /* ~2 seconds at 500ms intervals */
-      updateFaceBar(true, S._faceReady ? '✅ Face locked in' : `Hold still… (${S._faceStable}/${needed})`);
+      updateFaceBar(true, S._faceReady ? 'Face locked in' : `Hold still… (${S._faceStable}/${needed})`);
 
       if (S._faceStable >= needed && !S._faceReady) {
         /* Capture reference descriptor */
@@ -2420,7 +3051,7 @@ DRAGGABLE FLOATING CAMERA WIDGET
         setFill(66);
         setChip('cr', 'Face Locked');
         setCalibMsg('Face reference captured!', true);
-        updateFaceBar(true, '✅ Identity reference saved — face locked in');
+        updateFaceBar(true, 'Identity reference saved — face locked in');
         /* Update identity check item */
         scSetDesc('identity',
           'Face reference captured — AI comparison active' +
@@ -2434,60 +3065,6 @@ DRAGGABLE FLOATING CAMERA WIDGET
         checkAllReady();
       }
     }, 500);
-  }
-
-  /* Server-side check against the student's REGISTERED face.
-     compareExamFace() below only compares against the reference captured at
-     calibration, which is self-referential — if a substitute sits down before
-     calibration they become their own reference. This closes that hole. */
-  async function verifyAgainstRegisteredFace() {
-    if (S.done || !window.faceapi || !S.stream) return;
-    try {
-      const v = g('monitor-video');
-      if (!v || v.readyState < 2 || !v.videoWidth) return;
-
-      const opts = new faceapi.TinyFaceDetectorOptions({ scoreThreshold: 0.4 });
-      const det = await faceapi.detectSingleFace(v, opts).withFaceDescriptor().catch(() => null);
-      if (!det || !det.descriptor) return;
-
-      const res = await fetch("{{ url_for('auth.face_exam_check') }}", {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
-        body: JSON.stringify({ descriptor: Array.from(det.descriptor), student_exam_id: CFG.seId })
-      });
-      const data = await res.json();
-
-      if (data.checked && data.match === false) {
-        addLog('Face does not match the registered student', 'le');
-        S.viol++; updateViolUI();
-        safeToast('Identity Alert',
-          'The face at the camera does not match the student registered for this account. '
-          + 'This has been reported to your instructor.',
-          'td', 'registered_face_mismatch');
-      }
-    } catch (e) { /* network hiccup — the next tick retries */ }
-  }
-
-  /* Face identity comparison during exam — called every 30s */
-  async function compareExamFace() {
-    if (!S.refDescriptor || !window.faceapi || S.done) return;
-    try {
-      const v = g('monitor-video');
-      if (!v || v.readyState < 2 || !v.videoWidth) return;
-      const opts = new faceapi.TinyFaceDetectorOptions({ scoreThreshold: 0.4 });
-      const det = await faceapi.detectSingleFace(v, opts).withFaceDescriptor().catch(() => null);
-      if (!det) return;
-      const dist = faceapi.euclideanDistance(S.refDescriptor, Array.from(det.descriptor));
-      console.log(`🔍 Face identity distance: ${dist.toFixed(3)}`);
-      if (dist > 0.55) {
-        addLog('⚠ Face mismatch — different person detected', 'le');
-        safeToast('Identity Alert',
-          `Face mismatch detected (score: ${dist.toFixed(2)}). The person in frame may not match the registered student.`,
-          'td', 'face_mismatch');
-        S.viol++;
-        updateViolUI();
-      }
-    } catch (e) { console.warn('Face compare error:', e); }
   }
 
   /* ══════════════════════════════════
@@ -2548,15 +3125,13 @@ DRAGGABLE FLOATING CAMERA WIDGET
         const fill = g('scAudioFill');
         if (fill) {
           fill.style.width = pct + '%';
-          fill.style.background = pct > 60 ? 'linear-gradient(90deg,#f7b731,#f05454)'
-                                : pct > 25 ? 'linear-gradient(90deg,#30d49e,#f7b731)'
-                                :            'linear-gradient(90deg,#5299ff,#30d49e)';
+          fill.style.background = pct > 60 ? 'var(--warning)' : pct > 25 ? 'var(--success)' : 'var(--accent)';
         }
         if (pct > 22 && !_peakHit) {
           _peakHit = true;
           S._micReady = true;
           const st = g('scAudioStatus');
-          if (st) st.textContent = '✅ Voice detected — microphone working';
+          if (st) st.textContent = 'Voice detected — microphone working';
           scSetStatus('mic', 'ok', 'Voice detected — microphone verified');
           checkAllReady();
         } else if (!_peakHit) {
@@ -2588,7 +3163,7 @@ DRAGGABLE FLOATING CAMERA WIDGET
       navigator.mediaDevices.getDisplayMedia = async function(...args) {
         const el = g('sc-rec-blocker');
         if (el) el.style.display = 'flex';
-        scBlock('screen_recording', '⚠ Stop screen recording to proceed');
+        scBlock('screen_recording', 'Stop screen recording to proceed');
         return Promise.reject(new DOMException('Screen capture blocked during exam', 'NotAllowedError'));
       };
     }
@@ -2605,6 +3180,23 @@ DRAGGABLE FLOATING CAMERA WIDGET
   /* ══════════════════════════════════
      EXTERNAL DEVICE POLLING
   ══════════════════════════════════ */
+  /* Before the exam a second screen or an external device blocks the start;
+     during it, one appearing is recorded once (and again only after it was
+     removed). The teacher can allow either. */
+  const allowScreens = CFG.proctor.allow_multi_screen === true;
+  const allowDevices = CFG.proctor.allow_external_devices === true;
+  const _devSeen = { screen: false, device: false };
+  function examRunning() { return S.examStarted && !S.done; }
+  function noteDuringExam(kind, present, what) {
+    if (!examRunning()) { _devSeen[kind] = present; return; }
+    if (present && !_devSeen[kind]) {
+      addLog(what, 'le');
+      toast('Warning', what + '. This is not allowed and has been recorded.', 'td');
+      logAct(kind === 'screen' ? 'second_screen' : 'external_device', what, 'high');
+    }
+    _devSeen[kind] = present;
+  }
+
   async function pollExternalDevices() {
     try {
       const devices = await navigator.mediaDevices.enumerateDevices();
@@ -2613,28 +3205,34 @@ DRAGGABLE FLOATING CAMERA WIDGET
       /* Only flag virtual/OBS cameras — NOT 'usb' cameras (built-in cams can have usb in name) */
       const extCams = cams.filter(c => c.label && /virtual|obs|snap|droidcam|iriun|elgato|avermedia/i.test(c.label));
       /* Only flag Bluetooth headsets and known gaming/office headset brands — NOT generic 'usb' */
-      const extMics = mics.filter(m => m.label && /bluetooth|airpod|headset|jabra|plantronics|sennheiser|corsair|steelseries|gaming/i.test(m.label));
+      const extMics = mics.filter(m => m.label && /bluetooth|airpod|headset|jabra|plantronics|sennheiser|corsair|steelseries|gaming/i.test(m.label) && !BUILT_IN_MIC.test(m.label));
       const isExtended = window.screen && window.screen.isExtended;
       const isBadResolution = window.screen.width > 2560;
+      const screenIssue = !allowScreens && !!(isExtended || isBadResolution);
+      const deviceIssue = !allowDevices && (extCams.length > 0 || extMics.length > 0);
 
-      if (isExtended || isBadResolution) {
-        scBlock('ext_monitor', '⚠ Disconnect external monitor to proceed');
+      noteDuringExam('screen', screenIssue, 'A second screen was connected');
+      noteDuringExam('device', deviceIssue, 'An external device was connected'
+        + (extCams.length || extMics.length ? ' (' + extCams.concat(extMics).map(d => d.label).join(', ').slice(0, 80) + ')' : ''));
+
+      if (screenIssue) {
+        scBlock('ext_monitor', 'Disconnect external monitor to proceed');
         scSetStatus('devices', 'warn', null);
-        scSetDesc('devices', `⚠ External monitor detected — please disconnect it<div class="sc-tag-row"><span class="sc-tag st-warn">🖥 External Monitor</span><span class="sc-tag st-info">${window.screen.width}×${window.screen.height}</span></div>`);
+        scSetDesc('devices', `External monitor detected — please disconnect it<div class="sc-tag-row"><span class="sc-tag st-warn">External monitor</span><span class="sc-tag st-info">${window.screen.width}×${window.screen.height}</span></div>`);
         return false;
       } else {
         scUnblock('ext_monitor');
       }
-      if (extCams.length > 0) {
-        scBlock('ext_camera', '⚠ Disconnect external camera to proceed');
-        scSetDesc('devices', `⚠ External camera detected — please disconnect<div class="sc-tag-row">${extCams.map(c=>`<span class="sc-tag st-warn">📷 ${c.label.slice(0,20)}</span>`).join('')}</div>`);
+      if (!allowDevices && extCams.length > 0) {
+        scBlock('ext_camera', 'Disconnect external camera to proceed');
+        scSetDesc('devices', `External camera detected — please disconnect<div class="sc-tag-row">${extCams.map(c=>tag(c.label.slice(0,20), 'st-warn')).join('')}</div>`);
         return false;
       } else {
         scUnblock('ext_camera');
       }
-      if (extMics.length > 0) {
-        scBlock('ext_mic', '⚠ Disconnect external mic/headset to proceed');
-        scSetDesc('devices', `⚠ External audio device — headsets not allowed<div class="sc-tag-row">${extMics.map(m=>`<span class="sc-tag st-warn">🎙 ${m.label.slice(0,20)}</span>`).join('')}</div>`);
+      if (!allowDevices && extMics.length > 0) {
+        scBlock('ext_mic', 'Disconnect external mic/headset to proceed');
+        scSetDesc('devices', `External audio device — headsets not allowed<div class="sc-tag-row">${extMics.map(m=>tag(m.label.slice(0,20), 'st-warn')).join('')}</div>`);
         return false;
       } else {
         scUnblock('ext_mic');
@@ -2777,6 +3375,14 @@ DRAGGABLE FLOATING CAMERA WIDGET
     /* ── Camera ── */
     const cameraEnabled = CFG.proctor.camera_enabled !== false;
     if (cameraEnabled) {
+      const camRetry = g('camRetryBtn');
+      if (camRetry) camRetry.addEventListener('click', async () => {
+        await initCam();
+        if (S.stream) {
+          scSetDesc('camera', 'Camera working');
+          scSetStatus('camera', 'ok', null);
+        }
+      });
       initCam()
         .then(() => {
           try { initScAudio(); }  catch(e){ console.error('initScAudio failed:', e); S._micReady=true; checkAllReady(); }
@@ -2812,17 +3418,14 @@ DRAGGABLE FLOATING CAMERA WIDGET
 
     /* ── Periodic background tasks ── */
     setInterval(() => { try { pollExternalDevices(); } catch(_){} }, 3000);
-    setInterval(() => { try { compareExamFace();    } catch(_){} }, 30000);
-    /* Registered-face check, offset so the two do not fire together */
-    setInterval(() => { try { verifyAgainstRegisteredFace(); } catch(_){} }, 45000);
+    /* Identity is checked with every camera frame: the frame loop attaches
+       the face fingerprint and the server compares it with the registered face */
   })();
 </script>
 
 <!-- Exam screen-recording cover (black overlay) -->
-<div id="exam-rec-cover" style="display:none;position:fixed;inset:0;z-index:99999;
-  background:#000;align-items:center;justify-content:center;flex-direction:column;
-  color:rgba(255,255,255,.2);font-size:16px;letter-spacing:2px;text-transform:uppercase;">
-  🔒 Recording Prohibited
+<div id="exam-rec-cover" class="nx-rec-cover" style="display:none;">
+  <i class="bi bi-lock" aria-hidden="true"></i> Recording prohibited
 </div>
 
 {% endblock %}
