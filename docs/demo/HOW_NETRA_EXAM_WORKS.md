@@ -83,7 +83,7 @@ Use a separate browser profile or private window for each account.
 - **Unlock**: pick the exam, enter the passphrase, choose the USB key file (`~/eso-test.kit` on the
   test server), then **Release**.
 
-**5. Sit the exam (student, `demo12`)**
+**5. Sit the exam (student, `demo.acc12`)**
 
 - Once it opens, click **Start**. You get 4 random questions, possibly ones with images.
 - Answer and **Submit**. Another student gets a different paper.
@@ -95,9 +95,69 @@ Use a separate browser profile or private window for each account.
 - `sahil`: open **Marking** and give marks for the long answer.
 - `sahil`: **Students** tab → **Publish results**.
 
-**7. See the result (`demo12`)**: marks and own answers; the questions stay sealed.
+**7. See the result (`demo.acc12`)**: marks and own answers; the questions stay sealed.
 
 **Check that nobody else can read the questions**
 
 - As `sahil` or the admin, the questions appear only as "Sealed" before release.
 - `contrib1` sees only tags after saving.
+
+## Sample data on the demo server
+
+The demo server has sample data so the app looks in use. Passwords are not written here: the
+contributors' temporary passwords are in `~/netra-demo-files/contributor-accounts.txt` (readable
+only by you), and each contributor sets a new password at first login.
+
+**Accounts**
+
+| Role | Accounts |
+|---|---|
+| Faculty | `sahil`, `nishad.kharote` |
+| Question contributor | `contrib1` (Test Contributor), plus the five below |
+| ESO | `eso1` |
+| Student | 100 students, including demo accounts such as `demo.acc01`, `demo.acc02` and `demo.acc12` |
+| Administrator | `admin` |
+
+**Contributors and their subjects**
+
+| Contributor | Username | Subjects |
+|---|---|---|
+| Rohan Deshpande | `rohan.deshpande` | Python, Java |
+| Vikram Shah | `vikram.shah` | Linux, Cloud |
+| Anita Rao | `anita.rao` | SQL, Big Data |
+| Dr. Meera Kulkarni | `meera.kulkarni` | Statistics, Machine Learning |
+| Priya Nair | `priya.nair` | Data Visualization, Machine Learning |
+
+**Exams (all created by `sahil`)**
+
+| Exam | Subjects | Contributors | Bank | Opens (hall time) |
+|---|---|---|---|---|
+| DBMS Test Exam | DBMS | `contrib1` | 13, from the walk-through above | 17 Dec (ended) |
+| PG-DBDA Module Test: Programming and Linux | Python, Java, Linux | Rohan, Vikram | 24 | 20 Dec, 10:00 to 12:00 |
+| PG-DBDA Module Test: Databases, Big Data and Cloud | SQL, Big Data, Cloud | Anita, Vikram | 24 | 21 Dec, 10:00 to 12:00 |
+| PG-DBDA Module Test: Statistics, ML and Visualization | Statistics, ML, Data Visualization | Meera, Priya | 24 | 22 Dec, 10:00 to 12:00 |
+| SQL Practical Exam - Testing | SQL (practical) | none | not a bank exam | no window |
+
+- Each PG-DBDA bank has 8 questions per subject: 4 easy, 2 medium and 2 hard, mixing multiple
+  choice, short and long answers. All are sealed.
+- Each student's paper takes, per subject: 2 easy (1 point each), 1 medium (2 points) and 1 hard
+  (4 points). That is 12 questions and 24 points, different for every student.
+- None of the three is protected yet.
+
+## Quick demo with a PG-DBDA exam (about 10 minutes)
+
+Use this when showing Netra-I to others; it needs no files.
+
+1. **Faculty (`sahil`)**: open *PG-DBDA Module Test: Programming and Linux*.
+   - **Settings** tab → **Exam window**: Opens about 15 minutes from now, Closes 1 hour later → **Save times**.
+   - **Paper** tab: show the bank (Python, Java and Linux, each with 4 easy, 2 medium and 2 hard questions,
+     all "Sealed") → **Protect the paper**.
+2. **Contributor (`rohan.deshpande`)** (optional): open the exam, show that his saved questions
+   show only their tags, and add one more question, with an image if you like.
+   Do this before step 1's protect, as a protected bank is locked.
+3. **ESO (`eso1`)**: **Unlock** the exam with the passphrase and `~/eso-test.kit` → **Release**.
+4. **Two students** (two private windows, for example `demo.acc01` and `demo.acc02`): **Start** once it opens.
+   Show that each one gets 12 different questions with the same 24 points.
+5. **Close and mark**: `sahil` → **End for everyone**; `eso1` → **Mark an exam**; `sahil` marks
+   the long answers and **Publishes**.
+6. **Show the safety**: as `admin`, the questions show only `[protected]`.
