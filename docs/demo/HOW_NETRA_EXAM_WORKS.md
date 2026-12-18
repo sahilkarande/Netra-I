@@ -55,7 +55,7 @@ Use a separate browser profile or private window for each account.
 **1. Create the exam (faculty, `sahil`)**
 
 - New exam: give it a title, Duration 20 min, **Opens about 15 minutes from now, Closes 1 hour later**.
-  The times are required to protect the paper and cannot be added later yet.
+  The times are required to protect the paper; you can change them later in the Settings tab until a student starts.
 - Question bank section: keep **Different per student**, then add 3 rules (all DBMS):
   - Easy, 2 questions, 1 point each
   - Medium, 1 question, 2 points

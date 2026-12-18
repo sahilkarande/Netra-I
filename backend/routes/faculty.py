@@ -15,6 +15,7 @@ from werkzeug.utils import secure_filename
 from werkzeug.security import generate_password_hash
 
 from backend.database import db
+from backend.services.time_service import utc_to_local
 from backend.models import User, Exam, Question, StudentExam, StudentAnswer, ExamViolation, QuestionReport
 from backend.services.pdf_generator import generate_batch_report_pdf
 from backend.services.proctor_service import PROCTOR_INSTANCES, _heartbeat_registry, _last_frame_processed
@@ -785,6 +786,9 @@ def view_exam(exam_id):
     return render_template('faculty/view_exam.html',
                            exam=exam,
                            bank=_bank_view(exam),
+                           window_refusal=window_refusal(exam),
+                           window_inputs={k: (utc_to_local(v).strftime('%Y-%m-%dT%H:%M') if v else '')
+                                          for k, v in (('start', exam.start_time), ('end', exam.end_time))},
                            protect_problem=protect_problem,
                            sealed_key=sealed_key,
                            marks_pending=sealed_key and exam.marked_at is None,
@@ -2268,6 +2272,42 @@ def clear_exam_key(exam_id):
     exam.access_key = None
     db.session.commit()
     return jsonify({"success": True})
+
+def window_refusal(exam):
+    """Why the opening and closing times can no longer be changed, or None."""
+    if StudentExam.query.filter_by(exam_id=exam.id).first():
+        return 'Students have already started this exam, so its times can no longer be changed.'
+    return None
+
+
+@faculty_bp.route('/faculty/exam/<int:exam_id>/window', methods=['POST'])
+@login_required
+@staff_required
+def update_exam_window(exam_id):
+    """Change the opening and closing times until the first student starts."""
+    from backend.services import exam_builder
+    exam = Exam.query.get_or_404(exam_id)
+    if not _faculty_can_access_exam(exam):
+        flash('Unauthorized access', 'error')
+        return redirect(url_for('faculty.faculty_dashboard'))
+    back = redirect(url_for('faculty.view_exam', exam_id=exam.id) + '#window-title')
+    refusal = window_refusal(exam)
+    if refusal:
+        flash(refusal, 'error')
+        return back
+    starts_at, ends_at, errors = exam_builder.read_window(request.form)
+    if (exam.is_protected or exam.is_bank) and not (starts_at and ends_at):
+        errors.append('This exam needs both times: the paper is released only in that window.')
+    if errors:
+        for e in errors:
+            flash(e, 'error')
+        return back
+    exam.start_time, exam.end_time, exam.times_utc = starts_at, ends_at, True
+    db.session.commit()
+    current_app.logger.info('faculty %s changed the window of exam %s', current_user.id, exam.id)
+    flash('Exam times saved.', 'success')
+    return back
+
 
 @faculty_bp.route('/faculty/exam/<int:exam_id>/update_access', methods=['POST'])
 @login_required

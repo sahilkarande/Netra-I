@@ -547,6 +547,33 @@
       </dl>
     </section>
   </div>
+  <div class="nx-stack">
+    {# ── Exam window: editable until the first student starts ── #}
+    <section class="nx-panel" aria-labelledby="window-title">
+      <div class="nx-panel__head">
+        <div>
+          <h2 class="nx-panel__title" id="window-title">Exam window</h2>
+          <span class="nx-panel__sub">In the hall's local time{{ ' · needed to protect and release the paper' if exam.is_bank or exam.is_protected }}</span>
+        </div>
+      </div>
+      {% if window_refusal %}
+      <div class="nx-panel__body"><p class="nx-help">{{ window_refusal }}</p></div>
+      {% else %}
+      <form method="POST" action="{{ url_for('faculty.update_exam_window', exam_id=exam.id) }}" class="nx-panel__body nx-form">
+        <div class="nx-field">
+          <label class="nx-label" for="winStart">Opens</label>
+          <input type="datetime-local" min="2000-01-01T00:00" max="2099-12-31T23:59" class="nx-input" id="winStart" name="start_time" value="{{ window_inputs.start }}"{% if exam.is_bank or exam.is_protected %} required{% endif %}>
+        </div>
+        <div class="nx-field">
+          <label class="nx-label" for="winEnd">Closes</label>
+          <input type="datetime-local" min="2000-01-01T00:00" max="2099-12-31T23:59" class="nx-input" id="winEnd" name="end_time" value="{{ window_inputs.end }}"{% if exam.is_bank or exam.is_protected %} required{% endif %}>
+        </div>
+        {% if exam.is_protected %}<p class="nx-help">The exam security officer can release the paper from 15 minutes before it opens.</p>{% endif %}
+        <button type="submit" class="nx-btn nx-btn--primary nx-btn--block"><i class="bi bi-clock" aria-hidden="true"></i><span>Save times</span></button>
+      </form>
+      {% endif %}
+    </section>
+  </div>
 </div>
 </section>
 

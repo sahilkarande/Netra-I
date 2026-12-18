@@ -266,3 +266,31 @@ def test_mistyped_year_is_refused_not_dropped():
         assert any('closing time is not a valid date' in e for e in errors), bad
     errors, data = exam_builder.validate(MultiDict({**base, 'start_time': '2026-12-17T10:00', 'end_time': '2026-12-17T12:00'}))
     assert not errors and data['start_time'] and data['end_time']
+
+
+def test_faculty_change_exam_times_until_students_start(app, seed, as_user):
+    from datetime import timedelta
+    from backend.models import StudentExam
+    with app.app_context():
+        exam = Exam(title='Window', duration_minutes=30, creator_id=seed['fac_a'], is_active=True)
+        db.session.add(exam)
+        db.session.commit()
+        exam_id = exam.id
+    fac = as_user('faca')
+    assert 'Exam window' in fac.get(f'/faculty/exam/{exam_id}').get_data(as_text=True)
+    fac.post(f'/faculty/exam/{exam_id}/window', data={'start_time': '2026-12-20T10:00', 'end_time': '2026-12-20T11:00'})
+    with app.app_context():
+        e = db.session.get(Exam, exam_id)
+        assert e.start_time and e.end_time - e.start_time == timedelta(hours=1)
+    for bad in ({'start_time': '202615-12-20T10:00', 'end_time': ''},
+                {'start_time': '2026-12-20T12:00', 'end_time': '2026-12-20T11:00'}):
+        fac.post(f'/faculty/exam/{exam_id}/window', data=bad)
+        with app.app_context():
+            assert db.session.get(Exam, exam_id).end_time - db.session.get(Exam, exam_id).start_time == timedelta(hours=1)
+    with app.app_context():
+        db.session.add(StudentExam(exam_id=exam_id, student_id=seed['s2'], status='started'))
+        db.session.commit()
+    fac.post(f'/faculty/exam/{exam_id}/window', data={'start_time': '', 'end_time': ''})
+    with app.app_context():
+        assert db.session.get(Exam, exam_id).start_time is not None
+    assert 'already started' in fac.get(f'/faculty/exam/{exam_id}').get_data(as_text=True)

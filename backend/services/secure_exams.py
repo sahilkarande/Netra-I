@@ -153,7 +153,7 @@ def protect_problem(exam):
     if getattr(exam, 'is_practical', False):
         return 'Practical exams cannot be protected yet.'
     if not exam.start_time or not exam.end_time:
-        return 'Set the opening and closing times first: the paper is released only in that window.'
+        return 'Set the opening and closing times first (Settings tab): the paper is released only in that window.'
     questions = Question.query.filter_by(exam_id=exam.id).all()
     if exam.is_bank:
         from backend.services import question_bank
