@@ -9,9 +9,9 @@ paper secret from everyone who teaches or runs it, and gives each student a rand
 
 | Role | What they do |
 |---|---|
-| **Faculty** | Creates the exam with its window and rules ("DBMS: 2 easy + 1 hard"), invites contributors, protects it, marks long answers, publishes results. Never uploads or sees the questions. |
+| **Faculty** | Creates the exam with its window and rules ("DBMS: 2 easy + 1 hard"), protects it, marks long answers, publishes results. Never uploads or sees the questions, and never learns who set them. |
 | **Question contributor** | Adds questions with answers, with images if needed: one by one, or by importing an Excel, XML or JSON file with a ZIP of images. Each one is encrypted as it is saved; nobody can open it again. |
-| **Exam security officer (ESO)** | Holds the key (a USB file plus a passphrase). Releases the paper for the exam window and runs the marking afterwards. |
+| **Exam security officer (ESO)** | Chooses who sets the questions of each exam. Holds the key (a USB file plus a passphrase). Releases the paper for the exam window and runs the marking afterwards. |
 | **Student** | Writes the exam under live AI proctoring and sees the result once it is published. |
 | **Administrator** | Runs the server and the accounts. Cannot read a question, an answer key or an answer. |
 
@@ -20,7 +20,8 @@ paper secret from everyone who teaches or runs it, and gives each student a rand
 **Before**
 
 1. Faculty create the exam: opening and closing times, how many questions of each topic and
-   difficulty a paper takes, and which contributors may add questions.
+   difficulty a paper takes.
+   The ESO invites the contributors (**Question setters** page). Faculty see only how many there are.
 2. Contributors add questions (text, images, answers) to the sealed question bank. An import is
    checked row by row before anything is sealed.
 3. Faculty **protect** the paper once the bank has enough questions.
@@ -44,6 +45,7 @@ paper secret from everyone who teaches or runs it, and gives each student a rand
 - Questions, their images, answer keys and answers are encrypted with **AES-256**; the keys stay with the ESO.
 - The database, its backups and the admin's SQL console show only `[protected]`.
 - Without both the USB key file **and** the passphrase, nothing can be opened.
+- Faculty never learn who set the paper: only the ESO invites contributors and sees their names.
 - Every release, marking run and refused attempt is recorded for the ESO.
 
 ## Try it yourself: full demo (developer)
@@ -60,7 +62,11 @@ Use a separate browser profile or private window for each account.
   - Easy, 2 questions, 1 point each
   - Medium, 1 question, 2 points
   - Hard, 1 question, 5 points
-- Tick **Test Contributor**, then click **Create exam**.
+- Click **Create exam**.
+
+**1b. Invite the contributor (ESO, `eso1`)**
+
+- **Question setters** → find the exam → choose **Test Contributor** → **Invite**.
 
 **2. Add questions (contributor, `contrib1`)**
 
@@ -130,6 +136,8 @@ only by you), and each contributor sets a new password at first login.
 
 **Exams (all created by `sahil`)**
 
+Contributors were invited by the ESO; faculty see only the count.
+
 | Exam | Subjects | Contributors | Bank | Opens (hall time) |
 |---|---|---|---|---|
 | DBMS Test Exam | DBMS | `contrib1` | 13, from the walk-through above | 17 Dec (ended) |
@@ -152,7 +160,9 @@ Use this when showing Netra-I to others; it needs no files.
    - **Settings** tab → **Exam window**: Opens about 15 minutes from now, Closes 1 hour later → **Save times**.
    - **Paper** tab: show the bank (Python, Java and Linux, each with 4 easy, 2 medium and 2 hard questions,
      all "Sealed") → **Protect the paper**.
-2. **Contributor (`rohan.deshpande`)** (optional): open the exam, show that his saved questions
+2. **ESO (`eso1`)** (optional): open **Question setters** to show who sets each exam; `sahil`
+   sees only "2 contributors invited".
+   **Contributor (`rohan.deshpande`)** (optional): open the exam, show that his saved questions
    show only their tags, and add one more question, with an image if you like.
    Do this before step 1's protect, as a protected bank is locked.
 3. **ESO (`eso1`)**: **Unlock** the exam with the passphrase and `~/eso-test.kit` → **Release**.

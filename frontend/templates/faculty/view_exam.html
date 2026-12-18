@@ -312,45 +312,7 @@
 
         <div class="nx-divider-line" role="separator"></div>
         <h3 class="nx-eyebrow" id="contributors-title">Contributors</h3>
-        {% if bank.invited %}
-        <div class="nx-table-wrap">
-        <table class="nx-table nx-table--stack" aria-labelledby="contributors-title">
-          <thead><tr><th scope="col">Name</th><th scope="col" class="is-num">Added</th><th scope="col" class="is-actions"><span class="nx-visually-hidden">Actions</span></th></tr></thead>
-          <tbody>
-            {% for c in bank.invited %}
-            <tr>
-              <td><span class="nx-table__primary">{{ c.user.full_name or c.user.username }}</span></td>
-              <td data-label="Added" class="is-num nx-num">{{ c.added }}</td>
-              <td class="is-actions">{% if bank.editable %}
-                <div class="nx-row-actions">
-                <form method="POST" action="{{ url_for('faculty.exam_bank_contributors', exam_id=exam.id) }}" class="nx-inline-form">
-                  <input type="hidden" name="user_id" value="{{ c.user.id }}"><input type="hidden" name="action" value="remove">
-                  <button type="submit" class="nx-btn nx-btn--ghost nx-btn--sm nx-btn--icon" data-nx-confirm="Remove?" aria-label="Remove {{ c.user.full_name or c.user.username }}" title="Remove"><i class="bi bi-x-lg" aria-hidden="true"></i><span class="nx-visually-hidden">Remove</span></button>
-                </form>
-                </div>{% endif %}</td>
-            </tr>
-            {% endfor %}
-          </tbody>
-        </table>
-        </div>
-        {% else %}
-        <p class="nx-help">No contributors yet.</p>
-        {% endif %}
-        {% if bank.editable %}
-        {% if bank.choices %}
-        <form method="POST" action="{{ url_for('faculty.exam_bank_contributors', exam_id=exam.id) }}" class="nx-extend">
-          <label class="nx-label" for="contributorPick">Invite a contributor</label>
-          <div class="nx-extend__row">
-            <select class="nx-input" id="contributorPick" name="user_id">
-              {% for u in bank.choices %}<option value="{{ u.id }}">{{ u.full_name or u.username }}</option>{% endfor %}
-            </select>
-            <button type="submit" class="nx-btn nx-btn--secondary"><i class="bi bi-person-plus" aria-hidden="true"></i><span>Invite</span></button>
-          </div>
-        </form>
-        {% else %}
-        <p class="nx-help">To invite someone, the administrator first adds them as a question contributor.</p>
-        {% endif %}
-        {% endif %}
+        <p class="nx-help">{% if bank.invited %}{{ bank.invited }} contributor{{ 's' if bank.invited != 1 }} invited by the exam security officer.{% else %}None yet: the exam security officer invites them.{% endif %} You never see who they are.</p>
         {% endif %}
       </div>
     </section>

@@ -47,6 +47,7 @@
   {% elif current_user.role == 'eso' %}
   <nav class="nx-nav" aria-label="Exam security">
     {{ nav_item('Protected exams', 'shield-lock', 'eso.eso_dashboard') }}
+    {{ nav_item('Question setters', 'people', 'eso.eso_contributors') }}
   </nav>
   {% elif current_user.role == 'contributor' %}
   <nav class="nx-nav" aria-label="Question bank">

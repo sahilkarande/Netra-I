@@ -459,9 +459,9 @@
     });
     files.forEach(function (f, i) { if (f) fd.append('file_' + i, f); });
     if (BANK_ONLY) {
-      ['rule_section', 'rule_difficulty', 'rule_count', 'rule_points', 'contributor_id'].forEach(function (name) {
+      ['rule_section', 'rule_difficulty', 'rule_count', 'rule_points'].forEach(function (name) {
         form.querySelectorAll('[name="' + name + '"]').forEach(function (el) {
-          if (el.type !== 'checkbox' || el.checked) fd.append(name, el.value);
+          fd.append(name, el.value);
         });
       });
       var bm = form.querySelector('[name=bank_mode]:checked');

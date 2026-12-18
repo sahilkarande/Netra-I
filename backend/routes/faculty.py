@@ -336,7 +336,8 @@ def faculty_set_results_visibility():
 
 def _bank_setup_from_form(form):
     """New exams are question-bank exams while protected exams are on: faculty set the paper's
-    rules and contributors here and never upload questions. Returns (setup or None, errors)."""
+    rules here and never upload questions; the ESO invites the contributors, so faculty never
+    learn who set the paper. Returns (setup or None, errors)."""
     from backend.services import question_bank, secure_exams
     if not secure_exams.enabled():
         return None, []
@@ -346,25 +347,18 @@ def _bank_setup_from_form(form):
             for s_, d, c, p in zip(form.getlist('rule_section'), form.getlist('rule_difficulty'),
                                    form.getlist('rule_count'), form.getlist('rule_points'))]
     rules, rule_errors = question_bank.normalise_rules(rows)
-    ids = {int(i) for i in form.getlist('contributor_id') if str(i).isdigit()}
-    people = User.query.filter(User.id.in_(ids or [0]), User.role == 'contributor').all()
-    return {'mode': mode, 'rules': rules, 'contributors': people}, errors + rule_errors
+    return {'mode': mode, 'rules': rules}, errors + rule_errors
 
 
 def _apply_bank_setup(exam, setup):
-    """Make a just-flushed exam a question-bank exam with these rules and contributors."""
-    from backend.models import ExamContributor
+    """Make a just-flushed exam a question-bank exam with these rules."""
     exam.bank_mode = setup['mode']
     exam.bank_rules = json.dumps(setup['rules'])
-    for person in setup['contributors']:
-        db.session.add(ExamContributor(exam_id=exam.id, user_id=person.id))
 
 
-def _contributor_choices():
+def _bank_only():
     from backend.services import secure_exams
-    if not secure_exams.enabled():
-        return None
-    return User.query.filter_by(role='contributor').order_by(User.full_name).all()
+    return secure_exams.enabled()
 
 
 @faculty_bp.route('/faculty/exam/create', methods=['GET', 'POST'])
@@ -411,10 +405,8 @@ def create_exam():
         key_note = (f" Access key: {summary['access_key']}."
                     if summary['access_key'] else '')
         if bank:
-            who = len(bank['contributors'])
             flash(f"Exam \"{new_exam.title}\" created.{key_note} "
-                  + (f"{who} contributor{'s' if who != 1 else ''} can now add questions to its bank."
-                     if who else 'Invite contributors to fill its question bank.'), 'success')
+                  "The exam security officer now invites the question contributors.", 'success')
             return redirect(url_for('faculty.view_exam', exam_id=new_exam.id) + '#bank-title')
         flash(f"Exam \"{new_exam.title}\" created.{key_note} Now add questions.", 'success')
         return redirect(url_for('faculty.upload_questions', exam_id=new_exam.id))
@@ -459,7 +451,7 @@ def _proctor_form_context(form):
         start = saved or standard
     return {'proctor_start': start, 'proctor_standard': standard,
             'proctor_has_saved': saved is not None, 'proctor_cases': proctor_rules.CASES,
-            'bank_contributors': _contributor_choices(),
+            'bank_only': _bank_only(),
             'proctor_limits': {'warnings': (proctor_rules.WARNINGS_MIN, proctor_rules.WARNINGS_MAX),
                                'tabs': (proctor_rules.TABS_MIN, proctor_rules.TABS_MAX)}}
 
@@ -810,10 +802,7 @@ def _bank_view(exam):
     if not secure_exams.enabled() and not exam.is_bank:
         return None
     counts = question_bank.tag_counts(exam) if exam.is_bank else {}
-    invited = (User.query.join(ExamContributor, ExamContributor.user_id == User.id)
-               .filter(ExamContributor.exam_id == exam.id).order_by(User.full_name).all())
-    added = dict(db.session.query(Question.contributed_by, db.func.count(Question.id))
-                 .filter(Question.exam_id == exam.id).group_by(Question.contributed_by))
+    invited = ExamContributor.query.filter_by(exam_id=exam.id).count()
     rules = exam.get_bank_rules()
     return {
         'can_start': not exam.is_bank and not exam.is_protected and not exam.questions
@@ -821,9 +810,7 @@ def _bank_view(exam):
         'editable': exam.is_bank and not exam.is_protected,
         'rules': [dict(r, available=counts.get((r['section'].lower(), r['difficulty']), 0)) for r in rules],
         'size': sum(counts.values()),
-        'invited': [{'user': u, 'added': added.get(u.id, 0)} for u in invited],
-        'choices': [u for u in User.query.filter_by(role='contributor').order_by(User.full_name)
-                    if u.id not in {i.id for i in invited}],
+        'invited': invited,   # a count only: faculty never see who the contributors are
         'problem': question_bank.bank_problem(exam) if exam.is_bank else None,
         'thin': exam.is_bank and exam.bank_mode == 'per_student' and bool(question_bank.thin_rules(exam)),
     }
@@ -857,7 +844,7 @@ def exam_bank(exam_id):
             return back
         exam.bank_mode = mode
         db.session.commit()
-        flash('This exam now uses a sealed question bank. Set the rules and invite contributors.', 'success')
+        flash('This exam now uses a sealed question bank. Set the rules; the exam security officer invites the contributors.', 'success')
         return back
     if exam.is_protected:
         flash(secure_exams.edit_refusal(exam), 'error')
@@ -874,35 +861,6 @@ def exam_bank(exam_id):
     exam.bank_rules = json.dumps(rules)
     db.session.commit()
     flash('Question bank rules saved.', 'success')
-    return back
-
-
-@faculty_bp.route('/faculty/exam/<int:exam_id>/bank/contributors', methods=['POST'])
-@login_required
-@staff_required
-def exam_bank_contributors(exam_id):
-    """Invite a question contributor to this exam's bank, or remove one."""
-    from backend.models import ExamContributor
-    exam, back = _bank_exam_or_redirect(exam_id)
-    if exam is None:
-        return back
-    if not exam.is_bank or exam.is_protected:
-        flash('Contributors can be changed only while the question bank is open.', 'error')
-        return back
-    user = db.session.get(User, request.form.get('user_id', type=int) or 0)
-    if not user or user.role != 'contributor':
-        flash('Choose a question contributor.', 'error')
-        return back
-    row = ExamContributor.query.filter_by(exam_id=exam.id, user_id=user.id).first()
-    if request.form.get('action') == 'remove':
-        if row:
-            db.session.delete(row)
-            db.session.commit()
-        flash(f'{user.full_name or user.username} can no longer add questions. Questions already added stay in the bank.', 'success')
-    elif not row:
-        db.session.add(ExamContributor(exam_id=exam.id, user_id=user.id))
-        db.session.commit()
-        flash(f'{user.full_name or user.username} can now add questions to this exam.', 'success')
     return back
 
 

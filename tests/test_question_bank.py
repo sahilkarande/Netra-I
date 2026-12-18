@@ -33,7 +33,7 @@ def _bank_exam(app, seed, as_user, mode='per_student', easy=4, hard=2):
     fac.post(f'/faculty/exam/{exam_id}/bank', data={
         'mode': mode, 'section': ['DBMS', 'DBMS'], 'difficulty': ['easy', 'hard'],
         'count': ['2', '1'], 'points': ['1', '2']})
-    fac.post(f'/faculty/exam/{exam_id}/bank/contributors', data={'user_id': str(cont1)})
+    as_user('eso1').post(f'/eso/exam/{exam_id}/contributors', data={'user_id': str(cont1)})
     c = as_user('cont1')
     for i in range(easy):
         r = c.post(f'/contributor/exam/{exam_id}/question', data={
@@ -144,7 +144,7 @@ def test_contributor_removes_only_their_own(app, seed, eso, as_user):
     with app.app_context():
         qid = Question.query.filter_by(exam_id=exam_id).first().id
         cont2 = db.session.execute(db.text("SELECT id FROM users WHERE username='cont2'")).scalar()
-    as_user('faca').post(f'/faculty/exam/{exam_id}/bank/contributors', data={'user_id': str(cont2)})
+    as_user('eso1').post(f'/eso/exam/{exam_id}/contributors', data={'user_id': str(cont2)})
     as_user('cont2').post(f'/contributor/exam/{exam_id}/question/{qid}/remove')
     with app.app_context():
         assert db.session.get(Question, qid) is not None

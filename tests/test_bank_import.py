@@ -12,6 +12,7 @@ from PIL import Image
 from backend.database import db
 from backend.models import Exam, Question
 from backend.services import bank_import
+from tests.conftest import _user
 from tests.test_question_bank import _bank_exam, _drawn
 from tests.test_secure_exams import _db_path, _protect, _unlock, eso, switched_on  # noqa: F401
 
@@ -232,12 +233,12 @@ def test_new_exam_is_a_bank_exam_with_no_upload(app, seed, eso, as_user):
     r = fac.post('/faculty/exam/create', data={
         'title': 'Bank from the start', 'duration_minutes': '30', 'passing_score': '40', 'bank_mode': 'same',
         'rule_section': ['DBMS', 'SQL'], 'rule_difficulty': ['easy', 'hard'], 'rule_count': ['3', '1'],
-        'rule_points': ['1', '2'], 'contributor_id': [str(cont), str(seed['fac_a'])]})
+        'rule_points': ['1', '2'], 'contributor_id': [str(cont)]})
     assert r.status_code == 302 and '/faculty/exam/' in r.headers['Location'] and 'upload' not in r.headers['Location']
     with app.app_context():
         exam = Exam.query.filter_by(title='Bank from the start').one()
         assert exam.is_bank and exam.bank_mode == 'same' and exam.bank_total_points() == 5
-        assert [c.user_id for c in ExamContributor.query.filter_by(exam_id=exam.id)] == [cont]   # faculty id ignored
+        assert ExamContributor.query.filter_by(exam_id=exam.id).count() == 0   # faculty cannot invite
         exam_id = exam.id
     page = fac.get(f'/faculty/exam/{exam_id}').get_data(as_text=True)
     assert 'Add questions' not in page and 'Upload questions' not in page
@@ -254,7 +255,7 @@ def test_new_exam_is_a_bank_exam_with_no_upload(app, seed, eso, as_user):
         for title in ('Batch A', 'Batch B'):
             e = Exam.query.filter_by(title=title).one()
             assert e.is_bank and Question.query.filter_by(exam_id=e.id).count() == 0
-            assert ExamContributor.query.filter_by(exam_id=e.id, user_id=cont).count() == 1
+            assert ExamContributor.query.filter_by(exam_id=e.id).count() == 0
 
 
 def test_mistyped_year_is_refused_not_dropped():
@@ -294,3 +295,35 @@ def test_faculty_change_exam_times_until_students_start(app, seed, as_user):
     with app.app_context():
         assert db.session.get(Exam, exam_id).start_time is not None
     assert 'already started' in fac.get(f'/faculty/exam/{exam_id}').get_data(as_text=True)
+
+
+def test_only_the_eso_knows_who_sets_the_paper(app, seed, eso, as_user):
+    from backend.models import ExamContributor
+    with app.app_context():
+        _user('hidden.setter', 'contributor', full_name='Hidden Setter')
+        db.session.commit()
+        cont = db.session.execute(db.text("SELECT id FROM users WHERE username='hidden.setter'")).scalar()
+        exam = Exam(title='Secret setters', duration_minutes=30, creator_id=seed['fac_a'], is_active=True,
+                    bank_mode='per_student', bank_rules='[]')
+        db.session.add(exam)
+        db.session.commit()
+        exam_id = exam.id
+    fac = as_user('faca')
+    for page in (fac.get('/faculty/exam/create'), fac.get(f'/faculty/exam/{exam_id}')):
+        text = page.get_data(as_text=True)
+        assert 'Hidden Setter' not in text and 'hidden.setter' not in text
+    assert fac.post(f'/eso/exam/{exam_id}/contributors', data={'user_id': str(cont)}).status_code in (302, 403)
+    assert fac.get('/eso/contributors').status_code == 302
+    with app.app_context():
+        assert ExamContributor.query.filter_by(exam_id=exam_id).count() == 0
+    e = as_user('eso1')
+    assert 'Hidden Setter' in e.get('/eso/contributors').get_data(as_text=True)
+    e.post(f'/eso/exam/{exam_id}/contributors', data={'user_id': str(cont)})
+    with app.app_context():
+        assert ExamContributor.query.filter_by(exam_id=exam_id, user_id=cont).count() == 1
+    text = fac.get(f'/faculty/exam/{exam_id}').get_data(as_text=True)
+    assert '1 contributor invited' in text and 'Hidden Setter' not in text
+    assert 'Secret setters' in as_user('hidden.setter').get('/contributor').get_data(as_text=True)
+    e.post(f'/eso/exam/{exam_id}/contributors', data={'user_id': str(cont), 'action': 'remove'})
+    with app.app_context():
+        assert ExamContributor.query.filter_by(exam_id=exam_id).count() == 0

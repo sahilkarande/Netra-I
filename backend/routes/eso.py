@@ -174,3 +174,66 @@ def eso_package(exam_id):
     return Response(body, mimetype='application/octet-stream',
                     headers={'Content-Disposition': f'attachment; filename="exam-{exam.id}-answers.netra"',
                              'Cache-Control': 'no-store'})
+
+
+def _open_bank_exams():
+    """Question-bank exams still taking questions, each with its invited contributors."""
+    from backend.models import ExamContributor
+    exams = (Exam.query.filter(Exam.bank_mode.isnot(None), Exam.is_protected.is_(False))
+             .order_by(Exam.start_time.is_(None), Exam.start_time, Exam.id).all())
+    ids = [e.id for e in exams] or [0]
+    owners = {u.id: u for u in User.query.filter(User.id.in_([e.creator_id for e in exams] or [0]))}
+    links = ExamContributor.query.filter(ExamContributor.exam_id.in_(ids)).all()
+    people = {u.id: u for u in User.query.filter(User.id.in_({l.user_id for l in links} or {0}))}
+    added = {(e, u): n for e, u, n in db.session.query(Question.exam_id, Question.contributed_by,
+                                                         db.func.count(Question.id))
+             .filter(Question.exam_id.in_(ids)).group_by(Question.exam_id, Question.contributed_by)}
+    everyone = User.query.filter_by(role='contributor').order_by(User.full_name, User.username).all()
+    rows = []
+    for e in exams:
+        invited = sorted((people[l.user_id] for l in links if l.exam_id == e.id and l.user_id in people),
+                         key=lambda u: (u.full_name or u.username).lower())
+        taken = {u.id for u in invited}
+        rows.append({'exam': e, 'owner': owners.get(e.creator_id),
+                     'invited': [{'user': u, 'added': added.get((e.id, u.id), 0)} for u in invited],
+                     'choices': [u for u in everyone if u.id not in taken]})
+    return rows
+
+
+@eso_bp.route('/eso/contributors')
+@login_required
+@eso_required
+def eso_contributors():
+    """The ESO decides who sets the questions of each exam; faculty never see who they are."""
+    return render_template('eso/contributors.html', rows=_open_bank_exams())
+
+
+@eso_bp.route('/eso/exam/<int:exam_id>/contributors', methods=['POST'])
+@login_required
+@eso_required
+def eso_exam_contributors(exam_id):
+    """Invite a question contributor to an exam's bank, or remove one."""
+    from backend.models import ExamContributor
+    exam = Exam.query.get_or_404(exam_id)
+    back = redirect(url_for('eso.eso_contributors') + f'#exam-{exam.id}')
+    if not exam.is_bank or exam.is_protected:
+        flash('Contributors can be changed only while the question bank is open.', 'error')
+        return back
+    user = db.session.get(User, request.form.get('user_id', type=int) or 0)
+    if not user or user.role != 'contributor':
+        flash('Choose a question contributor.', 'error')
+        return back
+    name = user.full_name or user.username
+    row = ExamContributor.query.filter_by(exam_id=exam.id, user_id=user.id).first()
+    if request.form.get('action') == 'remove':
+        if row:
+            db.session.delete(row)
+            db.session.commit()
+            secure_exams._sink('contributor_removed', exam_id=exam.id, contributor=user.username)
+        flash(f'{name} can no longer add questions to "{exam.title}". Questions already added stay in the bank.', 'success')
+    elif not row:
+        db.session.add(ExamContributor(exam_id=exam.id, user_id=user.id))
+        db.session.commit()
+        secure_exams._sink('contributor_invited', exam_id=exam.id, contributor=user.username)
+        flash(f'{name} can now add questions to "{exam.title}".', 'success')
+    return back
