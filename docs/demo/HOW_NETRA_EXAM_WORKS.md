@@ -9,8 +9,8 @@ paper secret from everyone who teaches or runs it, and gives each student a rand
 
 | Role | What they do |
 |---|---|
-| **Question contributor** | Adds questions with answers. Each one is encrypted as it is saved; nobody can open it again. |
-| **Faculty** | Creates the exam, sets the rules ("DBMS: 2 easy + 1 hard"), protects it, marks long answers, publishes results. Never sees the questions. |
+| **Faculty** | Creates the exam with its window and rules ("DBMS: 2 easy + 1 hard"), invites contributors, protects it, marks long answers, publishes results. Never uploads or sees the questions. |
+| **Question contributor** | Adds questions with answers, with images if needed: one by one, or by importing an Excel, XML or JSON file with a ZIP of images. Each one is encrypted as it is saved; nobody can open it again. |
 | **Exam security officer (ESO)** | Holds the key (a USB file plus a passphrase). Releases the paper for the exam window and runs the marking afterwards. |
 | **Student** | Writes the exam under live AI proctoring and sees the result once it is published. |
 | **Administrator** | Runs the server and the accounts. Cannot read a question, an answer key or an answer. |
@@ -19,26 +19,85 @@ paper secret from everyone who teaches or runs it, and gives each student a rand
 
 **Before**
 
-1. Contributors add questions to the sealed question bank.
-2. Faculty set how many questions of each topic and difficulty a paper takes, then **protect** it.
+1. Faculty create the exam: opening and closing times, how many questions of each topic and
+   difficulty a paper takes, and which contributors may add questions.
+2. Contributors add questions (text, images, answers) to the sealed question bank. An import is
+   checked row by row before anything is sealed.
+3. Faculty **protect** the paper once the bank has enough questions.
 
 **During**
 
-3. The ESO **releases** the paper with the USB key and passphrase, from 15 minutes before the start.
-4. Netra-I draws a **random paper** for each student: different questions, same total marks.
-5. Students write the exam; every answer is encrypted as it is saved. A reload or a server restart
+4. The ESO **releases** the paper with the USB key and passphrase, from 15 minutes before the start.
+5. Netra-I draws a **random paper** for each student: different questions, same total marks.
+6. Students write the exam; every answer is encrypted as it is saved. A reload or a server restart
    gives the same paper and answers back.
 
 **After**
 
-6. The ESO runs the **marking**: the answer key and the answers are opened only now, and every
+7. The ESO runs the **marking**: the answer key and the answers are opened only now, and every
    paper is marked. If anything was changed in the database, the marking stops and it is logged.
-7. Faculty mark the long answers and **publish**.
-8. Students see their marks and their own answers. The questions stay sealed.
+8. Faculty mark the long answers and **publish**.
+9. Students see their marks and their own answers. The questions stay sealed.
 
 ## Why it is safe
 
-- Questions, answer keys and answers are encrypted with **AES-256**; the keys stay with the ESO.
+- Questions, their images, answer keys and answers are encrypted with **AES-256**; the keys stay with the ESO.
 - The database, its backups and the admin's SQL console show only `[protected]`.
 - Without both the USB key file **and** the passphrase, nothing can be opened.
 - Every release, marking run and refused attempt is recorded for the ESO.
+
+## Try it yourself: full demo (developer)
+
+Demo files are in `~/netra-demo-files/`: `demo-questions.xlsx` (12 DBMS questions, 3 with
+images), `demo-images.zip`, `manual-question-image.png`, `manual-option-image.png`.
+Use a separate browser profile or private window for each account.
+
+**1. Create the exam (faculty, `sahil`)**
+
+- New exam: give it a title, Duration 20 min, **Opens about 15 minutes from now, Closes 1 hour later**.
+  The times are required to protect the paper and cannot be added later yet.
+- Question bank section: keep **Different per student**, then add 3 rules (all DBMS):
+  - Easy, 2 questions, 1 point each
+  - Medium, 1 question, 2 points
+  - Hard, 1 question, 5 points
+- Tick **Test Contributor**, then click **Create exam**.
+
+**2. Add questions (contributor, `contrib1`)**
+
+- My exams → open the exam.
+- **Import many questions**: choose `demo-questions.xlsx` and `demo-images.zip`, then **Check the file**.
+  You see 12 rows; click **Seal 12 questions**.
+- **Add a question** (one by hand): Multiple choice, DBMS, Easy, any text.
+  - Add `manual-question-image.png` as the question image.
+  - Option A: text "2NF"; Option B: `manual-option-image.png` as its image.
+  - Correct option A, then **Save and seal**.
+
+**3. Protect the paper (faculty, `sahil`)**
+
+- Open the exam → **Paper** tab. The bank should show 7 easy, 3 medium and 3 hard questions.
+- Click **Protect the paper** and confirm.
+
+**4. Release the paper (ESO, `eso1`)**
+
+- Releasing works from 15 minutes before the opening time, so right away if you set it as above.
+- **Unlock**: pick the exam, enter the passphrase, choose the USB key file (`~/eso-test.kit` on the
+  test server), then **Release**.
+
+**5. Sit the exam (student, `demo12`)**
+
+- Once it opens, click **Start**. You get 4 random questions, possibly ones with images.
+- Answer and **Submit**. Another student gets a different paper.
+
+**6. Close and mark**
+
+- `sahil`: **Overview** tab → **End for everyone**, or wait for the closing time.
+- `eso1`: **Mark an exam** with the same passphrase and key file.
+- `sahil`: open **Marking** and give marks for the long answer.
+- `sahil`: **Students** tab → **Publish results**.
+
+**7. See the result (`demo12`)**: marks and own answers; the questions stay sealed.
+
+**Check that nobody else can read the questions**
+
+- As `sahil` or the admin, the questions appear only as "Sealed" before release.
+- `contrib1` sees only tags after saving.

@@ -28,28 +28,28 @@
 
   <!-- row 1 -->
   <g>
-    <rect x="40" y="122" width="280" height="110" rx="12" fill="#eef2ff" stroke="#6366f1"/>
-    <text x="56" y="144" class="who" fill="#4338ca">QUESTION CONTRIBUTOR</text>
-    <text x="56" y="168" class="title">Adds questions + answers</text>
-    <text x="56" y="190" class="body">Each one is encrypted the moment</text>
-    <text x="56" y="207" class="body">it is saved. Not even its author</text>
-    <text x="56" y="224" class="body">can open it again.</text>
+    <rect x="40" y="122" width="280" height="110" rx="12" fill="#ecfeff" stroke="#0891b2"/>
+    <text x="56" y="144" class="who" fill="#0e7490">FACULTY</text>
+    <text x="56" y="168" class="title">Creates exam, sets rules</text>
+    <text x="56" y="190" class="body">Window, e.g. "DBMS: 2 easy +</text>
+    <text x="56" y="207" class="body">1 hard", invites contributors.</text>
+    <text x="56" y="224" class="body">No question upload at all.</text>
   </g>
   <g>
-    <rect x="360" y="122" width="280" height="110" rx="12" fill="#ecfeff" stroke="#0891b2"/>
-    <text x="376" y="144" class="who" fill="#0e7490">FACULTY</text>
-    <text x="376" y="168" class="title">Sets the rules, protects</text>
-    <text x="376" y="190" class="body">e.g. "DBMS: 2 easy + 1 hard".</text>
-    <text x="376" y="207" class="body">Sees only how many questions</text>
-    <text x="376" y="224" class="body">each topic has, never the text.</text>
+    <rect x="360" y="122" width="280" height="110" rx="12" fill="#eef2ff" stroke="#6366f1"/>
+    <text x="376" y="144" class="who" fill="#4338ca">QUESTION CONTRIBUTOR</text>
+    <text x="376" y="168" class="title">Adds questions + images</text>
+    <text x="376" y="190" class="body">One by one, or import Excel,</text>
+    <text x="376" y="207" class="body">XML or JSON + ZIP of images.</text>
+    <text x="376" y="224" class="body">Sealed as saved, even from them.</text>
   </g>
   <g>
     <rect x="680" y="122" width="280" height="110" rx="12" fill="#f0fdf4" stroke="#16a34a"/>
     <text x="696" y="144" class="who" fill="#15803d">SEALED QUESTION BANK</text>
-    <text x="696" y="168" class="title">Locked on the server</text>
-    <text x="696" y="190" class="body">Database, backups and the admin</text>
-    <text x="696" y="207" class="body">see only "[protected]".</text>
-    <text x="696" y="224" class="lock">AES-256 encrypted</text>
+    <text x="696" y="168" class="title">Faculty protect it</text>
+    <text x="696" y="190" class="body">Faculty see only counts per topic.</text>
+    <text x="696" y="207" class="body">Database and backups: "[protected]".</text>
+    <text x="696" y="224" class="lock">Text + images AES-256 encrypted</text>
   </g>
   <path class="line" d="M320 177 H356"/>
   <path class="line" d="M640 177 H676"/>
@@ -68,8 +68,8 @@
     <text x="376" y="322" class="who" fill="#a16207">NETRA-I</text>
     <text x="376" y="346" class="title">Draws a random paper</text>
     <text x="376" y="368" class="body">Different questions per student,</text>
-    <text x="376" y="385" class="body">same marks for everyone. A reload</text>
-    <text x="376" y="402" class="body">gives the same paper back.</text>
+    <text x="376" y="385" class="body">same marks for all, images too.</text>
+    <text x="376" y="402" class="body">A reload gives the same paper.</text>
   </g>
   <g>
     <rect x="680" y="300" width="280" height="110" rx="12" fill="#eef2ff" stroke="#6366f1"/>
